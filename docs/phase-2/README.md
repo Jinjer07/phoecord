@@ -53,12 +53,12 @@ New decisions for Phase 2 (made when the research answers them):
 
 | | Nanda | ken | buslan | matvee |
 |:---|:---|:---|:---|:---|
-| Area | all RE: every function found in Ghidra, for every task; decisions, Plugin API, security, release, review and merging | proxy, transport, wire format, degradation | discovery, tooling, installer, signatures, UI hooks | locators, UI hooks, theme engine |
+| Area | RE: every function found in Ghidra, for every task but ken's (ken does his own); decisions, Plugin API, security, release, review and merging | proxy, transport, wire format, degradation; his own RE in his own Ghidra | discovery, tooling, installer, signatures, UI hooks | locators, UI hooks, theme engine |
 | Tasks | 2.1.1, 2.1.2, 2.1.5, 2.1.6, 2.1.7; 2.2.1, 2.2.8, 2.2.10; 2.3.2, 2.3.5, 2.3.6, 2.3.11; 2.4.2, 2.4.3, 2.4.4, 2.4.5, 2.4.6, 2.4.7; 2.4.9 (backend, after 1.0); RE for every task | 2.1.3, 2.1.4, 2.1.8; 2.2.2, 2.2.3, 2.2.4, 2.2.7, 2.2.11; 2.3.3, 2.3.7; 2.4.1, 2.4.8; 2.4.9 (UI, after 1.0) | 2.2.9, 2.3.8, 2.3.9, 2.3.15–2.3.20, 2.3.23 | 2.1.9, 2.1.10; 2.2.5, 2.2.6; 2.3.1, 2.3.4, 2.3.10, 2.3.12, 2.3.13, 2.3.14, 2.3.21, 2.3.22 |
 
 Every task has an owner (2.3.10–2.3.23 assigned 2026-11-27; ken takes none of them). Start with 2.3.10: the generic render wrap most other surfaces build on.
 
-**RE is Nanda's (ruling 2026-11-27).** Nanda finds every function a task needs in Ghidra (address, prologue, type layout) and writes it in the private `phoecord-recon` notes; the task's owner writes the locator, the hook and the code from those notes. A task that "waits on RE" waits on Nanda: ask Nanda which function you need instead of searching yourself.
+**RE is Nanda's (ruling 2026-11-27).** Nanda finds every function a task needs in Ghidra (address, prologue, type layout) and writes it in the private `phoecord-recon` notes; the task's owner writes the locator, the hook and the code from those notes. A task that "waits on RE" waits on Nanda: ask Nanda which function you need instead of searching yourself. **Except ken** (ruling, 2026-11-29): ken does the RE for his own tasks himself, in his own Ghidra.
 
 Plugin API changes (`phoecord-core::plugin`) are made by Nanda only.
 
@@ -73,7 +73,7 @@ Open tasks only, 29.11.2026: 24 (matvee 11, buslan 10, ken 1, Nanda 1, ken + Nan
 | **2.2.6** | `phoecord check` | matvee | re-run to confirm `gateway_registry` is unique; CI job on private dumps | matvee |
 | **2.2.9** | `phoecord check` run and fixed on each new Phoenix build | buslan | not an open blocker any more (ruling, #232, 2026-11-29): an event, not a merge gate; when a new build appears, ken runs `phoecord check` and fixes his own signatures, buslan reviews | Discord's own Phoenix update (none pulled ahead of one being available) |
 | **2.3.1** | Theme engine | matvee | `ManaTheme`'s palette layout (found, static; the hook's first dump confirms it), the hook | matvee |
-| **2.3.3** | Settings tab in Phoenix | ken | the native page (package install / remove done as data, 2026-11-28) | ken: where the settings render gets its page (probe run 2026-11-28: not in its arguments; `phoecord-recon` #3; the owner, 2026-11-28: ken does this RE himself) |
+| **2.3.3** | Settings tab in Phoenix | ken | the native page (package install / remove done as data, 2026-11-28) | ken: where the settings render gets its page (probe run 2026-11-28: not in its arguments; `phoecord-recon` #3; ken does his own RE, ruling 2026-11-29) |
 | **2.3.4** | MessageLogger UI | matvee | the locator and the hook on `RowView`'s render (render function found live 27.11 (`phoecord-recon`, live-probes-2026-11-27.md, UI pass)), wiring `Accessory::for_message` | matvee |
 | **2.3.8** | CDN picture hook | buslan | part 1: locators of the URL functions (avatar, banners, icons, decoration, the two `size=` appenders), found by `phoecord check` on 0.1.0.2208; open: their calling convention and return layout (decompile, then one live entry/return pass), the hook and the rewrite. Notes: CDN images do pass the in-process hyper client, the same layer as REST (live 27.11: `hyper_send_request` sees avatar, icon, badge, collectible and attachment URLs, with `?size=`); the old probe crash was the probe's own unguarded reads. Its arguments bury the URL deep in a future, so it only observes; the hook target is the per-asset URL builders of `libdiscord_media` (avatar, banner, guild banner, icons, decoration preset, size appenders), found statically, addresses in `phoecord-recon`. Open: their calling convention and return layout (decompile, then one live entry/return pass) | buslan (locator and hook), from Nanda's notes |
 | **2.3.9** | FixImagesQuality default mode | buslan | everything | 2.3.8 |
