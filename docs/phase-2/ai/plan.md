@@ -537,9 +537,9 @@ Added by the owner's ruling of 2026-11-26 (UI surfaces v1.0 needs that no task c
 
 **Done when:** each of them runs in an in-process launch on Phoenix (done 2026-11-29).
 
-### 2.4.9. UI parts of the top plugins on Phoenix (owner: to be assigned by Nanda)
+### 2.4.9. UI parts of the top plugins on Phoenix (ken: UI, Nanda: backend; after 1.0)
 
-Split from 2.4.1 (ruling, 2026-11-29, issue #232).
+Split from 2.4.1 (ruling, 2026-11-29, issue #232). Done after the v1.0 release, not part of it (ruling, 2026-11-29): ken writes the UI, Nanda the backend.
 
 **Files:** `crates/phoecord-plugins/src/`, `crates/phoecord-loader/src/ui/`
 
@@ -610,7 +610,7 @@ Moved from buslan (ruling, 2026-11-26). The Phoenix part (loader injection, the 
 
 **Files:** `docs/CHANGELOG.md`, `README.md`, release artifacts
 
-- Tag `v1.0.0` on `main` after all tasks complete.
+- Tag `v1.0.0` on `main` after all tasks complete, except 2.4.9 (after 1.0, ruling 2026-11-29).
 - Build release binaries for Windows (x86-64), Linux (x86-64), macOS (x86-64, aarch64).
 - Generate `SHA256SUMS` for all binaries.
 - Write the `CHANGELOG.md` entry for v1.0.
