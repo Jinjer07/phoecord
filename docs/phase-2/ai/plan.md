@@ -527,15 +527,26 @@ Added by the owner's ruling of 2026-11-26 (UI surfaces v1.0 needs that no task c
 
 ## Stage 2.4. Release v1.0
 
-### 2.4.1. Top 10 plugins on Phoenix (ken)
+### 2.4.1. Top plugins on Phoenix, network parts (ken)
+
+> **Split** (ruling, 2026-11-29, issue #232): this task closes with the network parts; the UI parts are **2.4.9**.
 
 **Files:** `crates/phoecord-plugins/src/`
 
-- For each of the top plugins (MessageLogger, FakeNitro, NoTrack, ClearURLs, SilentTyping, Translate, PlatformIndicators, PermissionsViewer, ViewIcons; ShowHiddenChannels was removed by the owner's ruling of 2026-11-26): add Phoenix UI parts where the plugin has visual elements.
-- Network parts already work from Phase 1; this task adds the Phoenix-specific rendering using the UI hooks from 2.3.
-- Each plugin follows `docs/PORTING_PLUGINS.md` with Vencord attribution.
+- The network parts of the top plugins (MessageLogger, FakeNitro, NoTrack, ClearURLs, SilentTyping, Translate, PlatformIndicators; ShowHiddenChannels was removed by the owner's ruling of 2026-11-26) work on Phoenix in-process as they do through the proxy.
 
-**Done when:** all 10 plugins work on Phoenix with both network and UI features.
+**Done when:** each of them runs in an in-process launch on Phoenix (done 2026-11-29).
+
+### 2.4.9. UI parts of the top plugins on Phoenix (owner: to be assigned by Nanda)
+
+Split from 2.4.1 (ruling, 2026-11-29, issue #232).
+
+**Files:** `crates/phoecord-plugins/src/`, `crates/phoecord-loader/src/ui/`
+
+- MessageLogger's deleted-message view and edit history (on 2.3.4's `RowView` hook), FakeNitro's and PlatformIndicators' UI (both already read `READY` in-process), PermissionsViewer, ViewIcons.
+- Uses the UI hooks of 2.3 (2.3.10 first); each plugin follows `docs/PORTING_PLUGINS.md` with Vencord attribution.
+
+**Done when:** these plugins show their UI on Phoenix, checked live.
 
 ### 2.4.2. Remaining v1.0 scope (Nanda)
 

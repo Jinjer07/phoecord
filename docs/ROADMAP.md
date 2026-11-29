@@ -143,16 +143,16 @@ The goal is full Vencord parity on Phoenix, visual plugins and panels included: 
 
 | # | Plugin | Layer | Status |
 |---:|:---|:---|:---|
-| 1 | MessageLogger | Network + UI | ✅ network (1.2.6), ⏳ UI (2.3) |
+| 1 | MessageLogger | Network + UI | ✅ network (1.2.6; Phoenix in-process 2.4.1), ⏳ UI (2.4.9) |
 | 2 | FakeNitro | Network | 🔄 emoji ✅, stickers and stream quality ⏳ |
 | 3 | NoTrack | Network | ✅ |
 | 4 | ClearURLs | Network | ✅ native (1.2.7); WASM build is 1.3.8 |
 | 5 | SilentTyping | Network | ✅ |
 | 6 | ShowHiddenChannels | Network + UI | ⛔ removed (owner's ruling, 2026-11-26) |
-| 7 | Translate | Network | ⏳ |
-| 8 | PlatformIndicators | Network + UI | ⏳ |
-| 9 | PermissionsViewer | UI | ⏳ |
-| 10 | ViewIcons | UI | ⏳ |
+| 7 | Translate | Network + UI | ✅ network (`/phoecord translate`, auto-translate; Phoenix in-process 2.4.1), ⏳ buttons (2.4.9) |
+| 8 | PlatformIndicators | Network + UI | ✅ data (`/phoecord platforms`; Phoenix in-process 2.4.1), ⏳ icons (2.4.9) |
+| 9 | PermissionsViewer | UI | ⏳ (2.4.9) |
+| 10 | ViewIcons | UI | ⏳ (2.4.9) |
 
 - All 10 plugins above work on Phoenix Canary, and the network ones on today's client too
 - The rest of the v1.0 scope above
