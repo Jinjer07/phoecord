@@ -23,7 +23,7 @@ Related: [`ARCHITECTURE.md`](ARCHITECTURE.md) explains how the layers work; [`PL
 | `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md` | Process, security policy, conduct |
 | `LICENSE`, `NOTICE`, `LICENSES/` | GPL-3.0 text; copyright and exceptions; MIT notices for the v0 code (`MIT-v0.txt`) and the plugin SDK (`MIT-sdk.txt`) |
 | `assets/logo.svg` | Logo used in the README |
-| `.github/workflows/ci.yml` | CI: rustfmt, generated docs freshness, check/clippy/test on Linux, Windows, macOS, MSRV 1.88 |
+| `.github/workflows/ci.yml` | CI: rustfmt, generated docs freshness, check/clippy/test on Linux, Windows, macOS, MSRV 1.88; a PR's older run is cancelled by its next push, every commit on `main` gets its own run |
 | `.github/workflows/package.yml` | Native installers (2.4.5): the NSIS setup `.exe` on Windows (checked to carry `loader\version.dll`), `.app` in a `.dmg` on macOS arm64 and Intel, `.deb` (cargo-packager) and `.rpm` (cargo-generate-rpm) on Ubuntu 22.04, both test-installed (Ubuntu runner, Fedora container); `SHA256SUMS`, workflow artifacts; on PRs touching the installer, by hand, and called by `release.yml` |
 | `.github/workflows/release.yml` | Releases on a `v*` tag: checks the tag against `Cargo.toml`, builds and archives the CLI (and `version.dll` on Windows) for 4 targets, reuses `package.yml` for installers, writes `SHA256SUMS`, leaves the GitHub release as a draft for the owner to sign and publish (`scripts/sign-release.ps1`; prerelease for `-` tags); a tag fails without a key in `update-key.pub`; manual run is a dry run |
 | `.github/ISSUE_TEMPLATE/` | Bug, feature and plugin forms; blank issues disabled |
