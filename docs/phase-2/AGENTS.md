@@ -16,6 +16,8 @@ At the start of every new session, before reading code or changing anything, ask
 | **matvee** | locators, UI hooks, theme engine | recon report, gateway fixtures, typed locators, `phoecord check`, theme engine, MessageLogger UI, the generic view-render wrap, modals, user names, profiles, overlay, themes picker | 2.1.9, 2.1.10; 2.2.5, 2.2.6; 2.3.1, 2.3.4, 2.3.10, 2.3.12, 2.3.13, 2.3.14, 2.3.21, 2.3.22 |
 | **Contributor** | anyone, through a PR that Nanda merges | no task assigned; ask Nanda before taking one | — |
 
+**Checks are after the release** (ruling, 2026-11-29): live runs, other Phoenix builds and real Windows, macOS and Linux machines are all in **2.5.1**, done by Nanda, ken, buslan and matvee together after v1.0. Do not hold a task open for a check; finish the code and write what is left to check in 2.5.1's row.
+
 If unsure, stop and ask the human to check `docs/phase-2/README.md`.
 
 ## Step 1: read
@@ -29,7 +31,7 @@ If unsure, stop and ask the human to check `docs/phase-2/README.md`.
 
 ## Step 2: work
 
-- Branches: `feat/<short>`, `fix/<short>`, `docs/<short>` from a fresh `origin/main`. One task per PR. Nanda merges with **Rebase and merge** after green CI. **Every PR keeps all its commits** (ruling, 2026-11-29): a PR with 10 commits puts 10 commits in `main`, never 1. No PR is squash-merged, `wip` and fixup commits included, so keep commits clean before review.
+- Branches: `feat/<short>`, `fix/<short>`, `docs/<short>` from a fresh `origin/main`. One task per PR. Nanda merges with **Rebase and merge** after green CI. **Every PR keeps all its commits** (ruling, 2026-11-29): a PR with 10 commits puts 10 commits in `main`, never 1. No PR is squash-merged, `wip` and fixup commits included, so keep commits clean before review. Squash and merge is turned off in the repository settings (2026-11-29).
 - Before pushing: `bash scripts/check.sh` (Windows: `powershell -File scripts/check.ps1`).
 - Do not change `crates/phoecord-core/src/plugin.rs` unless the task says so and the developer is Nanda.
 - `unsafe` only in `crates/phoecord-loader`, each block with a `// SAFETY:` comment.
