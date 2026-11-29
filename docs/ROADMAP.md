@@ -154,7 +154,7 @@ The goal is full Vencord parity on Phoenix, visual plugins and panels included: 
 | 9 | PermissionsViewer | UI | ⏳ (2.4.9) |
 | 10 | ViewIcons | UI | ⏳ (2.4.9) |
 
-- The plugins above work on Phoenix Canary, network and UI parts (2.4.9), and their network parts on today's client: every plugin is ready before the release (owner's ruling, 2026-11-30)
+- The plugins above work on Phoenix Canary, network and UI parts (2.4.9), and their network parts on today's client: every plugin of the v1.0 scope (`docs/PLUGINS.md`, release `v1.0`) is ready before the release; Decor, USRBG and the others marked `—` stay out (owner's rulings, 2026-11-30, 2026-11-26)
 - The rest of the v1.0 scope above
 - Docs for third-party developers in `docs/plugins/`: quick start (Rust and TypeScript), event reference, rights, publishing, localizing a plugin
 - Plugin API stabilization: `API_VERSION = 1` is frozen, changes are minor-only

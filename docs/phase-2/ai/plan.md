@@ -612,7 +612,7 @@ Moved from buslan (ruling, 2026-11-26). The Phoenix part (loader injection, the 
 
 **Files:** `docs/CHANGELOG.md`, `README.md`, release artifacts
 
-- Tag `v1.0.0` on `main` after all tasks complete, except 2.5.1 (after 1.0, ruling 2026-11-29); every plugin, 2.4.9 included, is ready before (ruling 2026-11-30).
+- Tag `v1.0.0` on `main` after all tasks complete, except 2.5.1 (after 1.0, ruling 2026-11-29); every plugin of the v1.0 scope (`docs/PLUGINS.md`), 2.4.9 included, is ready before (rulings 2026-11-30); plugins marked `—` there (Decor, USRBG, …) are not in it.
 - Build release binaries for Windows (x86-64), Linux (x86-64), macOS (x86-64, aarch64).
 - Generate `SHA256SUMS` for all binaries.
 - Write the `CHANGELOG.md` entry for v1.0.
