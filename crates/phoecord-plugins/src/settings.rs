@@ -20,7 +20,6 @@ pub const KNOWN: &[&str] = &[
     "dearrow",
     "experiments",
     "fake_deafen",
-    "fake_deafen_detector",
     "fake_nitro",
     "fake_profile_themes",
     "fix_images_quality",
@@ -302,12 +301,6 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-fake-deafen",
             ),
         ],
-        "fake_deafen_detector" => vec![SettingSpec::new(
-            "rememberAcrossRestarts",
-            SettingKind::Bool,
-            Val::Bool(true),
-            "setting-remember-across-restarts",
-        )],
         "fake_nitro" => vec![
             SettingSpec::new(
                 "emoji_size",

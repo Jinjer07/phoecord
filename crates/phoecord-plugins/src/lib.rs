@@ -19,7 +19,6 @@ pub mod custom_rpc;
 pub mod dearrow;
 pub mod experiments;
 pub mod fake_deafen;
-pub mod fake_deafen_detector;
 pub mod fake_nitro;
 pub mod fake_profile_themes;
 pub mod fix_images_quality;
@@ -328,16 +327,6 @@ pub const I18N: &[(&str, &str, &str)] = &[
         include_str!("../i18n/ru/fake_deafen.ftl"),
     ),
     (
-        "fake_deafen_detector",
-        "en",
-        include_str!("../i18n/en/fake_deafen_detector.ftl"),
-    ),
-    (
-        "fake_deafen_detector",
-        "ru",
-        include_str!("../i18n/ru/fake_deafen_detector.ftl"),
-    ),
-    (
         "fake_nitro",
         "en",
         include_str!("../i18n/en/fake_nitro.ftl"),
@@ -574,8 +563,6 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
     let experiments_command = experiments.command();
     let fake_deafen = fake_deafen::FakeDeafen::new();
     let fake_deafen_command = fake_deafen.command();
-    let fake_deafen_detector = fake_deafen_detector::FakeDeafenDetector::new();
-    let fake_deafen_detector_command = fake_deafen_detector.command();
     let follow_user = follow_user::FollowUser::new();
     let follow_user_commands = follow_user.commands();
     let anti_rickroll = anti_rickroll::AntiRickroll::new();
@@ -664,7 +651,6 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(show_hidden_things),
         Box::new(experiments),
         Box::new(fake_deafen),
-        Box::new(fake_deafen_detector),
         Box::new(follow_user),
         Box::new(anti_rickroll),
         Box::new(local_dev_badges::LocalDevBadges::new()),
@@ -718,7 +704,6 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         .with(show_hidden_things_command)
         .with(experiments_command)
         .with(fake_deafen_command)
-        .with(fake_deafen_detector_command)
         .with(anti_rickroll_command)
         .with(voice_chat_utilities_command)
         .with(rmcord_command)

@@ -42,6 +42,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Removed
 
+- FakeDeafenDetector (`/phoecord flagged`, `[plugins.fake_deafen_detector]`): removed by the owner's ruling of 2026-11-30. A `[plugins.fake_deafen_detector]` table left in `config.toml` is ignored.
 - The release announcement webhook (`.github/workflows/discord-release.yml`, `scripts/notify_release.py`): the community bot posts release updates now, so a release was announced twice.
 
 ## [0.7.0] - 2026-11-27
