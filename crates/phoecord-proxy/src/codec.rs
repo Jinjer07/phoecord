@@ -166,8 +166,18 @@ impl Deflater {
                     used += (z.total_in() - i0) as usize;
                     let n = (z.total_out() - o0) as usize;
                     out.extend_from_slice(&chunk[..n]);
-                    if used >= plain.len() && n < chunk.len() && out.ends_with(&ZLIB_SUFFIX) {
-                        break;
+                    if used >= plain.len() && n < chunk.len() {
+                        if out.ends_with(&ZLIB_SUFFIX) {
+                            break;
+                        }
+                        // zlib backends (zlib-rs among them) write nothing for a second sync flush
+                        // with no new input. The stream is byte-aligned there, so an empty stored
+                        // block is a valid frame that leaves the context as it was.
+                        if plain.is_empty() && out.is_empty() {
+                            out.push(0);
+                            out.extend_from_slice(&ZLIB_SUFFIX);
+                            break;
+                        }
                     }
                 }
                 Ok(out)
@@ -205,7 +215,17 @@ mod tests {
         let mut def = Deflater::new(c).unwrap();
         let mut inf = Inflater::new(c).unwrap();
         let big: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
-        for msg in [b"hello".to_vec(), big, b"{\"op\":11}".to_vec(), Vec::new()] {
+        let ack = b"{\"op\":11}".to_vec();
+        // The empty payloads in a row, and the one after them, check that an empty frame leaves the
+        // shared compression context usable.
+        for msg in [
+            b"hello".to_vec(),
+            big,
+            ack.clone(),
+            Vec::new(),
+            Vec::new(),
+            ack,
+        ] {
             let frame = def.push(&msg).unwrap();
             assert_eq!(inf.push(&frame).unwrap().unwrap(), msg);
         }

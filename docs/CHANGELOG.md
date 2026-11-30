@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Fixed
+
+- The proxy's `zlib-stream` compressor no longer loops for ever on an empty payload with the `zlib-rs` backend, which the `zip` 9 update turned on for the whole workspace (`cargo test` hung in CI).
+
 ### Added
 
 - 2.4.9 (backend, Translate): the message menu has "Translate", which translates that one message. In an in-process launch on Phoenix, with `translate` or `message_logger` on at start, a message translated from the menu or by `/phoecord translate message:` gets its translation and "Translated from …" under its row, and your own auto-translated message gets "Translated from …" (English or Russian, unstyled text); it shows when the client next draws the row. Without those rows the menu's answer is a message only you see. An edit of the text drops the translation. The translate buttons and "Dismiss" are not drawn yet. Not run on Phoenix.
