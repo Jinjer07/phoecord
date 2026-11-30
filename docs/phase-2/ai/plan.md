@@ -131,7 +131,7 @@ Tasks are grouped by stage. Each has files, steps and "done when". Statuses and 
 
 **Done when:** `phoenix-recon.md` is a complete, reviewable document. `ARCHITECTURE.md` reflects the confirmed decisions. The ledger has a summary line.
 
-### 2.1.10. Gateway fixtures (matvee)
+### 2.1.10. Gateway fixtures (Nanda; from matvee, 2026-11-30)
 
 Was task 1.1.9 (moved when Phase 1 closed, ruling 2026-11-26). Coordinate with 2.1.4 (ken), which needs fixtures of Phoenix's JSON + zstd-stream gateway too.
 
