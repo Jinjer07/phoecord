@@ -67,7 +67,7 @@ Source: `docs/phase-1/ai/ledger.md`, decisions: 56.
 
 ## Phase 2. Phoenix Canary release
 
-Source: `docs/phase-2/ai/ledger.md`, decisions: 78.
+Source: `docs/phase-2/ai/ledger.md`, decisions: 79.
 
 - Ruling: task 2.2.1 (Ghidra / IDA project) is reassigned from matvee to Nanda (owner Nanda, 2026-11-25, "move 2.2.1 to Nanda" (translated)) — why: the project feeds the hook targets of 2.1.5–2.1.6 and 2.2.2, which Nanda owns — risk: Nanda's RE load grows; 2.2.5 (matvee) depends on the project
 - Ruling: the local Phase 2 work and the open pull requests go straight into main without a new PR, and other local branches and worktrees are deleted (owner Nanda, 2026-11-26, "Влей в main и запушь все на гитхаб (сразу в main, без PR) после проверь все открытые PR и тоже влей их в мейн" (translated: "merge into main and push everything to GitHub (straight into main, no PR), then check all open PRs and merge them into main too")) — why: the owner wants one up-to-date main — risk: the local work gets no PR review and CI runs only after the push
@@ -147,3 +147,4 @@ Source: `docs/phase-2/ai/ledger.md`, decisions: 78.
 - Ruling: buslan07 finds the functions of NoUnblockToJump and ShowAllMessageButtons (2.3.20) themselves, an exception to the 2026-11-27 RE ruling (owner Nanda, 2026-11-29, "ты ищешь" (you look for them), relayed by buslan07) — why: the task's owner can finish it without waiting — risk: as for ken's own RE: two people's notes on the same functions can disagree; nothing from the binary enters the repository
 - Ruling: "every plugin ready before the release" (ruling of 2026-11-30) means every plugin of the v1.0 scope in `docs/PLUGINS.md` (release `v1.0`); plugins marked `—` there, Decor and USRBG among them, stay out of v1.0 as ruled on 2026-11-26 (owner Nanda, 2026-11-30, "Decide yourself" (translated), the choice made by the coordinator) — why: widening the release to plugins ruled out earlier would delay it with no owner's request for those plugins — risk: none beyond the earlier scope ruling
 - Ruling: FakeDeafenDetector is removed from PhoeCord, its data part (`/phoecord flagged`) included (owner Nanda, 2026-11-30, "We delete it" (translated)) — why: its detection needs a voice `SPEAKING` feed PhoeCord does not have, and it was already out of v1.0 — risk: users of `/phoecord flagged` lose the command
+- Ruling: Translate's buttons and message accessory join task 2.4.9 (UI parts of the top plugins, before the release), Nanda the backend and ken the UI as for the rest of 2.4.9 (owner Nanda, 2026-11-30, "Into 2.4.9" (translated)) — why: `docs/ROADMAP.md` already listed them there and every v1.0 plugin is ready before the release — risk: 2.4.9 grows by one plugin whose backend is not built yet

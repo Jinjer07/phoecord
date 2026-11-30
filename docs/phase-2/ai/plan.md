@@ -545,7 +545,7 @@ Split from 2.4.1 (ruling, 2026-11-29, issue #232). Part of v1.0 (ruling, 2026-11
 
 **Files:** `crates/phoecord-plugins/src/`, `crates/phoecord-loader/src/ui/`
 
-- MessageLogger's deleted-message view and edit history (on 2.3.4's `RowView` hook), FakeNitro's and PlatformIndicators' UI (both already read `READY` in-process), PermissionsViewer, ViewIcons.
+- MessageLogger's deleted-message view and edit history (on 2.3.4's `RowView` hook), FakeNitro's and PlatformIndicators' UI (both already read `READY` in-process), PermissionsViewer, ViewIcons, Translate's buttons and message accessory (ruling, 2026-11-30).
 - Uses the UI hooks of 2.3 (2.3.10 first); each plugin follows `docs/PORTING_PLUGINS.md` with Vencord attribution.
 
 **Done when:** these plugins show their UI on Phoenix, checked live.

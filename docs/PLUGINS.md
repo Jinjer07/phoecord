@@ -176,7 +176,7 @@ The 30 🎨 plugins of v1.0: BetterFolders, ShowMeYourName, RoleColorEverywhere,
 | SuperReactionTweaks | Super reaction limits and default | 🎨 UI | 1.x | 2 |
 | TextReplace | Replace text in your messages by rules | 🌐 Network | v1.0 | done |
 | ThemeAttributes | Data attributes for CSS themes | ♻️ Replaced | — | theme engine (no CSS in Phoenix) |
-| Translate | Translate messages | 🌐 + 🎨 | v1.0 | done: data — `/phoecord translate`, `autoTranslate` (Google) / 2 (buttons, accessory) |
+| Translate | Translate messages | 🌐 + 🎨 | v1.0 | done: data — `/phoecord translate`, `autoTranslate` (Google) / 2.4.9 (buttons, accessory) |
 | TypingIndicator | Who is typing, per channel | 🌐 + 🎨 | v1.0 | done: data — `/phoecord typing` / 2 (dots and avatars) |
 | TypingTweaks | Avatars and role colours in typing | 🎨 UI | v1.0 | 2 |
 | Unindent | Trim indentation in code blocks | 🌐 Network | v1.0 | done: shared indentation removed from fenced code blocks of sent and edited messages (not yet inside `payload_json` of uploads) |
