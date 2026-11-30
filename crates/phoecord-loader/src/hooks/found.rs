@@ -28,7 +28,7 @@
 //! | `jump_rejection` | entry of the check that refuses jumping to a blocked, ignored or likely spamming author's message (inline hook) | NoUnblockToJump (2.3.20) |
 //! | `<view>_render` ([`View`]) | entry of a view's `Render::render` (no hook yet) | UI surfaces 2.3.4, 2.3.14, 2.3.15, 2.3.17–2.3.19, 2.3.21, 2.3.23 |
 //! | `volume_*` ([`VolumeSite`]) | the instructions that use the 200 % volume ceiling: clamps and sliders, [`VolumeSite::offset`] bytes into the match, the menu slider's [`VolumeSite::in_callee`] bytes into the function called there (operand patch) | VolumeBooster (2.3.16) |
-//! | `picture_url_*`, `picture_size_*` ([`PictureUrl`]) | entry of a media library function that builds or sizes a picture URL (no hook yet) | CDN pictures (2.3.8, 2.3.9) |
+//! | `picture_url_*`, `picture_size_*` ([`PictureUrl`]) | entry of a media library function that builds or sizes a picture URL (the user banner and decoration ones are hooked, `cdn`) | CDN pictures (2.3.8, 2.3.9) |
 //! | `element_div`, `element_push_child`, `element_into_any` (through `rip`: one call of it) | GPUI's `div()`, the push of a child onto a `Div` and `Div`'s `into_any_element` ([`ElementBuilders`], all or none) | adding to a view's element (2.3.14) |
 //! | `element_text` | entry of `<SharedString as IntoElement>::into_any_element` ([`ElementText`]; the function behind its thunk) | text in a view's element |
 //! | `element_style`, `element_group` (through `rip`: its call), `element_style_default` (through `rip`: one call of it) | a `Div`'s base style, its interactivity (read from its `.group()` setter) and `StyleRefinement::default`; with the allocator shims ([`ElementStyling`], all or none) | strike-through and show-on-hover (2.3.4) |
@@ -197,7 +197,8 @@ impl PictureUrl {
     }
 }
 
-/// Entry of one [`PictureUrl`] function. Its calling convention is not read yet.
+/// Entry of one [`PictureUrl`] function. The calling conventions of the two that are hooked are in
+/// `cdn`.
 #[derive(Debug, PartialEq, Eq)]
 pub struct PictureUrlBuilder {
     pub builds: PictureUrl,

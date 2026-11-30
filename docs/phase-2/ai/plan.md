@@ -350,7 +350,7 @@ Was task 1.5.9. On Windows with Discord Canary, from the next release or a `main
 
 **Done when:** all three scenarios pass without crashes. Results documented.
 
-### 2.3.8. CDN picture hook for USRBG and Decor (buslan)
+### 2.3.8. CDN picture hook for USRBG and Decor (Nanda; moved from buslan, 2026-11-30)
 
 Was blocked since Phase 1 (1.2.14, ruling 2026-11-26: a UI hook, not CDN interception — the proxy only intercepts the API and Gateway hosts, `docs/CODE_MAP.md`'s `intercept` key; adding every CDN host there would mean decrypting all image/attachment traffic for every install, not just these two plugins).
 
@@ -360,7 +360,7 @@ Was blocked since Phase 1 (1.2.14, ruling 2026-11-26: a UI hook, not CDN interce
 - Hook it: USRBG (banner) and Decor (avatar decoration) data parts already fetch their own picture through `Host::fetch` (Phase 1, network only so far); this hook has to let that fetched image (or its URL) reach the native loader in place of the real CDN one, for exactly these two plugins' hashes — not a blanket substitution.
 - Panic guard, same as every other hook (`docs/phase-2/AGENTS.md`, "Hook targets are checked, not assumed"): a locator miss turns this feature off, nothing else.
 
-**Done when:** a banner set by USRBG, and a decoration set by Decor, show on Phoenix without the real Nitro entitlement; no change to how any other picture loads.
+**Done when:** (ruling, 2026-11-30) the user banner and avatar decoration URL builders are hooked, a URL from `picture_overrides` replaces the original's, anything else keeps it, and stand-in tests pass. USRBG and Decor are not part of the task and stay out of v1.0; the live check is in 2.5.1. The file list and bullets above are the plan as first written.
 
 ### 2.3.9. FixImagesQuality's default mode on Phoenix (buslan)
 
@@ -635,7 +635,7 @@ Was task 1.4.10. On a real Mac (Apple Silicon, macOS 13+), with the `.dmg` of th
 
 Ruling, 2026-11-29: every check is done after v1.0, by everyone together. Tasks whose code was done and only checks were left are closed; their checks are here.
 
-- **Plugins:** every plugin on Phoenix (in-process and through the proxy) and on today's clients; MessageLogger's bulk delete (2.4.1); VolumeBooster in a call (2.3.16); AlwaysTrust (2.3.20); the live runs of the 2.3 UI hooks (2.3.15, 2.3.17–2.3.19, 2.3.23 and the others as they land).
+- **Plugins:** every plugin on Phoenix (in-process and through the proxy) and on today's clients; MessageLogger's bulk delete (2.4.1); VolumeBooster in a call (2.3.16); AlwaysTrust (2.3.20); the picture URL hook (2.3.8); the live runs of the 2.3 UI hooks (2.3.15, 2.3.17–2.3.19, 2.3.23 and the others as they land).
 - **Builds:** `phoecord check` on each new Phoenix build, misses fixed within 48 hours (was 2.2.9; ken fixes his signatures, buslan reviews); the typed locators on other builds (2.2.5); the re-run that confirms `gateway_registry` is unique (2.2.6); `phoecord check --no-addresses` by hand until the workflow in `phoecord-recon` runs (2.2.6).
 - **Platforms:** real Windows, macOS and Linux machines: Desktop Phoenix on Linux and macOS (2.1.3, 2.1.4); the installers (.deb, .rpm, .dmg; 2.4.5); the 0.5.1 macOS fixes (2.4.8).
 

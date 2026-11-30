@@ -20,6 +20,8 @@
 
 pub mod abi;
 pub mod behaviour;
+/// The picture URL hook (task 2.3.8).
+pub mod cdn;
 pub mod client_state;
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub mod context_menu;

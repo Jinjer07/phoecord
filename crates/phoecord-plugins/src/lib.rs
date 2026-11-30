@@ -46,6 +46,7 @@ pub mod override_forum_defaults;
 pub mod pause_invites_forever;
 pub mod permissions_viewer;
 pub mod petpet;
+pub mod picture_overrides;
 pub mod platform_indicators;
 pub mod presence;
 pub mod quest_master;

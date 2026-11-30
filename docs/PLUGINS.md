@@ -69,7 +69,7 @@ The 30 🎨 plugins of v1.0: BetterFolders, ShowMeYourName, RoleColorEverywhere,
 | CustomIdle | Change or disable auto-idle | 🌐 Network | v1.0 | done (0 or over 10 minutes; `/phoecord exitidle`) |
 | CustomRPC | Fully custom Rich Presence | 🌐 Network | v1.0 | done — settings in `config.toml`, `/phoecord rpc` / 2 (settings page, preview) |
 | Dearrow | Less clickbait YouTube embed titles and thumbnails | 🌐 Network | v1.0 | done: titles replaced in new and loaded messages; thumbnails behind `replaceElements = 0` (off by default, unverified on a live client: the client's CSP may block them); the toggle button is Phase 2 |
-| Decor | Custom avatar decorations | 🌐 + 🎨 | — | 1.2.14, blocked: waits for the CDN picture hook, task 2.3.8 (the client loads the picture from the Discord CDN by hash) *(2)* |
+| Decor | Custom avatar decorations | 🌐 + 🎨 | — | not written; the CDN picture hook it needs is in (task 2.3.8, not run on Phoenix), the client loads the picture from the Discord CDN by hash *(2)* |
 | DevCompanion | Vencord developer companion | ⛔ N/A | — | Vencord dev tool |
 | DirectFileDownload | Download files directly | 🎨 UI | 1.x | 2 |
 | DisableCallIdle | Never kicked from idle DM calls | 🎨 UI | 1.x | 2 |
@@ -184,7 +184,7 @@ The 30 🎨 plugins of v1.0: BetterFolders, ShowMeYourName, RoleColorEverywhere,
 | UnsuppressEmbeds | Unsuppress embeds | 🌐 + 🎨 | v1.0 | done: data — `/phoecord unsuppress`; message menu entry `toggle_embeds` in Phoenix's message menu (2.3.5, checked live 2026-11-27) |
 | UserMessagesPronouns | Pronouns in chat | 🎨 UI | v1.0 | 2 |
 | UserVoiceShow | Show who is in voice | 🌐 + 🎨 | v1.0 | done: data — `/phoecord voice` / 2 (badge, profile section) |
-| USRBG | Community banners without Nitro | 🌐 Network | — | 1.2.14, blocked: waits for the CDN picture hook, task 2.3.8 (the client loads the picture from the Discord CDN by hash) *(2)* |
+| USRBG | Community banners without Nitro | 🌐 Network | — | not written; the CDN picture hook it needs is in (task 2.3.8, not run on Phoenix), the client loads the picture from the Discord CDN by hash *(2)* |
 | ValidReply | Fix 'message could not be loaded' in replies | 🌐 Network | v1.0 | done: missing `referenced_message` filled from the page or one lookup |
 | ValidUser | Fix @unknown-user mentions | 🌐 Network | v1.0 | done: unknown mentioned users looked up (`GET /users/{id}`) and added to the message |
 | VcNarrator | Announce voice joins and leaves | 🌐 + 🎨 | v1.0 | done: data — desktop notifications, no speech / 2 (TTS, test button) |

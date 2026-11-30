@@ -302,6 +302,7 @@ fn analyze(log: &Logger) -> Option<Report> {
         patched = install_behaviour_patches(log, sigs, text, &v);
         patched |= install_no_unblock_to_jump(log, sigs, text, &v);
         patched |= install_volume_booster(log, sigs, text, &v);
+        patched |= install_picture_hook(log, sigs, text, &v);
         patched |= install_view_wraps(log, sigs, text, &v);
         patched |= install_settings_page(log, sigs, text, &v);
     } else {
@@ -729,6 +730,108 @@ fn install_no_unblock_to_jump(
             }
             Err(e) => {
                 log.log(&format!("{id}: not installed ({e})"));
+                false
+            }
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let _ = (log, sigs, text, v);
+        false
+    }
+}
+
+/// The picture URL hook (2.3.8), if `config.toml` switches it on and names pictures. Each
+/// builder is located and hooked on its own. Returns whether at least one is on.
+fn install_picture_hook(
+    log: &Logger,
+    sigs: &[signatures::Signature],
+    text: &[u8],
+    v: &version::ClientVersion,
+) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use crate::hooks::cdn;
+        use phoecord_plugins::picture_overrides::shared_pictures;
+        use phoecord_transport::config::{Config, Paths};
+        let paths = Paths::resolve();
+        if !paths.config.is_file() {
+            return false;
+        }
+        // An unreadable config is already reported by the patches before this one.
+        let Ok(cfg) = Config::load(&paths.config) else {
+            return false;
+        };
+        if !cdn::wanted(&cfg) {
+            return false;
+        }
+        let model = shared_pictures();
+        let filled = cdn::fill(&cfg, &model);
+        if filled.refused > 0 {
+            log.log(&format!(
+                "{}: {} entries refused (a banner needs a user id, every picture an https URL)",
+                cdn::ID,
+                filled.refused
+            ));
+        }
+        if model.is_empty() {
+            log.log(&format!("{}: off (no pictures to show)", cdn::ID));
+            return false;
+        }
+        let scan = crate::hooks::found::Scan {
+            sigs,
+            text,
+            text_rva: v.text_rva,
+            image_len: image_len(),
+        };
+        let allocator = match scan.allocator() {
+            Ok(found) => found,
+            Err(e) => {
+                log.log(&format!("{}: off ({e})", cdn::ID));
+                return false;
+            }
+        };
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let shims = (
+            base + allocator.rva as usize,
+            base + allocator.target.dealloc_rva as usize,
+        );
+        let hook_log: crate::hooks::guard::LogFn =
+            std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
+        if !cdn::attach(shims, model, hook_log) {
+            return false;
+        }
+        let Ok(mut set) = crate::hook::global().lock() else {
+            log.log(&format!("{}: off (hook set poisoned)", cdn::ID));
+            return false;
+        };
+        let mut on = Vec::new();
+        for builder in cdn::Builder::ALL {
+            let name = builder.name();
+            let prepared = match builder.locate(&scan) {
+                // SAFETY: `attach` has the client's allocator; the target is the unique match
+                // of this builder's locator in this image.
+                Ok(rva) => unsafe { cdn::prepare(&mut set, builder, base + rva as usize) }
+                    .map_err(|e| e.to_string()),
+                Err(e) => Err(e.to_string()),
+            };
+            match prepared {
+                Ok(()) => on.push(name),
+                Err(e) => log.log(&format!("{}: {name} off ({e})", cdn::ID)),
+            }
+        }
+        if on.is_empty() {
+            return false;
+        }
+        match set.install_all() {
+            Ok(()) => {
+                log.log(&format!("{}: hooked ({})", cdn::ID, on.join(", ")));
+                true
+            }
+            Err(e) => {
+                log.log(&format!("{}: not installed ({e})", cdn::ID));
                 false
             }
         }
