@@ -67,7 +67,7 @@ Source: `docs/phase-1/ai/ledger.md`, decisions: 56.
 
 ## Phase 2. Phoenix Canary release
 
-Source: `docs/phase-2/ai/ledger.md`, decisions: 80.
+Source: `docs/phase-2/ai/ledger.md`, decisions: 81.
 
 - Ruling: task 2.2.1 (Ghidra / IDA project) is reassigned from matvee to Nanda (owner Nanda, 2026-11-25, "move 2.2.1 to Nanda" (translated)) — why: the project feeds the hook targets of 2.1.5–2.1.6 and 2.2.2, which Nanda owns — risk: Nanda's RE load grows; 2.2.5 (matvee) depends on the project
 - Ruling: the local Phase 2 work and the open pull requests go straight into main without a new PR, and other local branches and worktrees are deleted (owner Nanda, 2026-11-26, "Влей в main и запушь все на гитхаб (сразу в main, без PR) после проверь все открытые PR и тоже влей их в мейн" (translated: "merge into main and push everything to GitHub (straight into main, no PR), then check all open PRs and merge them into main too")) — why: the owner wants one up-to-date main — risk: the local work gets no PR review and CI runs only after the push
@@ -149,3 +149,4 @@ Source: `docs/phase-2/ai/ledger.md`, decisions: 80.
 - Ruling: FakeDeafenDetector is removed from PhoeCord, its data part (`/phoecord flagged`) included (owner Nanda, 2026-11-30, "We delete it" (translated)) — why: its detection needs a voice `SPEAKING` feed PhoeCord does not have, and it was already out of v1.0 — risk: users of `/phoecord flagged` lose the command
 - Ruling: Translate's buttons and message accessory join task 2.4.9 (UI parts of the top plugins, before the release), Nanda the backend and ken the UI as for the rest of 2.4.9 (owner Nanda, 2026-11-30, "Into 2.4.9" (translated)) — why: `docs/ROADMAP.md` already listed them there and every v1.0 plugin is ready before the release — risk: 2.4.9 grows by one plugin whose backend is not built yet
 - Ruling: matvee does the RE for his own tasks himself, like ken and buslan: the functions and hooks of 2.1.10, 2.3.1, 2.3.12, 2.3.13 and 2.3.22; so every developer now does his own RE, and Nanda's RE covers only Nanda's own tasks and a contributor's (owner Nanda, 2026-11-30, "matvee also looks for the hooks himself" (translated)) — why: no task waits on Nanda's RE — risk: notes on shared GPUI functions can overlap; everything goes to phoecord-recon
+- Ruling: the MSRV stays at 1.88; egui-phosphor stays at 0.11 and Dependabot ignores it at >=0.12 (owner Nanda, 2026-11-30, "Fix it, keep the MSRV" (translated)) — why: egui-phosphor 0.12+ pulls egui 0.36, which needs rustc 1.95 — risk: the installer GUI's icons stay on an older release until the MSRV is raised
