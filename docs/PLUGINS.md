@@ -82,7 +82,7 @@ The 30 🎨 plugins of v1.0: BetterFolders, ShowMeYourName, RoleColorEverywhere,
 | FakeProfileThemes | Profile themes hidden in the bio | 🌐 Network | v1.0 | done |
 | FavoriteEmojiFirst | Favourite emoji first in autocomplete | 🎨 UI | v1.0 | 2 |
 | FixCodeblockGap | Remove the gap under code blocks | 🖌️ Theme | v1.0 | 2.3 |
-| FixImagesQuality | Load images at original resolution | 🌐 Network | v1.0 | partial: `originalImagesInChat` only (image attachments); the default optimised mode needs a UI hook, task 2.3.9 *(2)*; unverified on a live client |
+| FixImagesQuality | Load images at original resolution | 🌐 Network | v1.0 | partial: `originalImagesInChat` (image attachments, network layer); the default mode in-process on Phoenix (task 2.3.9, UI hook; not the image viewer); unverified on a live client *(2)* |
 | FixSpotifyEmbeds | Volume for Spotify embeds | 🎨 UI | 1.x | 2 |
 | ForceOwnerCrown | Owner crown on large servers | 🎨 UI | v1.0 | 2 |
 | FriendInvites | Friend invite links via commands | 🌐 Network | v1.0 | done — `/phoecord create-friend-invite`, `view-friend-invites`, `revoke-friend-invites` |

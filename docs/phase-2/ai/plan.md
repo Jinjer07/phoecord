@@ -362,7 +362,7 @@ Was blocked since Phase 1 (1.2.14, ruling 2026-11-26: a UI hook, not CDN interce
 
 **Done when:** (ruling, 2026-11-30) the user banner and avatar decoration URL builders are hooked, a URL from `picture_overrides` replaces the original's, anything else keeps it, and stand-in tests pass. USRBG and Decor are not part of the task and stay out of v1.0; the live check is in 2.5.1. The file list and bullets above are the plan as first written.
 
-### 2.3.9. FixImagesQuality's default mode on Phoenix (buslan)
+### 2.3.9. FixImagesQuality's default mode on Phoenix (Nanda; moved from buslan, 2026-11-30)
 
 Was the open part of task 1.2.15 (moved when Phase 1 closed, ruling 2026-11-26). `fix_images_quality` already does `originalImagesInChat` for image attachments on the network layer; the default mode, which asks the client's media proxy for the original size of every image in chat, changes how the client builds image URLs, so it needs the picture-loading path found and hooked in 2.3.8.
 
@@ -371,7 +371,7 @@ Was the open part of task 1.2.15 (moved when Phase 1 closed, ruling 2026-11-26).
 - Reuse 2.3.8's locator and hook; add the size/quality rewrite for this plugin only, when its default mode is on.
 - Panic guard and a locator miss turning only this feature off, as for every hook.
 
-**Done when:** with the default mode on, images in chat load at original resolution on Phoenix; nothing changes with the plugin off, and the proxy-side behaviour on Electron stays as it is.
+**Done when:** (ruling, 2026-11-30) in the default mode the client's attachment URL formatter is hooked, an attached image is asked for at its original size up to Vencord's cap and at the cap's area above it, anything else keeps the client's URL, and stand-in tests pass; the live check is in 2.5.1. The default mode stays out of v1.0. The file list and bullets above are the plan as first written.
 
 ### 2.3.10. Generic view-render wrap and message-row accessories (matvee)
 
@@ -635,7 +635,7 @@ Was task 1.4.10. On a real Mac (Apple Silicon, macOS 13+), with the `.dmg` of th
 
 Ruling, 2026-11-29: every check is done after v1.0, by everyone together. Tasks whose code was done and only checks were left are closed; their checks are here.
 
-- **Plugins:** every plugin on Phoenix (in-process and through the proxy) and on today's clients; MessageLogger's bulk delete (2.4.1); VolumeBooster in a call (2.3.16); AlwaysTrust (2.3.20); the picture URL hook (2.3.8); the live runs of the 2.3 UI hooks (2.3.15, 2.3.17–2.3.19, 2.3.23 and the others as they land).
+- **Plugins:** every plugin on Phoenix (in-process and through the proxy) and on today's clients; MessageLogger's bulk delete (2.4.1); VolumeBooster in a call (2.3.16); AlwaysTrust (2.3.20); the picture URL hook (2.3.8); FixImagesQuality's default mode (2.3.9); the live runs of the 2.3 UI hooks (2.3.15, 2.3.17–2.3.19, 2.3.23 and the others as they land).
 - **Builds:** `phoecord check` on each new Phoenix build, misses fixed within 48 hours (was 2.2.9; ken fixes his signatures, buslan reviews); the typed locators on other builds (2.2.5); the re-run that confirms `gateway_registry` is unique (2.2.6); `phoecord check --no-addresses` by hand until the workflow in `phoecord-recon` runs (2.2.6).
 - **Platforms:** real Windows, macOS and Linux machines: Desktop Phoenix on Linux and macOS (2.1.3, 2.1.4); the installers (.deb, .rpm, .dmg; 2.4.5); the 0.5.1 macOS fixes (2.4.8).
 

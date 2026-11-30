@@ -303,6 +303,7 @@ fn analyze(log: &Logger) -> Option<Report> {
         patched |= install_no_unblock_to_jump(log, sigs, text, &v);
         patched |= install_volume_booster(log, sigs, text, &v);
         patched |= install_picture_hook(log, sigs, text, &v);
+        patched |= install_attachment_size(log, sigs, text, &v);
         patched |= install_view_wraps(log, sigs, text, &v);
         patched |= install_settings_page(log, sigs, text, &v);
     } else {
@@ -832,6 +833,84 @@ fn install_picture_hook(
             }
             Err(e) => {
                 log.log(&format!("{}: not installed ({e})", cdn::ID));
+                false
+            }
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let _ = (log, sigs, text, v);
+        false
+    }
+}
+
+/// FixImagesQuality's default mode (2.3.9), if the plugin is on: the formatter of attachment
+/// URLs is hooked. Returns whether it is.
+fn install_attachment_size(
+    log: &Logger,
+    sigs: &[signatures::Signature],
+    text: &[u8],
+    v: &version::ClientVersion,
+) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use crate::hooks::attachment_size;
+        use crate::hooks::found::PictureUrl;
+        use phoecord_transport::config::{Config, Paths};
+        let id = attachment_size::ID;
+        let paths = Paths::resolve();
+        if !paths.config.is_file() {
+            return false;
+        }
+        // An unreadable config is already reported by the patches before this one.
+        if !Config::load(&paths.config).is_ok_and(|cfg| attachment_size::wanted(&cfg)) {
+            return false;
+        }
+        let scan = crate::hooks::found::Scan {
+            sigs,
+            text,
+            text_rva: v.text_rva,
+            image_len: image_len(),
+        };
+        let located = scan.allocator().and_then(|allocator| {
+            let formatter = scan.picture_url(PictureUrl::AttachmentUrl)?;
+            Ok((allocator, formatter))
+        });
+        let (allocator, formatter) = match located {
+            Ok(found) => found,
+            Err(e) => {
+                log.log(&format!("{id}: off ({e})"));
+                return false;
+            }
+        };
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let shims = (
+            base + allocator.rva as usize,
+            base + allocator.target.dealloc_rva as usize,
+        );
+        let hook_log: crate::hooks::guard::LogFn =
+            std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
+        let installed = match crate::hook::global().lock() {
+            // SAFETY: the allocator shims and the target are the unique matches of their
+            // locators in this image.
+            Ok(mut set) => unsafe {
+                attachment_size::prepare(&mut set, base + formatter.rva as usize, shims, hook_log)
+            }
+            .and_then(|()| set.install_all()),
+            Err(_) => {
+                log.log(&format!("{id}: off (hook set poisoned)"));
+                return false;
+            }
+        };
+        match installed {
+            Ok(()) => {
+                log.log(&format!("{id}: chat images hooked"));
+                true
+            }
+            Err(e) => {
+                log.log(&format!("{id}: not installed ({e})"));
                 false
             }
         }

@@ -10,9 +10,11 @@
 //! Setting, with Vencord's name and default: `originalImagesInChat` (default `false`). With
 //! Vencord's caveats: animated images always animate and large ones may lag.
 //!
-//! Not ported (Phase 2, needs a UI hook): the default mode, where chat shows a full resolution
-//! but optimised image and only the image viewer loads the original, and images inside embeds.
-//! Unverified against a live client.
+//! The default mode, where chat shows a full resolution but optimised image, is the loader's
+//! (task 2.3.9, `phoecord-loader` `hooks/attachment_size.rs`, in-process on Phoenix only).
+//!
+//! Not ported: the image viewer loading the original in the default mode, and images inside
+//! embeds. Unverified against a live client.
 
 use crate::state::dispatch_data_mut;
 use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
