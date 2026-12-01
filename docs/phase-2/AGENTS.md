@@ -31,7 +31,7 @@ If unsure, stop and ask the human to check `docs/phase-2/README.md`.
 
 ## Step 2: work
 
-- Branches: `feat/<short>`, `fix/<short>`, `docs/<short>` from a fresh `origin/main`. One task per PR. Nanda merges with **Rebase and merge** after green CI. **Every PR keeps all its commits** (ruling, 2026-11-29): a PR with 10 commits puts 10 commits in `main`, never 1. No PR is squash-merged, `wip` and fixup commits included, so keep commits clean before review. Squash and merge is turned off in the repository settings (2026-11-29).
+- Branches: `feat/<short>`, `fix/<short>`, `docs/<short>` from a fresh `origin/main`. One task per PR. **A PR delivers a whole task** (ruling, 2026-12-01): one PR per task that meets the task's "done when"; partial PRs ("part 1", "data side") are sent back unreviewed, unless the part unblocks another task (then the PR says which); only the live run stays in 2.5.1. Nanda merges with **Rebase and merge** after green CI. **Every PR keeps all its commits** (ruling, 2026-11-29): a PR with 10 commits puts 10 commits in `main`, never 1. No PR is squash-merged, `wip` and fixup commits included, so keep commits clean before review. Squash and merge is turned off in the repository settings (2026-11-29).
 - Before pushing: `bash scripts/check.sh` (Windows: `powershell -File scripts/check.ps1`).
 - Do not change `crates/phoecord-core/src/plugin.rs` unless the task says so and the developer is Nanda.
 - `unsafe` only in `crates/phoecord-loader`, each block with a `// SAFETY:` comment.
