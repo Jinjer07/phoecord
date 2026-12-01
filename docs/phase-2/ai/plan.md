@@ -527,6 +527,21 @@ Added by the owner's ruling of 2026-11-26 (UI surfaces v1.0 needs that no task c
 
 **Done when:** plugins add actions to the toolbox, and it opens the settings tab on Phoenix.
 
+### 2.3.24. PhoeCord settings section (Nanda)
+
+Added by the owner's ruling of 2026-12-01: PhoeCord gets its own section in Phoenix's settings sidebar, laid out as Vencord's "Vencord Settings", and turning plugins and themes on and off moves there from the developer page (2.3.3, 2.3.22). **Before the 1.0 release.**
+
+**Files:** `crates/phoecord-loader/src/hooks/settings_page.rs`, `crates/phoecord-loader/src/hooks/settings_host.rs`, `crates/phoecord-loader/src/ui/settings_view.rs`, `crates/phoecord-loader/src/ui/themes.rs`, a new locator for the settings sidebar
+
+- **Sidebar:** a "PhoeCord" heading in Phoenix's settings sidebar with four entries, each opening its own page: **PhoeCord**, **Plugins**, **Themes**, **Backup & Restore**. The developer page no longer carries PhoeCord's block.
+- **PhoeCord:** quick actions (open the settings folder, restart Discord, the source code); PhoeCord's own settings from `config.toml` (language, upstream proxy and the like) as switches, choices and text fields.
+- **Plugins:** a short header; search by name and a filter (all, on, off); a card per plugin: name, description, switch, and a cog when the plugin has settings, which opens every setting of that plugin with its own control (switch, text, number, choice, list); the "install a package" action from 2.3.3, with rights shown before the install, and removing a package.
+- **Themes:** the local themes as a list with the active one marked; a click applies it (2.3.22); open the themes folder, load the shipped themes that are missing, import a Vencord CSS theme (2.3.2). Online themes are out of scope.
+- **Backup & Restore:** a warning that importing overwrites the current settings; export to one file and import from it: plugin settings and their on/off state, the active theme, PhoeCord's own settings.
+- en + ru through `.ftl`. Every anchor is a typed locator (2.2.5), with the panic guard; a miss turns off only this surface.
+
+**Done when:** on Phoenix the settings sidebar has a PhoeCord section with these four pages; plugins and themes are turned on and off only from there; a backup exported on one install restores on another. The live run is 2.5.1.
+
 ## Stage 2.4. Release v1.0
 
 ### 2.4.1. Top plugins on Phoenix, network parts (ken)
