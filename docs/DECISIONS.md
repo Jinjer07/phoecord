@@ -67,7 +67,7 @@ Source: `docs/phase-1/ai/ledger.md`, decisions: 56.
 
 ## Phase 2. Phoenix Canary release
 
-Source: `docs/phase-2/ai/ledger.md`, decisions: 85.
+Source: `docs/phase-2/ai/ledger.md`, decisions: 87.
 
 - Ruling: task 2.2.1 (Ghidra / IDA project) is reassigned from matvee to Nanda (owner Nanda, 2026-11-25, "move 2.2.1 to Nanda" (translated)) — why: the project feeds the hook targets of 2.1.5–2.1.6 and 2.2.2, which Nanda owns — risk: Nanda's RE load grows; 2.2.5 (matvee) depends on the project
 - Ruling: the local Phase 2 work and the open pull requests go straight into main without a new PR, and other local branches and worktrees are deleted (owner Nanda, 2026-11-26, "Влей в main и запушь все на гитхаб (сразу в main, без PR) после проверь все открытые PR и тоже влей их в мейн" (translated: "merge into main and push everything to GitHub (straight into main, no PR), then check all open PRs and merge them into main too")) — why: the owner wants one up-to-date main — risk: the local work gets no PR review and CI runs only after the push
@@ -154,3 +154,5 @@ Source: `docs/phase-2/ai/ledger.md`, decisions: 85.
 - Ruling: 2.3.9 moves from buslan to Nanda and is done when the default mode's hook on the attachment URL formatter is written and tested on stand-in functions, with Vencord's cap; the image viewer is not part of it, the default mode stays out of v1.0, and the live check moves to 2.5.1 (owner Nanda, 2026-11-30, "Do 2.3.9", "Keep digging", "Yes, do it" (translated)) — why: close the task — risk: the arguments and the size record were read statically only, so a mistake can crash or break pictures on a client with the plugin on
 - Ruling: 2.1.10 (Gateway fixtures without personal data) moves from matvee to Nanda; the "done when" stays (owner Nanda, 2026-11-30, "take 2.1.10 from matvee" (translated)) — why: the owner's call; only the capture is left — risk: none
 - Ruling: CallTimer (2.3.16) is PhoeCord's own timer on the voice panel, not the client's existing timers in the channel list and the tab bar; buslan does its RE himself (owner Nanda, 2026-12-01, "Make our own" (translated)) — why: the owner wants it on the panel — risk: text that changes every second needs a render request each second, not read yet
+- Ruling: 2.3.12, 2.3.13 and 2.3.22 (matvee) come back as whole tasks, one PR each that meets the task's "done when"; partial PRs ("part 1", "data side") for them are sent back unreviewed; only the live run stays in 2.5.1 (owner Nanda, 2026-12-01, "send them back so he returns the whole task, not 50%" (translated); #268) — why: the owner wants finished surfaces, not halves — risk: fewer, larger PRs to review
+- Ruling: 2.3.22's shipped themes reach `<data>/themes` through the loader, not the installer: the loader embeds `themes/*.toml` and writes them when the folder is missing (owner Nanda, 2026-12-01, on #265) — why: the release does not ship `themes/`, so the installer has nothing to copy — risk: none
