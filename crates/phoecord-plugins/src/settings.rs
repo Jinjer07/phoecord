@@ -58,6 +58,8 @@ pub const KNOWN: &[&str] = &[
     "shiki_codeblocks",
     "show_timeout_duration",
     "user_messages_pronouns",
+    "show_me_your_name",
+    "role_color_everywhere",
 ];
 
 /// The specs of built-in plugin `id`, in the order the settings tab shows them.
@@ -801,6 +803,26 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-pronouns-show-self",
             ),
         ],
+        "show_me_your_name" => vec![
+            SettingSpec::choice(
+                "mode",
+                vec![Val::Int(0), Val::Int(1), Val::Int(2), Val::Int(3)],
+                Val::Int(0),
+                "setting-smyn-mode",
+            ),
+            SettingSpec::new(
+                "displayNames",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-smyn-display-names",
+            ),
+        ],
+        "role_color_everywhere" => vec![SettingSpec::new(
+            "chatMentions",
+            SettingKind::Bool,
+            Val::Bool(true),
+            "setting-rce-chat-mentions",
+        )],
         "volume_booster" => vec![SettingSpec::new(
             "multiplier",
             SettingKind::Number,

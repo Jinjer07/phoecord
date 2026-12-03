@@ -28,6 +28,7 @@ pub mod fake_nitro_view;
 pub mod fake_profile_themes;
 pub mod fix_images_quality;
 pub mod follow_user;
+pub mod force_owner_crown;
 pub mod friend_invites;
 pub mod game_activity_toggle;
 pub mod gif_provider_switcher;
@@ -42,6 +43,7 @@ pub mod message_link_embeds;
 pub mod message_logger;
 pub mod music_rich_presence;
 pub mod mutual_group_dms;
+pub mod names;
 pub mod new_guild_settings;
 pub mod no_blocked_messages;
 pub mod no_profile_themes;
@@ -62,11 +64,13 @@ pub mod reply_timestamp;
 pub mod reverse_image_search;
 pub mod review_db;
 pub mod rmcord;
+pub mod role_color_everywhere;
 pub mod send_timestamps;
 pub mod server_info;
 pub mod settings;
 pub mod shiki_codeblocks;
 pub mod show_hidden_things;
+pub mod show_me_your_name;
 pub mod show_timeout_duration;
 pub mod silent_delete;
 pub mod silent_message_toggle;
@@ -352,6 +356,26 @@ pub const I18N: &[(&str, &str, &str)] = &[
     ),
     ("blur_nsfw", "en", include_str!("../i18n/en/blur_nsfw.ftl")),
     ("blur_nsfw", "ru", include_str!("../i18n/ru/blur_nsfw.ftl")),
+    (
+        "show_me_your_name",
+        "en",
+        include_str!("../i18n/en/show_me_your_name.ftl"),
+    ),
+    (
+        "show_me_your_name",
+        "ru",
+        include_str!("../i18n/ru/show_me_your_name.ftl"),
+    ),
+    (
+        "role_color_everywhere",
+        "en",
+        include_str!("../i18n/en/role_color_everywhere.ftl"),
+    ),
+    (
+        "role_color_everywhere",
+        "ru",
+        include_str!("../i18n/ru/role_color_everywhere.ftl"),
+    ),
     (
         "volume_booster",
         "en",
@@ -806,6 +830,10 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(user_messages_pronouns::UserMessagesPronouns::with_store(
             user_messages_pronouns::shared_pronouns(),
         )),
+        // 2.3.13: the name plugins share one model, which the loader's name surfaces read.
+        Box::new(show_me_your_name::ShowMeYourName::new()),
+        Box::new(role_color_everywhere::RoleColorEverywhere::new()),
+        Box::new(force_owner_crown::ForceOwnerCrown::new()),
         Box::new(review_db),
         Box::new(translate),
         Box::new(friend_invites),
