@@ -137,6 +137,12 @@ impl Plugin for ShowMeYourName {
         matches!(event, EventKind::Dispatch { name } if crate::state::is_one_of(name, crate::names::EVENTS))
     }
 
+    /// The names come from the gateway: without this the loader never decodes it and the
+    /// model stays empty.
+    fn wants_gateway(&self) -> bool {
+        true
+    }
+
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
         if let Event::Dispatch { name, payload, .. } = event {
             self.names.set_show_me_your_name(Options::read(host));
