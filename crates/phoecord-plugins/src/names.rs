@@ -110,6 +110,8 @@ struct State {
     servers: HashMap<u64, Server>,
     /// The nicknames ShowMeYourName wrote into the traffic, by [`ours`]: not the users' own.
     ours: Bounded<u64, ()>,
+    /// The server whose member list the client shows ([`Names::member_list_guild`]).
+    list_guild: Option<u64>,
 }
 
 impl Default for State {
@@ -119,6 +121,7 @@ impl Default for State {
             members: Bounded::new(MEMBERS),
             servers: HashMap::new(),
             ours: Bounded::new(USERS),
+            list_guild: None,
         }
     }
 }
@@ -249,6 +252,19 @@ impl State {
                     self.members.remove(&(guild, user));
                 }
             }
+            "GUILD_MEMBER_LIST_UPDATE" => {
+                // A `SYNC` answers the client's own request for the list it shows; an `UPDATE` may
+                // be for a server it subscribed to earlier.
+                let sync = d
+                    .get("ops")
+                    .map(Val::as_list)
+                    .unwrap_or(&[])
+                    .iter()
+                    .any(|op| op.str_at(&["op"]) == Some("SYNC"));
+                if sync && let Some(guild) = d.id_at(&["guild_id"]) {
+                    self.list_guild = Some(guild);
+                }
+            }
             "MESSAGE_CREATE" | "MESSAGE_UPDATE" => {
                 if let Some(u) = d.get("author") {
                     self.user(u);
@@ -355,6 +371,29 @@ impl Names {
     /// user's own nickname.
     pub(crate) fn mark_ours(&self, nick: &str) {
         self.lock().ours.insert(ours(nick), ());
+    }
+
+    /// Reads one client → server gateway payload: the member list the client asks for (op 14, a
+    /// server's lazy request; op 37, subscriptions, when they name one server).
+    pub fn observe_send(&self, op: i64, payload: &Val) {
+        let d = dispatch_data(payload);
+        let guild = match op {
+            14 => d.id_at(&["guild_id"]),
+            37 => match d.get("subscriptions") {
+                Some(Val::Map(subs)) if subs.len() == 1 => subs[0].0.snowflake(),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(guild) = guild {
+            self.lock().list_guild = Some(guild);
+        }
+    }
+
+    /// The server whose member list the client shows: the last one it asked for (op 14 or 37) or
+    /// was sent a `SYNC` of. A member row gives the user, not the server.
+    pub fn member_list_guild(&self) -> Option<u64> {
+        self.lock().list_guild
     }
 
     /// `user`'s own nickname on `guild` (`Some(None)`: none); `None` when that membership is not
