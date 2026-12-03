@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-03
+
+Stage 2.2 finished and most of stage 2.3 on Desktop Phoenix, in-process: plugins see every outgoing gateway frame and the full `READY`, local replies and plugin REST calls work without the proxy, and PhoeCord now draws inside Phoenix itself: its own settings section (PhoeCord, Plugins, Themes, Backup & Restore), the themes engine with live switching, MessageLogger and Translate on message rows, profile sections, PlatformIndicators, PermissionsViewer and ViewIcons, plugin modals, a toolbox, quick plugin switches, VolumeBooster, VoiceDownload, BlurNSFW, AlwaysTrust, ShowAllMessageButtons and NoUnblockToJump. None of the on-screen parts has been run on Phoenix by the team yet (task 2.5.1). FakeDeafenDetector is removed.
+
 ### Fixed
 
 - Unindent also works on messages sent with files **through the proxy**: the text in their `payload_json` is unindented (the proxy has passed it to plugins since 2.4.2 a, for bodies up to 64 MiB). In an in-process launch (the loader on Phoenix) a message with files is still not unindented: `hooks/http.rs` reads JSON bodies only. A test now covers the plugin side.
