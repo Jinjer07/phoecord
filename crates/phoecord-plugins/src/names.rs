@@ -461,4 +461,27 @@ mod tests {
         assert!(names.who(None, BOB).is_none());
         assert!(!names.is_owner(G, BOB));
     }
+
+    #[test]
+    fn every_name_plugin_asks_for_the_gateway_and_its_events() {
+        use phoecord_core::{EventKind, Plugin};
+        let model = Arc::new(Names::default());
+        let plugins: [Box<dyn Plugin>; 3] = [
+            Box::new(crate::show_me_your_name::ShowMeYourName::with_model(
+                model.clone(),
+            )),
+            Box::new(crate::role_color_everywhere::RoleColorEverywhere::with_model(model.clone())),
+            Box::new(crate::force_owner_crown::ForceOwnerCrown::with_model(model)),
+        ];
+        for p in &plugins {
+            assert!(
+                p.wants_gateway(),
+                "{}: else the model stays empty",
+                p.manifest().id
+            );
+            for name in EVENTS {
+                assert!(p.wants(&EventKind::Dispatch { name }));
+            }
+        }
+    }
 }
