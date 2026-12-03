@@ -16,6 +16,11 @@
 //! The plugin reads the payload into [`shared_names`] first, so the model keeps the real names,
 //! and marks each line it writes ([`Names::mark_ours`]) so no later reader takes it for one.
 //!
+//! **Never sent back.** The client fills a moderator's "Change Nickname" field with the nickname
+//! it was given (recon #8, Nanda). So in `PATCH /guilds/{guild}/members/{user}` a `nick` the plugin
+//! wrote is put back to the member's real one, or dropped from the request when that is not
+//! known; a nickname the moderator typed goes out as it is.
+//!
 //! On Phoenix 0.1.0.2208 the name in a message header could not be rewritten where it is drawn
 //! (`phoecord-recon` #8: the leaf was rewritten, the screen kept the old name), hence the traffic.
 //!
@@ -156,7 +161,11 @@ impl Plugin for ShowMeYourName {
     }
 
     fn wants(&self, event: &EventKind) -> bool {
-        matches!(event, EventKind::Dispatch { name } if crate::state::is_one_of(name, crate::names::EVENTS))
+        match event {
+            EventKind::Dispatch { name } => crate::state::is_one_of(name, crate::names::EVENTS),
+            EventKind::RestRequest { method, route } => member_patch(method, route).is_some(),
+            _ => false,
+        }
     }
 
     /// The names come from the gateway: without this the loader never decodes it and the
@@ -166,8 +175,19 @@ impl Plugin for ShowMeYourName {
     }
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
-        let Event::Dispatch { name, payload, .. } = event else {
-            return Verdict::Pass;
+        let (name, payload) = match event {
+            Event::Dispatch { name, payload, .. } => (name, payload),
+            Event::RestRequest {
+                method,
+                route,
+                body: Some(body),
+            } => {
+                return match member_patch(method, route) {
+                    Some((guild, user)) if self.unwrite(guild, user, body) => Verdict::Changed,
+                    _ => Verdict::Pass,
+                };
+            }
+            _ => return Verdict::Pass,
         };
         let options = Options::read(host);
         self.names.set_show_me_your_name(options);
@@ -181,7 +201,40 @@ impl Plugin for ShowMeYourName {
     }
 }
 
+/// `PATCH /guilds/{guild}/members/{user}`, a member changed by a moderator (not `@me`): the
+/// server and the user.
+fn member_patch(method: &str, route: &str) -> Option<(u64, u64)> {
+    let path = route.split('?').next().unwrap_or(route);
+    let seg: Vec<&str> = path.trim_matches('/').split('/').collect();
+    match (method, seg.as_slice()) {
+        ("PATCH", ["guilds", guild, "members", user]) => {
+            Some((guild.parse().ok()?, user.parse().ok()?))
+        }
+        _ => None,
+    }
+}
+
 impl ShowMeYourName {
+    /// Puts back the real nickname in a member `PATCH` whose `nick` is one this plugin wrote, or
+    /// drops `nick` when the real one is not known. Whether the body changed.
+    fn unwrite(&self, guild: u64, user: u64, body: &mut Val) -> bool {
+        let Some(nick) = body.str_at(&["nick"]) else {
+            return false;
+        };
+        if !self.names.is_ours(nick) {
+            return false;
+        }
+        match self.names.real_nick(guild, user) {
+            Some(real) => body.set("nick", real.map_or(Val::Null, Val::Str)),
+            None => {
+                if let Val::Map(m) = body {
+                    m.retain(|(k, _)| !matches!(k, Val::Str(k) | Val::Atom(k) if k == "nick"));
+                }
+            }
+        }
+        true
+    }
+
     /// Writes the line [`text`] gives as the nickname of every member in the dispatch, but `me`.
     /// Whether anything changed.
     fn rename(&self, name: &str, payload: &mut Val, options: Options, me: Option<u64>) -> bool {
@@ -461,5 +514,68 @@ mod tests {
             send(&plugin, &mut host, "MESSAGE_CREATE", &mut dm),
             Verdict::Pass
         );
+    }
+
+    fn patch(plugin: &ShowMeYourName, route: &str, body: &mut Val) -> Verdict {
+        let mut host = host();
+        plugin.on_event(
+            &mut host,
+            Event::RestRequest {
+                method: "PATCH",
+                route,
+                body: Some(body),
+            },
+        )
+    }
+
+    #[test]
+    fn a_written_nickname_is_never_saved_to_the_server() {
+        let names = Arc::new(Names::default());
+        let plugin = ShowMeYourName::with_model(names.clone());
+        let mut host = host();
+        let mut d = crate::testutil::j(&format!(
+            r#"{{"guild_id":"{G}","members":[
+                 {{"user":{{"id":"{BOB}","username":"bob"}},"nick":"Bobby","roles":[]}},
+                 {{"user":{{"id":"{KVI}","username":"ra7air","global_name":"Kviirz"}},"nick":null,"roles":[]}}]}}"#
+        ));
+        assert_eq!(
+            send(&plugin, &mut host, "GUILD_MEMBERS_CHUNK", &mut d),
+            Verdict::Changed
+        );
+        let route = |u: u64| format!("/guilds/{G}/members/{u}");
+        assert!(plugin.wants(&EventKind::RestRequest {
+            method: "PATCH",
+            route: &route(BOB)
+        }));
+        assert!(!plugin.wants(&EventKind::RestRequest {
+            method: "PATCH",
+            route: &format!("/guilds/{G}/members/@me")
+        }));
+        assert!(!plugin.wants(&EventKind::RestRequest {
+            method: "GET",
+            route: &route(BOB)
+        }));
+
+        // Saved as the client filled it: the real nickname goes out.
+        let mut body = crate::testutil::j(r#"{"nick":"bob (Bobby)","roles":["1"]}"#);
+        assert_eq!(patch(&plugin, &route(BOB), &mut body), Verdict::Changed);
+        assert_eq!(body.str_at(&["nick"]), Some("Bobby"));
+        assert!(body.get("roles").is_some());
+        // No nickname of their own: none goes out.
+        let mut body = crate::testutil::j(r#"{"nick":"ra7air (Kviirz)"}"#);
+        assert_eq!(patch(&plugin, &route(KVI), &mut body), Verdict::Changed);
+        assert_eq!(body.get("nick"), Some(&Val::Null));
+        // A nickname the moderator typed goes out as it is.
+        let mut body = crate::testutil::j(r#"{"nick":"Robert"}"#);
+        assert_eq!(patch(&plugin, &route(BOB), &mut body), Verdict::Pass);
+        assert_eq!(body.str_at(&["nick"]), Some("Robert"));
+        // A member the model does not know: the written nickname is dropped, nothing else.
+        let mut body = crate::testutil::j(r#"{"nick":"bob (Bobby)","mute":true}"#);
+        assert_eq!(
+            patch(&plugin, &format!("/guilds/{G}/members/999"), &mut body),
+            Verdict::Changed
+        );
+        assert_eq!(body.get("nick"), None);
+        assert_eq!(body.get("mute").and_then(Val::as_bool), Some(true));
     }
 }
