@@ -2171,6 +2171,74 @@ fn member_row_surface(
     }
 }
 
+/// The marks after a name in the member list (2.3.13): ForceOwnerCrown's crown. Registered only
+/// when `force_owner_crown` is on at start and the element functions (with their layout, to pin)
+/// are found. After PlatformIndicators' pills, which it keeps clear of.
+#[cfg(target_arch = "x86_64")]
+fn name_icons_surface(
+    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+) {
+    use crate::hooks::name_icons;
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    let on = crate::ui::name::On {
+        show_me_your_name: config.is_enabled("show_me_your_name"),
+        role_color_everywhere: config.is_enabled("role_color_everywhere"),
+        force_owner_crown: config.is_enabled("force_owner_crown"),
+    };
+    // The crown is the only mark drawn there yet.
+    if !on.force_owner_crown {
+        return;
+    }
+    let found = match scan.element_builders() {
+        Ok(found) => found,
+        Err(e) => return log.log(&format!("names: member list off ({e})")),
+    };
+    let text = match scan.element_text() {
+        Ok(text) => text,
+        Err(e) => return log.log(&format!("names: member list off ({e})")),
+    };
+    let styling = match scan
+        .element_styling()
+        .and_then(|styling| Ok((styling, scan.element_layout()?)))
+    {
+        Ok((styling, _)) => styling,
+        Err(e) => return log.log(&format!("names: member list off, no style ({e})")),
+    };
+    // SAFETY: each address is the unique match of that function's locator in this image, and the
+    // style's layout was located in it.
+    let builders = unsafe {
+        crate::hooks::element::Builders::at(
+            base + found.rva as usize,
+            base + found.target.push_child_rva as usize,
+            base + found.target.into_any_rva as usize,
+        )
+        .with_text(base + text.rva as usize)
+        .with_styling(crate::hooks::element::Styling::at(
+            base + styling.rva as usize,
+            base + styling.target.interactivity_rva as usize,
+            base + styling.target.default_style_rva as usize,
+            base + styling.target.alloc_rva as usize,
+        ))
+        .with_layout()
+    };
+    log.log("names: owner's crown in the member list on");
+    // SAFETY: the builders are the client's own, and `add` puts the hook on `MemberRowView`'s
+    // render only.
+    unsafe {
+        name_icons::add(
+            hooks,
+            crate::hooks::detour::ProcessMemory,
+            builders,
+            phoecord_plugins::names::shared_names(),
+            on,
+        );
+    }
+}
+
 /// Translate's chat bar button (2.4.11): registered only when `translate` is on at start and the
 /// element functions (with their layout, to pin and colour) and the click functions are found.
 #[cfg(target_arch = "x86_64")]
@@ -2590,6 +2658,7 @@ fn install_view_wraps(
         modal_surface(&mut hooks, &scan, base, log);
         message_row_surface(&mut hooks, &scan, base, log);
         member_row_surface(&mut hooks, &scan, base, log);
+        name_icons_surface(&mut hooks, &scan, base, log);
         chat_bar_surface(&mut hooks, &scan, base, log);
         account_surface(&mut hooks, &scan, find_settings_page(text, v), base, log);
         toolbox_surface(&mut hooks, &scan, find_settings_page(text, v), base, log);

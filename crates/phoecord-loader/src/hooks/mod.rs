@@ -66,6 +66,9 @@ pub mod member_row;
 pub mod message_row;
 /// The modals plugins open, over the layer stack (task 2.3.12).
 pub mod modal;
+/// The marks after a name in the member list: ForceOwnerCrown's crown (task 2.3.13).
+#[cfg(feature = "dll")]
+pub mod name_icons;
 /// The overlay over the whole client, on the view-render wrap (task 2.3.21).
 pub mod overlay;
 /// What stands at a function's entry beside a mod that patched it (task 2.3.24).
