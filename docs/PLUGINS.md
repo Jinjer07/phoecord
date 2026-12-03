@@ -39,7 +39,7 @@ The 30 🎨 plugins of v1.0: BetterFolders, ShowMeYourName, RoleColorEverywhere,
 | AddAttachments | Add attachments while editing a message | 🎨 UI | 1.x | 2 |
 | AlwaysAnimate | Animate everything that can be animated | 🎨 UI | 1.x | 2 |
 | AlwaysExpandRoles | Expand the role list in profile popouts | 🎨 UI | 1.x | 2 |
-| AlwaysTrust | Skip untrusted-domain and suspicious-file warnings | 🎨 UI | v1.0 | 2.3.20: hooks written (`[plugins.always_trust]`), off by default, signatures for 0.1.0.2208, not checked live |
+| AlwaysTrust | Skip untrusted-domain and suspicious-file warnings | 🎨 UI | v1.0 | done: 2.3.20: hooks written (`[plugins.always_trust]`), off by default, signatures for 0.1.0.2208, not checked live |
 | AnonymiseFileNames | Anonymise uploaded file names | 🌐 Network | v1.0 | done (cloud uploads; the per-file toggle button is Phase 2) |
 | AutoDNDWhilePlaying | Set your status automatically while a game runs | 🌐 Network | v1.0 | done (shown status only, the setting stays) |
 | BetterFolders | Server folders in their own sidebar | 🎨 UI | v1.0 | 2 |
@@ -127,7 +127,7 @@ The 30 🎨 plugins of v1.0: BetterFolders, ShowMeYourName, RoleColorEverywhere,
 | NoSystemBadge | No taskbar unread badge | 🎨 UI | 1.x | 2 |
 | NoTrack | Block analytics and crash reports (on by default) | 🌐 Network | v1.0 | done |
 | NoTypingAnimation | No typing dots animation | 🎨 UI | 1.x | 2 |
-| NoUnblockToJump | Jump to blocked users' messages | 🎨 UI | v1.0 | 2.3.20: hook written (`[plugins.no_unblock_to_jump]`), off by default, signature for 0.1.0.2208, not checked live |
+| NoUnblockToJump | Jump to blocked users' messages | 🎨 UI | v1.0 | done: 2.3.20: hook written (`[plugins.no_unblock_to_jump]`), off by default, signature for 0.1.0.2208, not checked live |
 | NotificationVolume | Separate notification volume | 🎨 UI | 1.x | 2 |
 | oneko | A cat that follows the mouse | 🎨 UI | 1.x | 2 |
 | OnePingPerDM | One ping per DM sender until read | 🎨 UI | 1.x | 2 |
@@ -135,7 +135,7 @@ The 30 🎨 plugins of v1.0: BetterFolders, ShowMeYourName, RoleColorEverywhere,
 | OverrideForumDefaults | Your own forum layout and sort | 🌐 Network | v1.0 | done: default forum layout and sort rewritten in payloads |
 | PauseInvitesForever | Pause invites indefinitely | 🌐 + 🎨 | v1.0 | done: data — `/phoecord pauseinvites` / 2 (invite dialog link) |
 | PermissionFreeWill | No client-side permission limits | 🎨 UI | 1.x | 2 |
-| PermissionsViewer | View user, channel and role permissions | 🎨 UI | v1.0 | 2.4.9: data done (`permissions_viewer`: a member's "granted by" list, a server's roles, a channel's overwrites, effective permissions; `permissionsSortOrder`; on Phoenix the profile writes the list as text, not checked live); 2.4.9 UI: on the Phoenix profile, the owner badge and a chip per permission (Administrator red, folded past 12), not checked live; popout, modal and menu entries: 2.4.10 (ken; waits on 2.3.12) |
+| PermissionsViewer | View user, channel and role permissions | 🎨 UI | v1.0 | partial: 2.4.9: data done (`permissions_viewer`: a member's "granted by" list, a server's roles, a channel's overwrites, effective permissions; `permissionsSortOrder`; on Phoenix the profile writes the list as text, not checked live); 2.4.9 UI: on the Phoenix profile, the owner badge and a chip per permission (Administrator red, folded past 12), not checked live; popout, modal and menu entries: 2.4.10 (ken; waits on 2.3.12) |
 | petpet | /petpet headpat GIF command | 🌐 Network | v1.0 | done — `/phoecord petpet` |
 | PictureInPicture | Picture-in-picture for videos | 🎨 UI | v1.0 | 2 |
 | PinDMs | Pin DMs to the top | 🎨 UI | v1.0 | 2 |
@@ -158,8 +158,8 @@ The 30 🎨 plugins of v1.0: BetterFolders, ShowMeYourName, RoleColorEverywhere,
 | ServerInfo | Server info view | 🌐 + 🎨 | v1.0 | done: data — `/phoecord serverinfo`, with your friends, blocked and ignored users in that server (one gateway op 8) / 2 (menu item, modal) |
 | ServerListIndicators | Online friends or server count in the list | 🎨 UI | 1.x | 2 |
 | ShikiCodeblocks | VS Code-style code blocks | 🎨 UI | v1.0 | 2 |
-| ShowAllMessageButtons | Always show all message buttons | 🎨 UI | v1.0 | 2.3.20: hook written (`[plugins.show_all_message_buttons]`), off by default, signature for 0.1.0.2208, not checked live. It forces Shift in the client's cache of held modifiers, not only for the message row: other Shift-gated hover reveals show too, the buttons appear from the first key press after start, and pressing Shift alone is no longer reported as a change. Key events carry the real Shift; whether a click reads the cache (Shift+click on "Delete message" deletes without asking) is checked in 2.5.1 |
-| ShowConnections | Connected accounts in popouts | 🎨 UI | v1.0 | 2 |
+| ShowAllMessageButtons | Always show all message buttons | 🎨 UI | v1.0 | done: 2.3.20: hook written (`[plugins.show_all_message_buttons]`), off by default, signature for 0.1.0.2208, not checked live. It forces Shift in the client's cache of held modifiers, not only for the message row: other Shift-gated hover reveals show too, the buttons appear from the first key press after start, and pressing Shift alone is no longer reported as a change. Key events carry the real Shift; whether a click reads the cache (Shift+click on "Delete message" deletes without asking) is checked in 2.5.1 |
+| ShowConnections | Connected accounts in popouts | 🎨 UI | v1.0 | partial: on Phoenix (in-process) the profile lists the linked accounts as text (2.3.14), not checked live / 2 (icons and links) |
 | ShowHiddenChannels | Show channels you cannot open | ⛔ N/A | — | removed (owner's ruling, 2026-11-26): no longer works on any Discord client |
 | ShowHiddenThings | Show hidden and moderator-only things | 🌐 + 🎨 | v1.0 | done: data — timeouts and paused invites, `/phoecord hiddenthings` / 2 (icons, mod view) |
 | ShowMeYourName | Usernames next to nicknames | 🎨 UI | v1.0 | 2 |
@@ -190,12 +190,12 @@ The 30 🎨 plugins of v1.0: BetterFolders, ShowMeYourName, RoleColorEverywhere,
 | VcNarrator | Announce voice joins and leaves | 🌐 + 🎨 | v1.0 | done: data — desktop notifications, no speech / 2 (TTS, test button) |
 | VencordToolbox | Quick actions button | ♻️ Replaced | — | PhoeCord toolbox in the client: switches in Phoenix's title bar (2.3.23) |
 | VesktopPatches | Vesktop patches | ⛔ N/A | — | Vesktop only |
-| ViewIcons | Click avatars and banners to view them | 🎨 UI | v1.0 | 2.4.9: data done (`view_icons`: links per user, server and group DM at `imgSize` and 4096, `format`); 2.4.9 UI: on the Phoenix profile, a button per picture that opens it at full size in the browser, not checked live; menu entries and the image window: 2.4.10 (ken; waits on 2.3.12 and a safe image element) |
+| ViewIcons | Click avatars and banners to view them | 🎨 UI | v1.0 | partial: 2.4.9: data done (`view_icons`: links per user, server and group DM at `imgSize` and 4096, `format`); 2.4.9 UI: on the Phoenix profile, a button per picture that opens it at full size in the browser, not checked live; menu entries and the image window: 2.4.10 (ken; waits on 2.3.12 and a safe image element) |
 | ViewRaw | View raw message, channel or server JSON | 🌐 + 🎨 | v1.0 | done: data — `/phoecord viewraw`; "View Raw" in Phoenix's message, user and channel menus (2.3.5, 2.3.11; answer as a local message, checked live 2026-11-27) / 2 (other menus, modal, copy buttons) |
 | VoiceChatDoubleClick | Join voice on double-click | 🎨 UI | 1.x | 2 |
 | VoiceDownload | Download voice messages | 🎨 UI | v1.0 | done: "Download voice message" in Phoenix's message menu answers with the file's link as a local message (2.3.16) / 2 (a button on the player) |
 | VoiceMessages | Send voice messages like on mobile | 🌐 + 🎨 | v1.0 | done: data — `/phoecord voicemessage` (an .ogg file) / 2 (recording) |
-| VolumeBooster | Volume above 200% | 🌐 + 🎨 | v1.0 | 2.3.16: the volume clamps and sliders can be raised on Phoenix, and the account is never sent more than 200 % (`[plugins.volume_booster]`, off by default); not checked live |
+| VolumeBooster | Volume above 200% | 🌐 + 🎨 | v1.0 | done: 2.3.16: the volume clamps and sliders can be raised on Phoenix, and the account is never sent more than 200 % (`[plugins.volume_booster]`, off by default); not checked live |
 | WebContextMenus | Context menus on web | ⛔ N/A | — | web only |
 | WebKeybinds | Keybinds on web | ⛔ N/A | — | web only |
 | WebPWA | Install as a PWA | ⛔ N/A | — | browser only |
