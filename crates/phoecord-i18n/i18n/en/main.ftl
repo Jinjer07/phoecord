@@ -737,7 +737,6 @@ phoenix-settings-install-failed = The package was not installed
 phoenix-settings-save-failed = The setting was not saved
 phoenix-settings-themes = Themes
 phoenix-settings-themes-none = No themes found. Put .toml themes in the themes folder of PhoeCord.
-phoenix-settings-themes-restart = The first theme you pick applies after Discord restarts; after that a pick applies at once.
 phoenix-settings-theme-failed = The theme was not applied
 phoenix-sidebar-heading = PhoeCord
 phoenix-sidebar-phoecord = PhoeCord

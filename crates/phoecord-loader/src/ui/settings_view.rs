@@ -8,9 +8,9 @@
 //! (labelled with the name), description, version line, a crash note, what a package may do, and
 //! its settings. A yes/no setting is a switch; any other kind is shown as "label: value" and
 //! changed in `config.toml`. The last section is the themes picker (task 2.3.22): a switch per
-//! theme, on for the active one, and under it the theme's colours as text (`#rrggbb`), because
-//! there is no colour element to draw a swatch with. TODO(2.3.22): swatches, when a style setter
-//! is found.
+//! theme, on for the active one, and under it the theme's colours as text (`#rrggbb`). This is the
+//! plain fallback page: the Themes page of PhoeCord's settings section (2.3.24,
+//! [`super::section::themes`]) draws the same colours as swatches.
 
 use super::packages::Confirm;
 use super::settings::{Control, Edit, Page, Row, Stored};
@@ -84,8 +84,6 @@ pub fn items(page: &Page, themes: &themes::Page, ui: &dyn Fn(&str) -> String) ->
     out.push(Item::Text(ui("phoenix-settings-themes")));
     if themes.entries.is_empty() {
         out.push(Item::Text(ui("phoenix-settings-themes-none")));
-    } else {
-        out.push(Item::Text(ui("phoenix-settings-themes-restart")));
     }
     for entry in &themes.entries {
         out.push(Item::Switch {
@@ -396,7 +394,6 @@ mod tests {
                 text("ClearURLs: MODE: Option A"),
                 text("ClearURLs: HOSTS: x, y"),
                 text("phoenix-settings-themes"),
-                text("phoenix-settings-themes-restart"),
                 switch("Light", true, Action::Theme { id: "light".into() }),
                 text("background #ffffff, text #000000"),
                 switch("Bare", false, Action::Theme { id: "bare".into() }),
@@ -512,7 +509,6 @@ mod tests {
                 "phoenix-settings-save-failed",
                 "phoenix-settings-themes",
                 "phoenix-settings-themes-none",
-                "phoenix-settings-themes-restart",
                 "phoenix-settings-theme-failed",
             ] {
                 assert!(tr.try_t(key).is_some(), "{lang} lacks {key}");

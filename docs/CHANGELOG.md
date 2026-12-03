@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Changed
+
+- 2.3.22 (themes picker, closed): the first theme picked on a fresh install now applies without a restart. The loader puts the theme hook on at every start, with an empty theme (the client's own colours) when there is no `theme.toml` yet, and the 2-second reload then applies the file the picker writes. The "applies after Discord restarts" note is gone from the Themes page and the settings page (English and Russian). Colour squares, the shipped themes written into an empty install and the CSS import were already on 2.3.24's Themes page. Not run on Phoenix (2.5.1).
+
 ## [0.8.0] - 2026-12-03
 
 Stage 2.2 finished and most of stage 2.3 on Desktop Phoenix, in-process: plugins see every outgoing gateway frame and the full `READY`, local replies and plugin REST calls work without the proxy, and PhoeCord now draws inside Phoenix itself: its own settings section (PhoeCord, Plugins, Themes, Backup & Restore), the themes engine with live switching, MessageLogger and Translate on message rows, profile sections, PlatformIndicators, PermissionsViewer and ViewIcons, plugin modals, a toolbox, quick plugin switches, VolumeBooster, VoiceDownload, BlurNSFW, AlwaysTrust, ShowAllMessageButtons and NoUnblockToJump. None of the on-screen parts has been run on Phoenix by the team yet (task 2.5.1). FakeDeafenDetector is removed.

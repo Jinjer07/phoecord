@@ -22,7 +22,6 @@ pub const KEYS: &[&str] = &[
     "phoenix-themes-import-pick",
     "phoenix-themes-err-too-big",
     "phoenix-themes-none",
-    "phoenix-settings-themes-restart",
 ];
 
 /// `<data>/themes`.
@@ -64,8 +63,6 @@ pub struct Page {
     pub active_label: String,
     pub entries: Vec<themes::Entry>,
     pub empty: Option<String>,
-    /// Shown while no theme was ever picked: the hook is installed only at a start with one.
-    pub restart_note: Option<String>,
 }
 
 /// The page. The first time, when there is no themes folder, the shipped themes are written into
@@ -81,7 +78,6 @@ pub fn page(paths: &Paths, ui: &dyn Fn(&str) -> String) -> Page {
         actions: Action::ALL.map(|a| (a, ui(a.key()))).to_vec(),
         active_label: ui("phoenix-themes-active"),
         empty: entries.is_empty().then(|| ui("phoenix-themes-none")),
-        restart_note: (!active.is_file()).then(|| ui("phoenix-settings-themes-restart")),
         entries,
     }
 }
@@ -185,7 +181,6 @@ mod tests {
         let p = page(&paths, &ui);
         assert_eq!(p.entries.len(), themes::SHIPPED.len());
         assert!(p.empty.is_none());
-        assert!(p.restart_note.is_some());
         assert_eq!(p.actions.len(), 3);
         themes::select(&folder(&paths), "light", &active_file(&paths)).unwrap();
         let p = page(&paths, &ui);
@@ -196,7 +191,6 @@ mod tests {
             .map(|e| e.id.as_str())
             .collect();
         assert_eq!(active, ["light"]);
-        assert!(p.restart_note.is_none());
     }
 
     #[test]
