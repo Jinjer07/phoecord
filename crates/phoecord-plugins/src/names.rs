@@ -357,6 +357,15 @@ impl Names {
         self.lock().ours.insert(ours(nick), ());
     }
 
+    /// `user`'s own nickname on `guild` (`Some(None)`: none); `None` when that membership is not
+    /// known.
+    pub(crate) fn real_nick(&self, guild: u64, user: u64) -> Option<Option<String>> {
+        self.lock()
+            .members
+            .get(&(guild, user))
+            .map(|m| m.nick.clone())
+    }
+
     /// Whether `nick` is one ShowMeYourName wrote.
     pub(crate) fn is_ours(&self, nick: &str) -> bool {
         self.lock().ours.get(&ours(nick)).is_some()
