@@ -5,19 +5,15 @@
 //! The plugins and the model they fill are in `phoecord_plugins`: [`Names`] (what users are
 //! called, role colours, owners, from the gateway), and per plugin what it does with them:
 //!
-//! * ShowMeYourName ([`show_me_your_name::text`]): the text, at a message's author only, as
-//!   Vencord does;
+//! * ShowMeYourName: nothing here. It writes `username (Nickname)` into the nicknames the client
+//!   is sent (`phoecord_plugins::show_me_your_name`), and the client draws that itself;
 //! * RoleColorEverywhere ([`role_color_everywhere::color`]): the colour, in mentions;
 //! * ForceOwnerCrown ([`force_owner_crown::crown`]): a crown after the name, in the member list.
-//!
-//! In chat the author's name is rewritten in place ([`chat_name`], drawn by
-//! `hooks::chat_name`), as one line of text ([`plain`]).
 //!
 //! A plugin counts when it was on at start ([`On`]), like the loader's other surfaces; its
 //! settings are the ones it last read, so a change applies at the next draw.
 
 use phoecord_plugins::names::{Names, Place};
-use phoecord_plugins::show_me_your_name::{self, NameText};
 use phoecord_plugins::{force_owner_crown, role_color_everywhere};
 
 /// Which name plugins were on at start.
@@ -54,8 +50,6 @@ impl Icon {
 /// What the plugins change about one name; everything `None` or empty leaves the client's own.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NameStyle {
-    /// The text in place of the name: `first`, then `second` quieter.
-    pub text: Option<NameText>,
     /// The colour (`0xRRGGBB`) in place of the name's own.
     pub color: Option<u32>,
     /// Marks after the name, in order.
@@ -65,21 +59,14 @@ pub struct NameStyle {
 impl NameStyle {
     /// Whether nothing changes.
     pub fn is_plain(&self) -> bool {
-        self.text.is_none() && self.color.is_none() && self.icons.is_empty()
+        self.color.is_none() && self.icons.is_empty()
     }
 }
 
 /// What the plugins that were on at start change about `user`'s name at `place`, on server
-/// `guild` (`None` outside one). A user `names` never saw keeps their text.
+/// `guild` (`None` outside one). A user `names` never saw is left as the client draws them.
 pub fn style(names: &Names, on: On, place: Place, guild: Option<u64>, user: u64) -> NameStyle {
     let mut style = NameStyle::default();
-    if on.show_me_your_name
-        && place == Place::Chat
-        && let Some(who) = names.who(guild, user)
-    {
-        let options = names.show_me_your_name().unwrap_or_default();
-        style.text = Some(show_me_your_name::text(&who, options));
-    }
     if on.role_color_everywhere {
         let options = names.role_color_everywhere().unwrap_or_default();
         style.color = role_color_everywhere::color(names, options, place, guild, user);
@@ -88,29 +75,6 @@ pub fn style(names: &Names, on: On, place: Place, guild: Option<u64>, user: u64)
         style.icons.push(Icon::Crown);
     }
     style
-}
-
-/// A name as one line of plain text: `first`, then `second` in brackets. The client's name
-/// element has one style, so Vencord's quieter second name is drawn as `first (second)`.
-pub fn plain(text: &NameText) -> String {
-    match &text.second {
-        Some(second) => format!("{} ({second})", text.first),
-        None => text.first.clone(),
-    }
-}
-
-/// What ShowMeYourName draws in place of a message author's name the client shows as `shown`,
-/// when it was on at start; `None` to leave the name as it is (the plugin was off, `shown` is
-/// none of the author's names, or nothing changes). The row gives the author, not the server,
-/// so which nickname it is comes from `shown` ([`Names::who_named`]).
-pub fn chat_name(names: &Names, on: On, author: u64, shown: &str) -> Option<String> {
-    if !on.show_me_your_name {
-        return None;
-    }
-    let who = names.who_named(author, shown)?;
-    let options = names.show_me_your_name().unwrap_or_default();
-    let line = plain(&show_me_your_name::text(&who, options));
-    (line != shown).then_some(line)
 }
 
 #[cfg(test)]
@@ -143,22 +107,15 @@ mod tests {
     #[test]
     fn each_place_gets_what_its_plugins_change() {
         let names = names();
-        let chat = style(&names, ALL, Place::Chat, Some(G), BOB);
-        let text = chat.text.unwrap();
-        assert_eq!(
-            (text.first.as_str(), text.second.as_deref()),
-            ("bob", Some("Bobby"))
-        );
-        assert_eq!(chat.color, None, "the client colours an author itself");
-        assert!(chat.icons.is_empty());
+        // ShowMeYourName changes the traffic, not the drawing; the client colours an author.
+        assert!(style(&names, ALL, Place::Chat, Some(G), BOB).is_plain());
 
         let mention = style(&names, ALL, Place::Mention, Some(G), BOB);
         assert_eq!(mention.color, Some(0xff0000));
-        assert!(mention.text.is_none());
 
         let list = style(&names, ALL, Place::MemberList, Some(G), BOB);
         assert_eq!(list.icons, [Icon::Crown]);
-        assert!(list.text.is_none() && list.color.is_none());
+        assert!(list.color.is_none());
 
         assert!(style(&names, ALL, Place::DmHeader, None, BOB).is_plain());
     }
@@ -172,23 +129,5 @@ mod tests {
         }
         assert!(!On::default().any());
         assert!(ALL.any());
-    }
-
-    #[test]
-    fn the_author_in_chat_gets_both_names_in_one_line() {
-        let names = names();
-        let on = On {
-            show_me_your_name: true,
-            ..On::default()
-        };
-        assert_eq!(
-            chat_name(&names, on, BOB, "Bobby").as_deref(),
-            Some("bob (Bobby)")
-        );
-        assert_eq!(chat_name(&names, On::default(), BOB, "Bobby"), None);
-        assert_eq!(chat_name(&names, on, BOB, "someone else"), None);
-        assert_eq!(chat_name(&names, on, STRANGER, "Bobby"), None);
-        // Username only, no nickname: the same name, nothing to change.
-        assert_eq!(chat_name(&names, on, BOB, "bob"), None);
     }
 }

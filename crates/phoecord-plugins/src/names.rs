@@ -5,7 +5,10 @@
 //! member's server nickname and roles, each server's roles (colour and position) and its owner.
 //! [`ShowMeYourName`](crate::show_me_your_name), [`RoleColorEverywhere`](crate::role_color_everywhere)
 //! and [`ForceOwnerCrown`](crate::force_owner_crown) all feed [`shared_names`] while any of them is
-//! on, so it is filled once whichever are on. Traffic is never changed.
+//! on, so it is filled once whichever are on. The model only reads; ShowMeYourName rewrites the
+//! nicknames the client is sent, after it has read the payload. Each nickname it writes is kept
+//! ([`Names::mark_ours`]) and never read back as the user's own, so the model keeps the real one
+//! whichever plugin reads the payload after it.
 //!
 //! Bounded: at most [`USERS`] users and [`MEMBERS`] memberships; the oldest go first. A new
 //! session (`READY`) starts over.
@@ -105,6 +108,8 @@ struct State {
     users: Bounded<u64, User>,
     members: Bounded<(u64, u64), Member>,
     servers: HashMap<u64, Server>,
+    /// The nicknames ShowMeYourName wrote into the traffic, by [`ours`]: not the users' own.
+    ours: Bounded<u64, ()>,
 }
 
 impl Default for State {
@@ -113,6 +118,7 @@ impl Default for State {
             users: Bounded::new(USERS),
             members: Bounded::new(MEMBERS),
             servers: HashMap::new(),
+            ours: Bounded::new(USERS),
         }
     }
 }
@@ -142,7 +148,11 @@ impl State {
         }
         let entry = self.members.or_default((guild, user));
         if let Some(nick) = m.get("nick") {
-            entry.nick = nick.as_str().filter(|s| !s.is_empty()).map(str::to_string);
+            let nick = nick.as_str().filter(|s| !s.is_empty());
+            // A nickname ShowMeYourName wrote says nothing new: keep the real one.
+            if nick.is_none_or(|n| self.ours.get(&ours(n)).is_none()) {
+                entry.nick = nick.map(str::to_string);
+            }
         }
         if let Some(roles) = m.get("roles") {
             entry.roles = Some(roles.as_list().iter().filter_map(Val::snowflake).collect());
@@ -341,44 +351,15 @@ impl Names {
             .map(|(_, _, color)| color)
     }
 
-    /// Every name `user` is known by: the username, the display name and the nickname on each
-    /// server. Empty when the user was never seen. Goes over every membership: cache it.
-    pub fn names_of(&self, user: u64) -> Vec<String> {
-        let state = self.lock();
-        let Some(own) = state.users.get(&user) else {
-            return Vec::new();
-        };
-        let mut out = vec![own.username.clone()];
-        out.extend(own.global_name.clone());
-        for &(g, id) in state.members.keys() {
-            if id == user
-                && let Some(nick) = state.members.get(&(g, id)).and_then(|m| m.nick.clone())
-                && !out.contains(&nick)
-            {
-                out.push(nick);
-            }
-        }
-        out
+    /// Keeps `nick` as one ShowMeYourName wrote into the traffic, so it is never read back as a
+    /// user's own nickname.
+    pub(crate) fn mark_ours(&self, nick: &str) {
+        self.lock().ours.insert(ours(nick), ());
     }
 
-    /// What `user` is called where the client shows them as `shown`: with the nickname on a
-    /// server where it is `shown`, else without one when `shown` is their display name or
-    /// username. For a name drawn where the server is not known (a message's author: the row
-    /// gives the author, not the server). `None` when `shown` is none of their names. Goes over
-    /// every membership: cache it.
-    pub fn who_named(&self, user: u64, shown: &str) -> Option<Who> {
-        let state = self.lock();
-        let own = state.users.get(&user)?.clone();
-        let nick = state.members.keys().find_map(|&(g, id)| {
-            (id == user)
-                .then(|| state.members.get(&(g, id)).and_then(|m| m.nick.clone()))
-                .flatten()
-                .filter(|n| n == shown)
-        });
-        if nick.is_none() && own.global_name.as_deref() != Some(shown) && own.username != shown {
-            return None;
-        }
-        Some(Who { user: own, nick })
+    /// Whether `nick` is one ShowMeYourName wrote.
+    pub(crate) fn is_ours(&self, nick: &str) -> bool {
+        self.lock().ours.get(&ours(nick)).is_some()
     }
 
     /// Whether `user` owns server `guild`; `false` when the owner is not known.
@@ -388,6 +369,14 @@ impl Names {
             .get(&guild)
             .is_some_and(|s| s.owner == Some(user))
     }
+}
+
+/// The key a nickname ShowMeYourName wrote is kept by.
+fn ours(nick: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    nick.hash(&mut h);
+    h.finish()
 }
 
 /// The model the built-in name plugins fill, which the loader's name surfaces read.
@@ -500,18 +489,6 @@ mod tests {
         );
         assert!(names.who(None, BOB).is_none());
         assert!(!names.is_owner(G, BOB));
-    }
-
-    #[test]
-    fn a_shown_name_says_which_name_it_is() {
-        let names = Names::default();
-        names.observe("READY", &ready());
-        assert_eq!(names.names_of(BOB), ["bob", "Bobby"]);
-        assert_eq!(names.who_named(BOB, "bob").unwrap().nick, None);
-        let who = names.who_named(BOB, "Bobby").unwrap();
-        assert_eq!((who.nick.as_deref(), who.shown()), (Some("Bobby"), "Bobby"));
-        assert!(names.who_named(BOB, "nobody at all").is_none());
-        assert!(names.names_of(424242).is_empty());
     }
 
     #[test]

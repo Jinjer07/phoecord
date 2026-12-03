@@ -5,16 +5,27 @@
 //! header as the username and, after it in a quieter style, the name shown (or the other way
 //! round), when the two differ.
 //!
-//! Here the plugin feeds [`shared_names`] (what users are called, from the gateway) and keeps its
-//! settings there; [`text`] says what to draw for one name. The loader draws it where Vencord
-//! does, at a message's author (task 2.3.13). Traffic is never changed.
+//! Here the plugin rewrites the traffic instead of the client's drawing (task 2.3.13): in every
+//! member object the gateway sends (servers, member lists and chunks, a message's author and its
+//! mentions, typing), the nickname becomes the line [`text`] gives, e.g. `bob (Bobby)`. The client
+//! then draws it wherever it shows that member's name, in chat, the member list and mentions. A
+//! user with no nickname whose display name differs from the username gets one too, as Vencord
+//! shows them. Your own member is left alone, and outside a server (DMs) nothing changes: there is
+//! no member object there.
+//!
+//! The plugin reads the payload into [`shared_names`] first, so the model keeps the real names,
+//! and marks each line it writes ([`Names::mark_ours`]) so no later reader takes it for one.
+//!
+//! On Phoenix 0.1.0.2208 the name in a message header could not be rewritten where it is drawn
+//! (`phoecord-recon` #8: the leaf was rewritten, the screen kept the old name), hence the traffic.
 //!
 //! Settings (`[plugins.show_me_your_name]`), as in Vencord: `mode` (`0` username then the name
 //! shown, `1` the name shown then username, `2` username only, `3` the name shown only) and
 //! `displayNames` (the display name instead of the username). Not ported: `inReplies` (replies
 //! are not drawn by PhoeCord), `friendNicknames` and the streamer-mode shortening.
 
-use crate::names::{Names, Who, shared_names};
+use crate::names::{Names, User, Who, shared_names};
+use crate::state::{Members, dispatch_data_mut};
 use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
 use std::sync::Arc;
 
@@ -70,6 +81,17 @@ impl Options {
 pub struct NameText {
     pub first: String,
     pub second: Option<String>,
+}
+
+impl NameText {
+    /// One line of text: `first`, then `second` in brackets. A nickname has one style, so
+    /// Vencord's quieter second name is written as `first (second)`.
+    pub fn line(&self) -> String {
+        match &self.second {
+            Some(second) => format!("{} ({second})", self.first),
+            None => self.first.clone(),
+        }
+    }
 }
 
 /// What to draw for `who`, as Vencord does: the two names only when they differ (case aside),
@@ -144,18 +166,70 @@ impl Plugin for ShowMeYourName {
     }
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
-        if let Event::Dispatch { name, payload, .. } = event {
-            self.names.set_show_me_your_name(Options::read(host));
-            self.names.observe(name, payload);
+        let Event::Dispatch { name, payload, .. } = event else {
+            return Verdict::Pass;
+        };
+        let options = Options::read(host);
+        self.names.set_show_me_your_name(options);
+        // The real names first: the model must not learn the lines written below.
+        self.names.observe(name, payload);
+        if self.rename(name, payload, options, host.self_id()) {
+            Verdict::Changed
+        } else {
+            Verdict::Pass
         }
-        Verdict::Pass
+    }
+}
+
+impl ShowMeYourName {
+    /// Writes the line [`text`] gives as the nickname of every member in the dispatch, but `me`.
+    /// Whether anything changed.
+    fn rename(&self, name: &str, payload: &mut Val, options: Options, me: Option<u64>) -> bool {
+        let mut changed = false;
+        Members::each_mut(name, dispatch_data_mut(payload), |_, owner, member| {
+            let user = member.get("user").or(owner);
+            let id = user
+                .and_then(|u| u.id_at(&["id"]))
+                .or_else(|| member.id_at(&["user_id"]));
+            let Some(id) = id.filter(|&id| Some(id) != me) else {
+                return;
+            };
+            let known = user
+                .and_then(|u| u.str_at(&["username"]))
+                .filter(|s| !s.is_empty())
+                .map(|username| User {
+                    username: username.to_string(),
+                    global_name: user
+                        .and_then(|u| u.str_at(&["global_name"]))
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string),
+                });
+            let Some(user) = known.or_else(|| self.names.who(None, id).map(|w| w.user)) else {
+                return;
+            };
+            let nick = member
+                .str_at(&["nick"])
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            // A payload seen twice (the client may hand one dispatch on) is already written.
+            if nick.as_deref().is_some_and(|n| self.names.is_ours(n)) {
+                return;
+            }
+            let who = Who { user, nick };
+            let line = text(&who, options).line();
+            if line != who.shown() {
+                self.names.mark_ours(&line);
+                member.set("nick", Val::Str(line));
+                changed = true;
+            }
+        });
+        changed
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::names::User;
 
     fn who(username: &str, global: Option<&str>, nick: Option<&str>) -> Who {
         Who {
@@ -226,5 +300,166 @@ mod tests {
             },
         );
         assert_eq!(names.show_me_your_name(), Some(opts(Mode::NickUser, true)));
+    }
+
+    const G: u64 = 100_000_000_000_000_001;
+    const ME: u64 = 200_000_000_000_000_001;
+    const BOB: u64 = 200_000_000_000_000_002;
+    const KVI: u64 = 200_000_000_000_000_003;
+
+    fn send(
+        plugin: &ShowMeYourName,
+        host: &mut crate::testutil::Cfg,
+        name: &str,
+        payload: &mut Val,
+    ) -> Verdict {
+        let mut extra = Vec::new();
+        plugin.on_event(
+            host,
+            Event::Dispatch {
+                name,
+                payload,
+                extra: &mut extra,
+            },
+        )
+    }
+
+    fn host() -> crate::testutil::Cfg {
+        crate::testutil::Cfg {
+            me: Some(ME),
+            ..Default::default()
+        }
+    }
+
+    fn nick(v: &Val, path: &[&str]) -> Option<String> {
+        v.str_at(path).map(str::to_string)
+    }
+
+    #[test]
+    fn a_message_author_and_a_mention_get_both_names_as_their_nickname() {
+        let names = Arc::new(Names::default());
+        let plugin = ShowMeYourName::with_model(names.clone());
+        let mut host = host();
+        let mut d = crate::testutil::j(&format!(
+            r#"{{"guild_id":"{G}","author":{{"id":"{KVI}","username":"ra7air","global_name":"Kviirz"}},
+               "member":{{"nick":null,"roles":[]}},
+               "mentions":[{{"id":"{BOB}","username":"bob","member":{{"nick":"Bobby","roles":[]}}}}]}}"#
+        ));
+        assert_eq!(
+            send(&plugin, &mut host, "MESSAGE_CREATE", &mut d),
+            Verdict::Changed
+        );
+        assert_eq!(
+            nick(&d, &["member", "nick"]).as_deref(),
+            Some("ra7air (Kviirz)")
+        );
+        let mention = &d.get("mentions").unwrap().as_list()[0];
+        assert_eq!(
+            nick(mention, &["member", "nick"]).as_deref(),
+            Some("bob (Bobby)")
+        );
+        // The model keeps the real names.
+        assert_eq!(names.who(Some(G), KVI).unwrap().nick, None);
+        assert_eq!(
+            names.who(Some(G), BOB).unwrap().nick.as_deref(),
+            Some("Bobby")
+        );
+    }
+
+    #[test]
+    fn the_member_list_is_renamed_but_not_me_nor_a_name_that_is_the_same() {
+        let plugin = ShowMeYourName::with_model(Arc::new(Names::default()));
+        let mut host = host();
+        let mut d = crate::testutil::j(&format!(
+            r#"{{"guild_id":"{G}","ops":[{{"op":"SYNC","items":[
+                 {{"group":{{"id":"online"}}}},
+                 {{"member":{{"user":{{"id":"{BOB}","username":"bob"}},"nick":"Bobby"}}}},
+                 {{"member":{{"user":{{"id":"{ME}","username":"me"}},"nick":"Myself"}}}},
+                 {{"member":{{"user":{{"id":"{KVI}","username":"ra7air"}},"nick":"RA7AIR"}}}}]}},
+               {{"op":"UPDATE","item":{{"member":{{"user":{{"id":"{BOB}","username":"bob"}},"nick":"Bob2"}}}}}}]}}"#
+        ));
+        assert_eq!(
+            send(&plugin, &mut host, "GUILD_MEMBER_LIST_UPDATE", &mut d),
+            Verdict::Changed
+        );
+        let ops = d.get("ops").unwrap().as_list();
+        let items = ops[0].get("items").unwrap().as_list();
+        assert_eq!(
+            nick(&items[1], &["member", "nick"]).as_deref(),
+            Some("bob (Bobby)")
+        );
+        assert_eq!(
+            nick(&items[2], &["member", "nick"]).as_deref(),
+            Some("Myself"),
+            "me"
+        );
+        assert_eq!(
+            nick(&items[3], &["member", "nick"]).as_deref(),
+            Some("RA7AIR"),
+            "the same, case aside"
+        );
+        assert_eq!(
+            nick(&ops[1], &["item", "member", "nick"]).as_deref(),
+            Some("bob (Bob2)")
+        );
+    }
+
+    #[test]
+    fn a_payload_seen_twice_and_a_later_reader_are_not_fooled() {
+        let names = Arc::new(Names::default());
+        let plugin = ShowMeYourName::with_model(names.clone());
+        let mut host = host();
+        let mut d = crate::testutil::j(&format!(
+            r#"{{"guild_id":"{G}","user":{{"id":"{BOB}","username":"bob"}},"nick":"Bobby","roles":[]}}"#
+        ));
+        assert_eq!(
+            send(&plugin, &mut host, "GUILD_MEMBER_UPDATE", &mut d),
+            Verdict::Changed
+        );
+        assert_eq!(nick(&d, &["nick"]).as_deref(), Some("bob (Bobby)"));
+        // The same payload again: left as it is.
+        assert_eq!(
+            send(&plugin, &mut host, "GUILD_MEMBER_UPDATE", &mut d),
+            Verdict::Pass
+        );
+        assert_eq!(nick(&d, &["nick"]).as_deref(), Some("bob (Bobby)"));
+        // Another name plugin reading it after: the model still has the real nickname.
+        names.observe("GUILD_MEMBER_UPDATE", &d);
+        assert_eq!(
+            names.who(Some(G), BOB).unwrap().nick.as_deref(),
+            Some("Bobby")
+        );
+    }
+
+    #[test]
+    fn a_member_without_its_user_is_named_from_the_model_and_a_dm_is_left() {
+        let names = Arc::new(Names::default());
+        let plugin = ShowMeYourName::with_model(names.clone());
+        let mut host = host();
+        names.observe(
+            "GUILD_CREATE",
+            &crate::testutil::j(&format!(
+                r#"{{"id":"{G}","owner_id":"1","roles":[],
+                   "members":[{{"user":{{"id":"{BOB}","username":"bob"}},"nick":"Bobby","roles":[]}}]}}"#
+            )),
+        );
+        let mut d = crate::testutil::j(&format!(
+            r#"{{"guild_id":"{G}","user_id":"{BOB}","member":{{"nick":"Bobby","roles":[]}}}}"#
+        ));
+        assert_eq!(
+            send(&plugin, &mut host, "TYPING_START", &mut d),
+            Verdict::Changed
+        );
+        assert_eq!(
+            nick(&d, &["member", "nick"]).as_deref(),
+            Some("bob (Bobby)")
+        );
+        let mut dm = crate::testutil::j(&format!(
+            r#"{{"author":{{"id":"{KVI}","username":"ra7air","global_name":"Kviirz"}}}}"#
+        ));
+        assert_eq!(
+            send(&plugin, &mut host, "MESSAGE_CREATE", &mut dm),
+            Verdict::Pass
+        );
     }
 }
