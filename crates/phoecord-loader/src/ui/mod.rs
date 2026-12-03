@@ -18,6 +18,8 @@
 //! `profile` (2.3.14) is what plugins add to a profile, as data, with its view-render hook
 //! (`hooks::profile` on Phoenix, which writes it as unstyled text).
 //! `translation` (2.4.9) is the lines under a translated message, drawn by `hooks::message_row`.
+//! `name` (2.3.13) is what the name plugins change about one name in one place (text, colour,
+//! icons after it); the hooks on the renders that draw names ask it.
 //! `labels` (2.4.9) names, in PhoeCord's strings, what the top plugins' models hand a UI.
 //! `themes` (2.3.22) is the themes page in that same settings tab: list, preview, switch and
 //! import, over `themes/*.toml` and `crate::theme`; needs no Phoenix function of its own.
@@ -44,6 +46,8 @@ pub mod message_logger;
 #[cfg(feature = "dll")]
 pub mod modal;
 pub mod motion;
+#[cfg(feature = "dll")]
+pub mod name;
 #[cfg(feature = "dll")]
 pub mod overlay;
 #[cfg(feature = "dll")]
