@@ -10,6 +10,9 @@
 //! * RoleColorEverywhere ([`role_color_everywhere::color`]): the colour, in mentions;
 //! * ForceOwnerCrown ([`force_owner_crown::crown`]): a crown after the name, in the member list.
 //!
+//! In chat the author's name is rewritten in place ([`chat_name`], drawn by
+//! `hooks::chat_name`), as one line of text ([`plain`]).
+//!
 //! A plugin counts when it was on at start ([`On`]), like the loader's other surfaces; its
 //! settings are the ones it last read, so a change applies at the next draw.
 
@@ -87,6 +90,29 @@ pub fn style(names: &Names, on: On, place: Place, guild: Option<u64>, user: u64)
     style
 }
 
+/// A name as one line of plain text: `first`, then `second` in brackets. The client's name
+/// element has one style, so Vencord's quieter second name is drawn as `first (second)`.
+pub fn plain(text: &NameText) -> String {
+    match &text.second {
+        Some(second) => format!("{} ({second})", text.first),
+        None => text.first.clone(),
+    }
+}
+
+/// What ShowMeYourName draws in place of a message author's name the client shows as `shown`,
+/// when it was on at start; `None` to leave the name as it is (the plugin was off, `shown` is
+/// none of the author's names, or nothing changes). The row gives the author, not the server,
+/// so which nickname it is comes from `shown` ([`Names::who_named`]).
+pub fn chat_name(names: &Names, on: On, author: u64, shown: &str) -> Option<String> {
+    if !on.show_me_your_name {
+        return None;
+    }
+    let who = names.who_named(author, shown)?;
+    let options = names.show_me_your_name().unwrap_or_default();
+    let line = plain(&show_me_your_name::text(&who, options));
+    (line != shown).then_some(line)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,5 +172,23 @@ mod tests {
         }
         assert!(!On::default().any());
         assert!(ALL.any());
+    }
+
+    #[test]
+    fn the_author_in_chat_gets_both_names_in_one_line() {
+        let names = names();
+        let on = On {
+            show_me_your_name: true,
+            ..On::default()
+        };
+        assert_eq!(
+            chat_name(&names, on, BOB, "Bobby").as_deref(),
+            Some("bob (Bobby)")
+        );
+        assert_eq!(chat_name(&names, On::default(), BOB, "Bobby"), None);
+        assert_eq!(chat_name(&names, on, BOB, "someone else"), None);
+        assert_eq!(chat_name(&names, on, STRANGER, "Bobby"), None);
+        // Username only, no nickname: the same name, nothing to change.
+        assert_eq!(chat_name(&names, on, BOB, "bob"), None);
     }
 }
