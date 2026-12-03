@@ -24,6 +24,12 @@
 //! **Log (the v4 feature run rewrote nothing):** each row ends in one [`Outcome`]. The first
 //! [`LOG_EACH`] of each kind go to the log with how far the hook got (no client text: counts,
 //! lengths, the path's steps), and a tally every [`TALLY_EVERY`] rows.
+//!
+//! **Open (the v4 feature run, recon #8):** the leaf was rewritten (`rewritten … new-len=15`) and
+//! the screen kept the old name, so what is painted is most likely another copy of it. The
+//! header holds more (its sibling `vt+0x178b6a90` at `+0x320`..`+0x340`, and below it).
+//! [`Target`] (`PHOECORD_NAMES_TARGET`) rewrites every copy in the header, or those of one
+//! element, and logs which, to find the painted one.
 
 use crate::hooks::abi::Memory;
 use crate::hooks::element::intern;
@@ -154,8 +160,12 @@ fn pointer(p: usize) -> bool {
     (0x10000..0x8000_0000_0000).contains(&p)
 }
 
-/// The data of the `AnyElement` at `addr` (arena, data, vtable in the image, 0), with its size.
-fn element_at(mem: &impl Memory, image: Image, addr: usize) -> Option<(usize, usize)> {
+/// An element: its data, its size and its vtable.
+type Node = (usize, usize, usize);
+
+/// The data of the `AnyElement` at `addr` (arena, data, vtable in the image, 0), with its size
+/// and vtable.
+fn element_at(mem: &impl Memory, image: Image, addr: usize) -> Option<Node> {
     let data = mem.word(addr + 8)?;
     let vtable = mem.word(addr + 16)?;
     if mem.word(addr + 24)? != 0 || !pointer(data) || !image.contains(vtable) {
@@ -166,7 +176,7 @@ fn element_at(mem: &impl Memory, image: Image, addr: usize) -> Option<(usize, us
     if !(1..=0x4000).contains(&size) || !align.is_power_of_two() || align > 64 {
         return None;
     }
-    Some((data, size))
+    Some((data, size, vtable))
 }
 
 /// The text of the `SharedString` at `at`, and whether the rewrite may replace it: an inline or
@@ -194,7 +204,7 @@ fn name_at(mem: &impl Memory, at: usize) -> Option<(String, bool)> {
 }
 
 /// The child one step from the element with `data`.
-fn step(mem: &impl Memory, image: Image, data: usize, s: Step) -> Option<(usize, usize)> {
+fn step(mem: &impl Memory, image: Image, data: usize, s: Step) -> Option<Node> {
     match s {
         Step::Inline(o) => element_at(mem, image, data + o),
         Step::Item { ptr, len, i } => {
@@ -209,12 +219,38 @@ fn step(mem: &impl Memory, image: Image, data: usize, s: Step) -> Option<(usize,
 }
 
 /// The element `path` leads to from the root at `out`.
-fn follow(mem: &impl Memory, image: Image, out: usize, path: &[Step]) -> Option<usize> {
-    let (mut data, _) = element_at(mem, image, out)?;
+fn follow(mem: &impl Memory, image: Image, out: usize, path: &[Step]) -> Option<Node> {
+    let mut node = element_at(mem, image, out)?;
     for &s in path {
-        data = step(mem, image, data, s)?.0;
+        node = step(mem, image, node.0, s)?;
     }
-    Some(data)
+    Some(node)
+}
+
+/// The children of the element with `data` and `size`: inline, through a pointer, or a `Vec`'s
+/// items, each with the step to it.
+fn children(mem: &impl Memory, image: Image, data: usize, size: usize) -> Vec<(Step, Node)> {
+    let size = size.min(SCAN);
+    let mut found = Vec::new();
+    let mut o = 0;
+    while o + 8 <= size {
+        let mut tries = vec![Step::Inline(o), Step::Pointer(o)];
+        // A `Vec` as (cap, ptr, len) or (ptr, cap, len): its items.
+        for (ptr, len) in [(o + 8, o + 16), (o, o + 16)] {
+            if let Some(n) = mem.word(data + len)
+                && (1..=64).contains(&n)
+            {
+                tries.extend((0..n).map(|i| Step::Item { ptr, len, i }));
+            }
+        }
+        found.extend(
+            tries
+                .into_iter()
+                .filter_map(|s| step(mem, image, data, s).map(|n| (s, n))),
+        );
+        o += 8;
+    }
+    found
 }
 
 /// A leaf found: the path to it, its data, the name it holds and whether it may be rewritten.
@@ -251,7 +287,7 @@ fn search(
 fn visit(
     mem: &impl Memory,
     image: Image,
-    (data, size): (usize, usize),
+    (data, size, _): Node,
     path: &mut Vec<Step>,
     seen: &mut HashSet<usize>,
     wanted: &dyn Fn(&str) -> bool,
@@ -265,33 +301,125 @@ fn visit(
     {
         return Some((path.clone(), data, name, rewritable));
     }
-    let size = size.min(SCAN);
-    let mut o = 0;
-    while o + 8 <= size {
-        let mut tries = vec![Step::Inline(o), Step::Pointer(o)];
-        // A `Vec` as (cap, ptr, len) or (ptr, cap, len): its items.
-        for (ptr, len) in [(o + 8, o + 16), (o, o + 16)] {
-            if let Some(n) = mem.word(data + len)
-                && (1..=64).contains(&n)
-            {
-                tries.extend((0..n).map(|i| Step::Item { ptr, len, i }));
-            }
+    for (s, child) in children(mem, image, data, size) {
+        if seen.contains(&child.0) {
+            continue;
         }
-        for s in tries {
-            if let Some(child) = step(mem, image, data, s)
-                && !seen.contains(&child.0)
-            {
-                path.push(s);
-                let hit = visit(mem, image, child, path, seen, wanted);
-                path.pop();
-                if hit.is_some() {
-                    return hit;
-                }
-            }
+        path.push(s);
+        let hit = visit(mem, image, child, path, seen, wanted);
+        path.pop();
+        if hit.is_some() {
+            return hit;
         }
-        o += 8;
     }
     None
+}
+
+/// Which copies of the shown name the hook rewrites, from `PHOECORD_NAMES_TARGET`: an experiment
+/// switch for the v4 feature run (recon #8), where the leaf at [`NAME_AT`] was rewritten and the
+/// screen kept the old name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Target {
+    /// The leaf only (unset).
+    #[default]
+    Leaf,
+    /// Every copy in the header (`all`).
+    All,
+    /// The copies in elements with this vtable RVA (`0x178b6a90`).
+    Only(usize),
+}
+
+impl Target {
+    pub fn parse(value: Option<&str>) -> Target {
+        match value.map(str::trim) {
+            None | Some("") => Target::Leaf,
+            Some("all") => Target::All,
+            Some(v) => usize::from_str_radix(v.trim_start_matches("0x"), 16)
+                .map(Target::Only)
+                .unwrap_or_default(),
+        }
+    }
+
+    fn takes(self, rva: usize) -> bool {
+        match self {
+            Target::Leaf => false,
+            Target::All => true,
+            Target::Only(r) => r == rva,
+        }
+    }
+}
+
+/// How far above the leaf the copies are looked for: the header (`vt+0x1643aa80`, which holds
+/// both the leaf's parent and its sibling `vt+0x178b6a90`, the one with more copies).
+const HEADER_UP: usize = 3;
+/// The bounds of that look: elements, and bytes of each element read.
+const COPY_NODES: usize = 300;
+const COPY_SCAN: usize = 0x1000;
+/// How many rows log their copies one by one.
+const LOG_COPIES: usize = 5;
+
+/// A copy of the shown name: its element's vtable RVA, its offset there, its address, and whether
+/// it may be rewritten (inline or `&'static str`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct NameCopy {
+    rva: usize,
+    off: usize,
+    at: usize,
+    rewritable: bool,
+}
+
+/// Every `SharedString` equal to `shown` in the elements under `top` (each element read once,
+/// whole, and each address once).
+fn copies(mem: &impl Memory, image: Image, top: Node, shown: &str) -> (Vec<NameCopy>, usize) {
+    let mut seen = HashSet::new();
+    let mut at = HashSet::new();
+    let mut found = Vec::new();
+    let mut stack = vec![top];
+    while let Some((data, size, vtable)) = stack.pop() {
+        if seen.len() >= COPY_NODES || !seen.insert(data) {
+            continue;
+        }
+        let mut buf = vec![0u8; size.min(COPY_SCAN)];
+        if mem.read(data, &mut buf) {
+            let mut off = 0;
+            while off + 24 <= buf.len() {
+                if let Some(rewritable) = copy_at(mem, &buf[off..off + 24], shown)
+                    && at.insert(data + off)
+                {
+                    found.push(NameCopy {
+                        rva: vtable - image.base,
+                        off,
+                        at: data + off,
+                        rewritable,
+                    });
+                }
+                off += 8;
+            }
+        }
+        stack.extend(
+            children(mem, image, data, size)
+                .into_iter()
+                .map(|(_, n)| n)
+                .filter(|n| !seen.contains(&n.0)),
+        );
+    }
+    (found, seen.len())
+}
+
+/// Whether the 24 bytes `b` are a `SharedString` holding `shown`, and if so whether it may be
+/// rewritten.
+fn copy_at(mem: &impl Memory, b: &[u8], shown: &str) -> Option<bool> {
+    let word = |i: usize| u64::from_le_bytes(b[8 * i..8 * i + 8].try_into().unwrap()) as usize;
+    let n = shown.len();
+    match b[0] {
+        t @ 1..=23 if t as usize == n => (&b[1..1 + n] == shown.as_bytes()).then_some(true),
+        STATIC | ARC if word(2) == n && pointer(word(1)) => {
+            let ptr = if b[0] == ARC { word(1) + 0x10 } else { word(1) };
+            let mut v = vec![0u8; n];
+            (mem.read(ptr, &mut v) && v == shown.as_bytes()).then_some(b[0] == STATIC)
+        }
+        _ => None,
+    }
 }
 
 /// Puts `text` as a `&'static str` `SharedString` at `at`.
@@ -324,6 +452,8 @@ pub struct ChatNameHook<M> {
     kept: Mutex<Kept>,
     log: Option<LogFn>,
     tally: Mutex<Tally>,
+    target: Target,
+    copies_logged: Mutex<usize>,
 }
 
 impl<M: Memory + Send + Sync + 'static> ChatNameHook<M> {
@@ -340,7 +470,60 @@ impl<M: Memory + Send + Sync + 'static> ChatNameHook<M> {
             kept: Mutex::new(Kept::default()),
             log: None,
             tally: Mutex::new(Tally::default()),
+            target: Target::Leaf,
+            copies_logged: Mutex::new(0),
         }
+    }
+
+    /// Which copies of the shown name are rewritten ([`Target`]).
+    pub fn with_target(mut self, target: Target) -> Self {
+        self.target = target;
+        self
+    }
+
+    /// Rewrites the copies [`Target`] takes in the header above the leaf at `path`; logs the
+    /// first rows' copies. Returns how many were rewritten.
+    fn rewrite_copies(&self, out: usize, path: &[Step], shown: &str, line: &'static str) -> usize {
+        let top = path.len().saturating_sub(HEADER_UP);
+        let Some(top) = follow(&self.memory, self.image, out, &path[..top]) else {
+            return 0;
+        };
+        let (found, elements) = copies(&self.memory, self.image, top, shown);
+        let mut done = Vec::new();
+        for c in &found {
+            if c.rewritable && self.target.takes(c.rva) {
+                // SAFETY: `copy_at` read an inline or `&'static str` `SharedString` there, which
+                // owns nothing; the element is the client's, written on its UI thread during its
+                // render.
+                unsafe { put_static(c.at, line) };
+                done.push(*c);
+            }
+        }
+        if let Some(log) = &self.log {
+            let mut n = self
+                .copies_logged
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if *n < LOG_COPIES {
+                *n += 1;
+                let list = |keep: &dyn Fn(&NameCopy) -> bool| {
+                    found
+                        .iter()
+                        .filter(|c| keep(c))
+                        .map(|c| format!("vt+{:#x}+{:#x}", c.rva, c.off))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                };
+                log(&format!(
+                    "names: chat copies #{n}: target={:?} elements={elements} rewritten=[{}] left=[{}] arc=[{}]",
+                    self.target,
+                    list(&|c| done.contains(c)),
+                    list(&|c| c.rewritable && !done.contains(c)),
+                    list(&|c| !c.rewritable),
+                ));
+            }
+        }
+        done.len()
     }
 
     /// Logs each row's [`Outcome`] (the first few of each kind, and a tally) to `log`.
@@ -433,7 +616,7 @@ impl<M: Memory + Send + Sync + 'static> ChatNameHook<M> {
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         for path in &paths {
-            if let Some(data) = follow(&self.memory, self.image, out, path)
+            if let Some((data, _, _)) = follow(&self.memory, self.image, out, path)
                 && let Some((name, rewritable)) = name_at(&self.memory, data + NAME_AT)
                 && takes(&name)
             {
@@ -506,12 +689,17 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for ChatNameHook<M> {
         }
         match self.line(author, &shown) {
             Some(line) if line != shown => {
-                // SAFETY: `name_at` read an inline or `&'static str` `SharedString` there, which
-                // owns nothing; the element is the client's, written on its UI thread during its
-                // render.
-                unsafe { put_static(data + NAME_AT, line) };
+                let n = if self.target == Target::Leaf {
+                    // SAFETY: `name_at` read an inline or `&'static str` `SharedString` there,
+                    // which owns nothing; the element is the client's, written on its UI thread
+                    // during its render.
+                    unsafe { put_static(data + NAME_AT, line) };
+                    1
+                } else {
+                    self.rewrite_copies(call.out, &path, &shown, line)
+                };
                 self.note(Outcome::Rewritten, || {
-                    detail(format!(" new-len={}", line.len()))
+                    detail(format!(" new-len={} copies={n}", line.len()))
                 });
             }
             _ => self.note(Outcome::Same, || detail(String::new())),
@@ -595,6 +783,8 @@ mod tests {
         // Two "vtables" in the image: size 0x40, align 8.
         r.image[1] = 0x40;
         r.image[2] = 8;
+        r.image[5] = 0x40;
+        r.image[6] = 8;
         r.image[9] = 0x40;
         r.image[10] = 8;
         let vt = r.image.as_ptr() as u64;
@@ -606,7 +796,8 @@ mod tests {
         r.root[3] = 2;
         r.root[4] = r.items.as_ptr() as u64;
         r.root[5] = 2;
-        r.items[..4].copy_from_slice(&[0xa, r.other.as_ptr() as u64, vt + 64, 0]);
+        // The other child has its own vtable (`vt + 32`), to tell it from the leaf.
+        r.items[..4].copy_from_slice(&[0xa, r.other.as_ptr() as u64, vt + 32, 0]);
         r.items[4..].copy_from_slice(&[0xa, r.leaf.as_ptr() as u64, vt + 64, 0]);
         r.other[2..5].copy_from_slice(&inline("hello"));
         r.leaf[2..5].copy_from_slice(&inline("Bobby"));
@@ -821,5 +1012,68 @@ mod tests {
         render(&h, &r);
         let l = lines.lock().unwrap()[0].clone();
         assert!(l.contains("nodes=3 "), "{l}");
+    }
+
+    #[test]
+    fn the_target_switch_reads_its_values() {
+        assert_eq!(Target::parse(None), Target::Leaf);
+        assert_eq!(Target::parse(Some("")), Target::Leaf);
+        assert_eq!(Target::parse(Some(" all ")), Target::All);
+        assert_eq!(Target::parse(Some("0x178b6a90")), Target::Only(0x178b6a90));
+        assert_eq!(Target::parse(Some("178b6a90")), Target::Only(0x178b6a90));
+        assert_eq!(Target::parse(Some("nonsense")), Target::Leaf);
+    }
+
+    /// A row whose other child holds a second copy of the name, at `+0x28`.
+    fn row_with_a_copy() -> Box<Row> {
+        let mut r = row(BOB);
+        r.other[5..8].copy_from_slice(&inline("Bobby"));
+        r
+    }
+
+    fn other_name(r: &Row) -> String {
+        let at = 5;
+        if r.other[at] as u8 == STATIC {
+            let (ptr, len) = (r.other[at + 1], r.other[at + 2]);
+            // SAFETY: the hook put an interned `&'static str` there.
+            let bytes = unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) };
+            return String::from_utf8(bytes.to_vec()).unwrap();
+        }
+        name_at(&r.mem(), r.other.as_ptr() as usize + 0x28)
+            .unwrap()
+            .0
+    }
+
+    #[test]
+    fn the_target_says_which_copies_are_rewritten() {
+        let other_rva = 32;
+        let leaf_rva = 64;
+        for (target, leaf, other) in [
+            (Target::Leaf, "bob (Bobby)", "Bobby"),
+            (Target::All, "bob (Bobby)", "bob (Bobby)"),
+            (Target::Only(other_rva), "Bobby", "bob (Bobby)"),
+            (Target::Only(leaf_rva), "bob (Bobby)", "Bobby"),
+        ] {
+            let r = row_with_a_copy();
+            let (h, lines) = logged(hook(&r).with_target(target));
+            render(&h, &r);
+            assert_eq!(leaf_name(&r), leaf, "{target:?}");
+            assert_eq!(other_name(&r), other, "{target:?}");
+            assert_eq!(
+                name_at(&r.mem(), r.other.as_ptr() as usize + NAME_AT)
+                    .unwrap()
+                    .0,
+                "hello"
+            );
+            let lines = lines.lock().unwrap().clone();
+            if target != Target::Leaf {
+                let copies = lines.iter().find(|l| l.contains("chat copies #1")).unwrap();
+                assert!(
+                    copies.contains("vt+0x20+0x28") && copies.contains("vt+0x40+0x10"),
+                    "{copies}"
+                );
+                assert!(!copies.contains("Bobby"), "{copies}");
+            }
+        }
     }
 }

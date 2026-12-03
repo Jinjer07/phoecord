@@ -2018,7 +2018,7 @@ fn toolbox_surface(
 #[cfg(target_arch = "x86_64")]
 fn chat_name_surface(hooks: &mut crate::hooks::view_wrap::ViewHooks, base: usize, log: &Logger) {
     use crate::found::View;
-    use crate::hooks::chat_name::{ChatNameHook, Image};
+    use crate::hooks::chat_name::{ChatNameHook, Image, Target};
     use phoecord_transport::config::{Config, Paths};
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
     let on = crate::ui::name::On {
@@ -2045,8 +2045,13 @@ fn chat_name_surface(hooks: &mut crate::hooks::view_wrap::ViewHooks, base: usize
     }
     // How each row ended (the first few of each kind, and a tally): no client text.
     .with_log(std::sync::Arc::new(|l: &str| Logger::from_env().log(l)));
+    // Which copies of the name to rewrite: an experiment switch (recon #8), the leaf when unset.
+    let target = Target::parse(std::env::var("PHOECORD_NAMES_TARGET").ok().as_deref());
+    let hook = hook.with_target(target);
     hooks.add(View::MessageRow, hook);
-    log.log("names: ShowMeYourName on the authors of message rows");
+    log.log(&format!(
+        "names: ShowMeYourName on the authors of message rows (target {target:?})"
+    ));
 }
 
 /// MessageLogger's message rows (2.3.4) and Translate's accessory under them (2.4.9):
