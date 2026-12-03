@@ -12,10 +12,10 @@ Tasks are grouped by stage. Each has files, steps and "done when". Statuses and 
 | All RE: every function found in Ghidra, for every task (ruling 2026-11-27) | **Nanda** | `crates/phoecord-loader/src/hooks/`, `crates/phoecord-loader/src/locators/` |
 | Proxy, transport, wire | **ken** | `crates/phoecord-proxy/src/`, `crates/phoecord-transport/src/` |
 | Discovery, installer, CLI | **buslan** | `crates/phoecord-installer/src/`, `crates/phoecord-cli/src/`, `signatures/` |
-| Locators and UI hooks from Nanda's findings | **matvee**, **buslan** | `crates/phoecord-loader/src/locators/`, `crates/phoecord-loader/src/ui/`, `docs/research/` |
+| Locators and UI hooks from Nanda's findings | **jinjer**, **buslan** | `crates/phoecord-loader/src/locators/`, `crates/phoecord-loader/src/ui/`, `docs/research/` |
 | Plugin API, runtime | **Nanda** | `crates/phoecord-core/src/plugin.rs`, `crates/phoecord-plugin-runtime/` |
 | Plugins | **Contributors** | `crates/phoecord-plugins/src/` |
-| Themes | **matvee** + contributors | `crates/phoecord-loader/src/theme/`, `themes/` |
+| Themes | **jinjer** + contributors | `crates/phoecord-loader/src/theme/`, `themes/` |
 
 ## Stage 2.1. Phoenix reconnaissance
 
@@ -395,7 +395,7 @@ Added by the owner's ruling of 2026-11-26 (UI surfaces v1.0 needs that no task c
 
 **Done when:** each menu kind takes plugin entries, and a click reaches the plugin as a UI event on Phoenix.
 
-### 2.3.12. Modals (matvee)
+### 2.3.12. Modals (jinjer; from matvee, 2026-12-03)
 
 Added by the owner's ruling of 2026-11-26 (UI surfaces v1.0 needs that no task covered). Blocked on the detours (2.2.2/2.2.3) and on an account that gets past Phoenix's access gate.
 
@@ -406,7 +406,7 @@ Added by the owner's ruling of 2026-11-26 (UI surfaces v1.0 needs that no task c
 
 **Done when:** a plugin opens and closes a modal; Escape and a click outside close it on Phoenix.
 
-### 2.3.13. User names (matvee)
+### 2.3.13. User names (jinjer; from matvee, 2026-12-03)
 
 Added by the owner's ruling of 2026-11-26 (UI surfaces v1.0 needs that no task covered). Blocked on the detours (2.2.2/2.2.3) and on an account that gets past Phoenix's access gate.
 
@@ -505,7 +505,7 @@ Added by the owner's ruling of 2026-11-26 (UI surfaces v1.0 needs that no task c
 
 **Done when:** a plugin notification shows as a toast inside Phoenix on Phoenix.
 
-### 2.3.22. Themes picker (matvee)
+### 2.3.22. Themes picker (jinjer; from matvee, 2026-12-03)
 
 Added by the owner's ruling of 2026-11-26 (UI surfaces v1.0 needs that no task covered). Blocked on the detours (2.2.2/2.2.3) and on an account that gets past Phoenix's access gate.
 
@@ -646,7 +646,7 @@ Was task 1.4.10. On a real Mac (Apple Silicon, macOS 13+), with the `.dmg` of th
 
 ## Stage 2.5. Checks after the release
 
-### 2.5.1. Every check, after the release (Nanda, ken, buslan, matvee)
+### 2.5.1. Every check, after the release (Nanda, ken, buslan, matvee, jinjer)
 
 Ruling, 2026-11-29: every check is done after v1.0, by everyone together. Tasks whose code was done and only checks were left are closed; their checks are here.
 
