@@ -2042,7 +2042,9 @@ fn chat_name_surface(hooks: &mut crate::hooks::view_wrap::ViewHooks, base: usize
             phoecord_plugins::names::shared_names(),
             on,
         )
-    };
+    }
+    // How each row ended (the first few of each kind, and a tally): no client text.
+    .with_log(std::sync::Arc::new(|l: &str| Logger::from_env().log(l)));
     hooks.add(View::MessageRow, hook);
     log.log("names: ShowMeYourName on the authors of message rows");
 }
