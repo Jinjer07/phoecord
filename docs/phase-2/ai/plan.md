@@ -569,14 +569,40 @@ Split from 2.4.1 (ruling, 2026-11-29, issue #232). Part of v1.0 (ruling, 2026-11
 
 ### 2.4.10. Image and modal UI of the top plugins on Phoenix (ken)
 
-Split from 2.4.9 (ruling, 2026-12-03, [recon #6](https://github.com/Nanda070/phoecord-recon/issues/6)). **Depends on 2.3.12 (modals) and on a safe image element constructor**: no GPUI image element is built by hand (a fault in `paint` is outside the breaker).
+Split from 2.4.9 (ruling, 2026-12-03, [recon #6](https://github.com/Nanda070/phoecord-recon/issues/6)). **Depends on 2.3.12 (modals) and on 2.4.12 (a safe image element constructor)**: no GPUI image element is built by hand (a fault in `paint` is outside the breaker). The parts that wait on neither are 2.4.11 (ruling, 2026-12-03).
 
 **Files:** `crates/phoecord-loader/src/ui/`, `crates/phoecord-loader/src/hooks/`
 
 - FakeNitro's inline emoji and sticker images, ViewIcons' image window, PermissionsViewer's popout and modal with its menu entries.
-- Left from 2.4.9's first list, to be confirmed with the owner: MessageLogger's history window, Translate's chat bar button and its window, ViewIcons' menu entries, FakeNitro's hidden embeds and notice, and the client patches (replies, edit-last and `+:emoji:` skip deleted messages; a deleted message's actions hidden).
+- MessageLogger's history window and Translate's window, on 2.3.12's modals.
 
-**Done when:** FakeNitro's emoji and stickers show as images, ViewIcons opens a picture in an image window and PermissionsViewer opens its popout and modal, on Phoenix with the client's own image element and 2.3.12's modals. The live run is 2.5.1.
+**Done when:** FakeNitro's emoji and stickers show as images, ViewIcons opens a picture in an image window, PermissionsViewer opens its popout and modal, and MessageLogger's history and Translate's window open as modals, on Phoenix with 2.4.12's image element and 2.3.12's modals. The live run is 2.5.1.
+
+### 2.4.11. The top plugins' UI that waits on nothing (ken)
+
+Split from 2.4.10 (ruling, 2026-12-03): the items of 2.4.9's first list that need neither 2.3.12's modals nor an image element, so they do not wait behind them.
+
+**Files:** `crates/phoecord-loader/src/ui/`, `crates/phoecord-loader/src/hooks/`, `crates/phoecord-plugins/src/`
+
+- MessageLogger's client patches: replies, edit-last and `+:emoji:` skip deleted messages; a deleted message's actions are hidden (Vencord `src/plugins/messageLogger/`).
+- Translate's chat bar button (the window stays in 2.4.10).
+- ViewIcons' menu entries (on 2.3.11's context menus), opening the link as the profile buttons do.
+- FakeNitro's hidden embeds of fake emoji and stickers, and its notice.
+- Each part follows `docs/PORTING_PLUGINS.md` with Vencord attribution; typed locators with the panic guard, a miss turns off only that part.
+
+**Done when:** each part above is drawn or applied by the loader on Phoenix 0.1.0.2208 (unit-tested, hooks wired). The live run is 2.5.1.
+
+### 2.4.12. A safe GPUI image element (ken)
+
+New task (ruling, 2026-12-03). 2.4.10's images need an image element built the way the client builds one: ken found the avatar element live (`dyn Element`, vtable rva 0x16726810, size 0x68, URL at data+0xa0; `phoecord-recon`, `ken-static-2.4.9-frames-2026-12-02.md`), but the `Img` constructor is generic and inlined into its callers.
+
+**Files:** `crates/phoecord-loader/src/hooks/element.rs` (or a new `hooks/image.rs`), `signatures/phoenix.toml`
+
+- First choice: a non-generic client function that builds an image from a URL (`mana_gpui::components::avatar::Avatar`, `mana_gpui::media::layout_image::ImageElement`, or a monomorphized `img` wrapper), called like the `div` and text builders.
+- Only if none exists: the element laid out by hand from a live snapshot of one the client built, checked field by field before it is ever drawn.
+- A builder `image(url, size) -> AnyElement` behind a typed locator with the panic guard; a miss means no images, never a hand-built guess.
+
+**Done when:** the loader builds an image element from an `https` URL that matches, field by field, one the client built on 0.1.0.2208 (unit-tested on a stand-in, the comparison against the client's own element recorded in `phoecord-recon`). Drawing it live is 2.5.1.
 
 ### 2.4.2. Remaining v1.0 scope (Nanda)
 
