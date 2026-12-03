@@ -53,6 +53,9 @@ pub mod image;
 /// The UI kit's nodes as the client's elements (task 2.4.9).
 pub mod kit_draw;
 pub use crate::found;
+/// ShowMeYourName's author names in chat, rewritten in place (task 2.3.13).
+#[cfg(feature = "dll")]
+pub mod chat_name;
 /// Env switches to find which half of the settings section a crash needs (task 2.3.24).
 pub mod diag;
 pub mod gateway;

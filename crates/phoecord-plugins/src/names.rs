@@ -341,6 +341,46 @@ impl Names {
             .map(|(_, _, color)| color)
     }
 
+    /// Every name `user` is known by: the username, the display name and the nickname on each
+    /// server. Empty when the user was never seen. Goes over every membership: cache it.
+    pub fn names_of(&self, user: u64) -> Vec<String> {
+        let state = self.lock();
+        let Some(own) = state.users.get(&user) else {
+            return Vec::new();
+        };
+        let mut out = vec![own.username.clone()];
+        out.extend(own.global_name.clone());
+        for &(g, id) in state.members.keys() {
+            if id == user
+                && let Some(nick) = state.members.get(&(g, id)).and_then(|m| m.nick.clone())
+                && !out.contains(&nick)
+            {
+                out.push(nick);
+            }
+        }
+        out
+    }
+
+    /// What `user` is called where the client shows them as `shown`: with the nickname on a
+    /// server where it is `shown`, else without one when `shown` is their display name or
+    /// username. For a name drawn where the server is not known (a message's author: the row
+    /// gives the author, not the server). `None` when `shown` is none of their names. Goes over
+    /// every membership: cache it.
+    pub fn who_named(&self, user: u64, shown: &str) -> Option<Who> {
+        let state = self.lock();
+        let own = state.users.get(&user)?.clone();
+        let nick = state.members.keys().find_map(|&(g, id)| {
+            (id == user)
+                .then(|| state.members.get(&(g, id)).and_then(|m| m.nick.clone()))
+                .flatten()
+                .filter(|n| n == shown)
+        });
+        if nick.is_none() && own.global_name.as_deref() != Some(shown) && own.username != shown {
+            return None;
+        }
+        Some(Who { user: own, nick })
+    }
+
     /// Whether `user` owns server `guild`; `false` when the owner is not known.
     pub fn is_owner(&self, guild: u64, user: u64) -> bool {
         self.lock()
@@ -460,6 +500,18 @@ mod tests {
         );
         assert!(names.who(None, BOB).is_none());
         assert!(!names.is_owner(G, BOB));
+    }
+
+    #[test]
+    fn a_shown_name_says_which_name_it_is() {
+        let names = Names::default();
+        names.observe("READY", &ready());
+        assert_eq!(names.names_of(BOB), ["bob", "Bobby"]);
+        assert_eq!(names.who_named(BOB, "bob").unwrap().nick, None);
+        let who = names.who_named(BOB, "Bobby").unwrap();
+        assert_eq!((who.nick.as_deref(), who.shown()), (Some("Bobby"), "Bobby"));
+        assert!(names.who_named(BOB, "nobody at all").is_none());
+        assert!(names.names_of(424242).is_empty());
     }
 
     #[test]

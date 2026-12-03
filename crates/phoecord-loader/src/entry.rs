@@ -2011,6 +2011,42 @@ fn toolbox_surface(
     hooks.add(crate::found::View::WindowChrome, surface);
 }
 
+/// ShowMeYourName's author names in chat (2.3.13): registered only when `show_me_your_name` is on
+/// at start. It needs no client function: it rewrites the name the row already holds
+/// (`hooks::chat_name`). Registered before the other `RowView` hooks, which wrap the row's
+/// element: the name's path is from the client's own.
+#[cfg(target_arch = "x86_64")]
+fn chat_name_surface(hooks: &mut crate::hooks::view_wrap::ViewHooks, base: usize, log: &Logger) {
+    use crate::found::View;
+    use crate::hooks::chat_name::{ChatNameHook, Image};
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    let on = crate::ui::name::On {
+        show_me_your_name: config.is_enabled("show_me_your_name"),
+        role_color_everywhere: config.is_enabled("role_color_everywhere"),
+        force_owner_crown: config.is_enabled("force_owner_crown"),
+    };
+    if !on.show_me_your_name {
+        return;
+    }
+    let image = Image {
+        base,
+        len: image_len() as usize,
+    };
+    // SAFETY: `ProcessMemory` reads this process; the row's layout is the one `hooks::chat_name`
+    // gives (0.1.0.2208), and a name is rewritten only where one of the author's names is found.
+    let hook = unsafe {
+        ChatNameHook::new(
+            crate::hooks::detour::ProcessMemory,
+            image,
+            phoecord_plugins::names::shared_names(),
+            on,
+        )
+    };
+    hooks.add(View::MessageRow, hook);
+    log.log("names: ShowMeYourName on the authors of message rows");
+}
+
 /// MessageLogger's message rows (2.3.4) and Translate's accessory under them (2.4.9):
 /// registered only when one of the two plugins is on at start and the functions they build with
 /// are found.
@@ -2588,6 +2624,7 @@ fn install_view_wraps(
         profile_surface(&mut hooks, &scan, base, log);
         overlay_surface(&mut hooks, &scan, base, log);
         modal_surface(&mut hooks, &scan, base, log);
+        chat_name_surface(&mut hooks, base, log);
         message_row_surface(&mut hooks, &scan, base, log);
         member_row_surface(&mut hooks, &scan, base, log);
         chat_bar_surface(&mut hooks, &scan, base, log);
