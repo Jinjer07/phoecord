@@ -754,7 +754,6 @@ pub fn themes(state: &State, page: themes_page::Page, ui: Ui<'_>) -> Vec<Node> {
         button(label, tone, Press::ThemeAction(action))
     });
     out.push(Node::Buttons(actions.collect()));
-    out.extend(page.restart_note.map(Node::Muted));
     out.extend(page.empty.map(Node::Muted));
     for entry in page.entries {
         let mut children = vec![Node::Heading(entry.name)];

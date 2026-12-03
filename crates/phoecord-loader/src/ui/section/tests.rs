@@ -410,7 +410,6 @@ fn the_themes_page_marks_the_active_one_and_a_card_applies_another() {
         active_label: "Active".into(),
         entries: vec![entry("dark", true), entry("light", false)],
         empty: None,
-        restart_note: None,
     };
     let mut state = State::default();
     let page = themes(&state, model, &ui);

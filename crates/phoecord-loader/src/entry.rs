@@ -2053,13 +2053,14 @@ fn row_ui_surface(
     }
 }
 
-/// The theme hook (2.3.1), if the user has a `theme.toml` next to `config.toml` (the file the
-/// themes picker writes, 2.3.22): a detour on `App::global::<ManaTheme>()` that paints the theme
-/// after each return, and a thread that reads the file again every `theme::POLL_INTERVAL`, so an
-/// edit or a pick applies without a restart (an emptied or removed file gives the client its own
-/// colours back). Without the file at start the detour is not put on a function this hot, so the
-/// very first theme needs one restart. A locator miss or a refused target turns off only this
-/// hook. Not run on Phoenix yet (2.5.1); its first call logs the live tag and the first default
+/// The theme hook (2.3.1): a detour on `App::global::<ManaTheme>()` that paints the theme in
+/// `theme.toml` next to `config.toml` (the file the themes picker writes, 2.3.22) after each
+/// return, and a thread that reads the file again every `theme::POLL_INTERVAL`, so an edit or a
+/// pick applies without a restart (an emptied or removed file gives the client its own colours
+/// back). The detour goes on even when there is no `theme.toml` at start
+/// ([`crate::theme::Theme::at_start`]): with nothing to paint a call costs one lock and one
+/// check, and the very first pick then applies live too. A locator miss or a refused target
+/// turns off only this hook. Not run on Phoenix yet (2.5.1); its first call logs the live tag and the first default
 /// colours.
 fn install_theme(log: &Logger) -> bool {
     #[cfg(all(windows, target_arch = "x86_64"))]
@@ -2073,10 +2074,7 @@ fn install_theme(log: &Logger) -> bool {
             log.log(&format!("{ID}: shipped themes not written ({e})"));
         }
         let path = crate::theme::user_theme_path(&paths.config);
-        if !path.is_file() {
-            return false;
-        }
-        let theme = match crate::theme::Theme::load(&path) {
+        let theme = match crate::theme::Theme::at_start(&path) {
             Ok((theme, problems)) => {
                 for p in problems {
                     log.log(&format!(
@@ -2093,7 +2091,12 @@ fn install_theme(log: &Logger) -> bool {
                 return false;
             }
         };
-        if theme.colors.is_empty() {
+        if !path.is_file() {
+            log.log(&format!(
+                "{ID}: no {} yet; the client keeps its own colours until a theme is picked",
+                path.display()
+            ));
+        } else if theme.colors.is_empty() {
             log.log(&format!(
                 "{ID}: {} sets no palette token yet; the client keeps its own colours",
                 path.display()

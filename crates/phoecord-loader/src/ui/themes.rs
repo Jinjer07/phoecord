@@ -15,10 +15,9 @@
 //!   themes directory.
 //! * [`select`]: makes a theme active by writing its exact contents to the active file —
 //!   "picked and applied" is then the watcher's own 2-second reload, same as editing
-//!   `theme.toml` by hand (2.3.1's own done-when). The watcher is not wired to anything yet
-//!   (2.3.1: the inline detour on the palette accessor is still open), so a selection here does
-//!   not yet reach a running Phoenix; this page's own done-when ("a theme is picked and applied
-//!   without a restart on Phoenix") waits on that, not on anything in this module.
+//!   `theme.toml` by hand (2.3.1's own done-when). The theme hook is put on at every start, with
+//!   or without that file (`entry.rs`, [`crate::theme::Theme::at_start`]), so the first pick on
+//!   a fresh install applies without a restart too. The live run on Phoenix is in 2.5.1.
 //! * [`import`]: a Vencord CSS theme ([`crate::theme::import`]) saved as a new file in the
 //!   themes directory, so it then shows up in [`page`]. Mirrors `phoecord theme import`
 //!   (`phoecord-cli`), as a tab action instead of a command.
