@@ -30,7 +30,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Does it work with the Discord I use now (Electron)?",
-          a: "Yes. The network layer works with the current Discord (Stable, PTB, Canary) and covers 60+ plugins. The on-screen UI layer is being built for Phoenix first ([Phase 2](" + REPO + "/blob/main/docs/phase-2/README.md)).",
+          a: "Yes. The network layer works with the current Discord (Stable, PTB, Canary) and covers 60+ plugins. The on-screen UI layer is for Phoenix only: since 0.8.0 PhoeCord draws inside Phoenix (its settings section, themes, MessageLogger and Translate on messages, profiles, plugin windows) and stays network-only on the Electron client ([Phase 2](" + REPO + "/blob/main/docs/phase-2/README.md)).",
         },
         {
           q: "Is it free?",
@@ -132,7 +132,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "How do I turn plugins on and off?",
-          a: "In the PhoeCord window's Settings, or with `phoecord enable <id>`, `phoecord disable <id>` and `phoecord toggle <id>`. Only `no_track` is on by default; everything else is off until you turn it on. `phoecord plugins` lists them.",
+          a: "On Phoenix: in Discord's own settings, PhoeCord's section at the end of the sidebar, page **Plugins**. Anywhere: in the PhoeCord window's Settings, or with `phoecord enable <id>`, `phoecord disable <id>` and `phoecord toggle <id>`. Only `no_track` is on by default; everything else is off until you turn it on. `phoecord plugins` lists them.",
         },
         {
           q: "What do the `/phoecord` commands do?",
@@ -140,7 +140,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Where are my settings?",
-          a: "In `config.toml` in PhoeCord's data folder, plus the Settings in the PhoeCord window. `phoecord paths` prints where the config, the CA and the logs are.",
+          a: "In `config.toml` in PhoeCord's data folder, plus the Settings in the PhoeCord window and, on Phoenix, PhoeCord's section in Discord's settings (PhoeCord, Plugins, Themes, Backup & Restore). `phoecord paths` prints where the config, the CA and the logs are.",
         },
         {
           q: "Can I move my Vencord settings over?",
@@ -152,7 +152,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Why is a plugin marked Planned or Partial?",
-          a: "The network side of many plugins is done, while the on-screen part waits for the UI layer on Phoenix (Phase 2). \"Ready\" works today, \"Partial\" works in part (the plugin's page says what is missing), \"Planned\" is not built yet.",
+          a: "The network side of many plugins is done; their on-screen parts arrive on Phoenix one by one (0.8.0 brought the first ones, the rest come before 1.0). \"Ready\" works today, \"Partial\" works in part (the plugin's page says what is missing), \"Planned\" is not built yet.",
         },
         {
           q: "Can I use it with a VPN, zapret or behind a proxy?",
@@ -268,7 +268,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Работает ли он с моим нынешним Discord (Electron)?",
-          a: "Да. Сетевой слой работает с текущим Discord (Stable, PTB, Canary) и покрывает 60+ плагинов. Экранный UI-слой сначала делается для Phoenix ([Фаза 2](" + REPO + "/blob/main/docs/phase-2/README.md)).",
+          a: "Да. Сетевой слой работает с текущим Discord (Stable, PTB, Canary) и покрывает 60+ плагинов. Экранный UI-слой есть только в Phoenix: с 0.8.0 PhoeCord рисует внутри Phoenix (свой раздел настроек, темы, MessageLogger и Translate в сообщениях, профили, окна плагинов), а в Electron-клиенте остаётся только сетевым ([Фаза 2](" + REPO + "/blob/main/docs/phase-2/README.md)).",
         },
         {
           q: "Это бесплатно?",
@@ -370,7 +370,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Как включать и выключать плагины?",
-          a: "В настройках окна PhoeCord или командами `phoecord enable <id>`, `phoecord disable <id>`, `phoecord toggle <id>`. По умолчанию включён только `no_track`, остальное выключено, пока вы не включите. Список — `phoecord plugins`.",
+          a: "В Phoenix: в настройках самого Discord, раздел PhoeCord в конце боковой панели, страница **Plugins**. Везде: в настройках окна PhoeCord или командами `phoecord enable <id>`, `phoecord disable <id>`, `phoecord toggle <id>`. По умолчанию включён только `no_track`, остальное выключено, пока вы не включите. Список — `phoecord plugins`.",
         },
         {
           q: "Что делают команды `/phoecord`?",
@@ -378,7 +378,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Где мои настройки?",
-          a: "В `config.toml` в папке данных PhoeCord и в настройках окна PhoeCord. `phoecord paths` покажет, где лежат конфиг, CA и логи.",
+          a: "В `config.toml` в папке данных PhoeCord, в настройках окна PhoeCord и, в Phoenix, в разделе PhoeCord в настройках Discord (PhoeCord, Plugins, Themes, Backup & Restore). `phoecord paths` покажет, где лежат конфиг, CA и логи.",
         },
         {
           q: "Можно перенести настройки Vencord?",
@@ -390,7 +390,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Почему плагин помечен «В планах» или «Частично»?",
-          a: "Сетевая часть многих плагинов готова, а экранная ждёт UI-слоя на Phoenix (Фаза 2). «Готов» работает уже сегодня, «Частично» работает не целиком (на странице плагина сказано, чего не хватает), «В планах» ещё не сделан.",
+          a: "Сетевая часть многих плагинов готова, а экранные части приходят в Phoenix по одной (первые — в 0.8.0, остальные — до 1.0). «Готов» работает уже сегодня, «Частично» работает не целиком (на странице плагина сказано, чего не хватает), «В планах» ещё не сделан.",
         },
         {
           q: "Работает ли с VPN, zapret или за прокси?",
