@@ -86,7 +86,7 @@ export const WIKI: Record<Lang, Group[]> = {
                 ],
               },
             },
-            { note: "Status: early. The network layer runs on today's Discord with 60+ plugins, WASM plugins load without a restart, and releases install and update themselves on Windows, macOS and Linux. The UI layer on Phoenix is in progress (Phase 2)." },
+            { note: "Status: early. The network layer runs on today's Discord with 60+ plugins, WASM plugins load without a restart, and releases install and update themselves on Windows, macOS and Linux. On Phoenix (0.8.0) PhoeCord also draws inside the client: its own settings section, themes, MessageLogger and Translate on message rows, profile sections, plugin modals and more. These on-screen parts have not been run on Phoenix by the team yet; 1.0 comes after they are." },
           ],
         },
         {
@@ -235,7 +235,7 @@ export const WIKI: Record<Lang, Group[]> = {
               "Built-in themes: `default`, `light` and `high-contrast` (every text colour at least 7:1).",
               "Fields every built-in sets: `background`, `background.secondary`, `background.tertiary`, `background.floating`, `text`, `text.muted`, `text.link`, `brand`, and the status dots `online`, `idle`, `dnd`, `offline`.",
             ] },
-            { note: "Status: the format, the colour parser, the watcher and the built-in themes are in. The palette's field names are PhoeCord's own until Phoenix's real palette fields are mapped, so a theme does not repaint the client yet. The format may rename fields when it does." },
+            { note: "Status: on Phoenix (in-process) a theme now repaints the client's live palette by Phoenix's real token names, and editing `theme.toml` or picking a theme on PhoeCord's Themes page applies it without a restart. Not yet run on Phoenix by the team." },
           ],
         },
       ],
@@ -331,7 +331,7 @@ export const WIKI: Record<Lang, Group[]> = {
                 ],
               },
             },
-            { p: "**Phoenix in-process limits.** A plugin's local reply and dropping an outgoing gateway frame are not applied in-process yet, and `READY` stays partial there. If this matters, launch with `--transport proxy`. Each hook logs its first call, so one that installed but never saw traffic is easy to spot." },
+            { p: "**Phoenix in-process.** Local replies, dropping or changing an outgoing gateway frame, `Host::rest` / `Host::fetch` and a full `READY` all work in-process. Gateway frames a plugin queues on its own (outside a client frame) are still dropped there; if that matters, launch with `--transport proxy`. Each hook logs its first call, so one that installed but never saw traffic is easy to spot." },
             { p: "**VPN, zapret, blocked network.** Set `upstream = \"socks5://127.0.0.1:1080\"` in `config.toml` and check with `phoecord selftest`." },
             { p: "**macOS.** \"Operation not permitted\" or \"Installation paused\": update to 0.5.1 or newer. \"Damaged and can't be opened\": System Settings, Privacy and Security, **Open Anyway**, or `xattr -dr com.apple.quarantine /Applications/PhoeCord.app`." },
             { p: "**Antivirus / SmartScreen.** Check the hash against `SHA256SUMS`. If it matches and Defender quarantines `version.dll`, it is a false positive: tell us the release and the detection name in [Discord](" + DC + ")." },
@@ -378,7 +378,7 @@ export const WIKI: Record<Lang, Group[]> = {
             { ul: [
               "**REST** request and response events: filter with `\"METHOD route\"` (with a space), for example `\"POST /channels/*/messages\"`.",
               "**Gateway** dispatches (incoming) and outgoing frames, plus `PHOECORD_LOCAL_DELETE` (your own message deletes, before Discord confirms) and `PHOECORD_TIMER`.",
-              "**UI events**: `ui:menu_action`, `ui:user_menu_action`, `ui:channel_menu_action`, `ui:server_menu_action` when a plugin's `[[menu]]` entry is clicked in Phoenix's context menus.",
+              "**UI events**: `ui:menu_action`, `ui:user_menu_action`, `ui:channel_menu_action`, `ui:server_menu_action` when a plugin's `[[menu]]` entry is clicked in Phoenix's context menus; `ui:modal_field`, `ui:modal_action`, `ui:modal_closed` for a modal the plugin opened with `Host::open_modal` (Phoenix, in-process).",
               "Messages sent or edited with files (`multipart/form-data`) reach plugins with `payload_json` as the body.",
             ] },
             {
@@ -512,7 +512,7 @@ export const WIKI: Record<Lang, Group[]> = {
                 ],
               },
             },
-            { note: "Статус: ранний. Сетевой слой работает на нынешнем Discord с 60+ плагинами, WASM-плагины загружаются без перезапуска, релизы ставятся и обновляются сами в Windows, macOS и Linux. UI-слой на Phoenix в разработке (Фаза 2)." },
+            { note: "Статус: ранний. Сетевой слой работает на нынешнем Discord с 60+ плагинами, WASM-плагины загружаются без перезапуска, релизы ставятся и обновляются сами в Windows, macOS и Linux. В Phoenix (0.8.0) PhoeCord уже рисует внутри клиента: свой раздел настроек, темы, MessageLogger и Translate в строках сообщений, разделы профиля, модальные окна плагинов и другое. Эти части команда ещё не запускала на Phoenix; 1.0 выйдет после этого." },
           ],
         },
         {
@@ -661,7 +661,7 @@ export const WIKI: Record<Lang, Group[]> = {
               "Встроенные темы: `default`, `light` и `high-contrast` (каждый цвет текста контрастнее 7:1).",
               "Поля, которые задаёт каждая встроенная тема: `background`, `background.secondary`, `background.tertiary`, `background.floating`, `text`, `text.muted`, `text.link`, `brand` и индикаторы статуса `online`, `idle`, `dnd`, `offline`.",
             ] },
-            { note: "Статус: формат, разбор цветов, наблюдатель за файлом и встроенные темы готовы. Названия полей палитры пока собственные у PhoeCord, пока не сопоставлены реальные поля Phoenix, поэтому тема клиент пока не перекрашивает. Когда это случится, поля могут быть переименованы." },
+            { note: "Статус: в Phoenix (внутри процесса) тема перекрашивает живую палитру клиента по настоящим именам токенов Phoenix, а правка `theme.toml` или выбор темы на странице Themes в настройках PhoeCord применяется без перезапуска. Командой на Phoenix ещё не проверено." },
           ],
         },
       ],
@@ -757,7 +757,7 @@ export const WIKI: Record<Lang, Group[]> = {
                 ],
               },
             },
-            { p: "**Ограничения Phoenix in-process.** Локальный ответ плагина и отбрасывание исходящего кадра gateway пока в этом режиме не применяются, а `READY` остаётся частичным. Если это важно, запускайте с `--transport proxy`. Каждый хук пишет в лог первый вызов, поэтому хук, который встал, но не увидел трафика, легко заметить." },
+            { p: "**Phoenix in-process.** Локальные ответы, отбрасывание и изменение исходящего кадра gateway, `Host::rest` / `Host::fetch` и полный `READY` работают внутри процесса. Кадры gateway, которые плагин ставит в очередь сам (вне кадра клиента), там пока теряются; если это важно, запускайте с `--transport proxy`. Каждый хук пишет в лог первый вызов, поэтому хук, который встал, но не увидел трафика, легко заметить." },
             { p: "**VPN, zapret, заблокированная сеть.** Укажите `upstream = \"socks5://127.0.0.1:1080\"` в `config.toml` и проверьте `phoecord selftest`." },
             { p: "**macOS.** «Operation not permitted» или «Installation paused»: обновитесь до 0.5.1 или новее. «Повреждено и не может быть открыто»: «Системные настройки», «Конфиденциальность и безопасность», **Всё равно открыть**, либо `xattr -dr com.apple.quarantine /Applications/PhoeCord.app`." },
             { p: "**Антивирус / SmartScreen.** Сверьте хэш с `SHA256SUMS`. Если он совпал, а Defender помещает `version.dll` в карантин, это ложное срабатывание: сообщите нам релиз и название детекта в [Discord](" + DC + ")." },
@@ -804,7 +804,7 @@ export const WIKI: Record<Lang, Group[]> = {
             { ul: [
               "События **REST** (запрос и ответ): фильтр `\"METHOD route\"` (с пробелом), например `\"POST /channels/*/messages\"`.",
               "События **Gateway** (входящие) и исходящие кадры, а также `PHOECORD_LOCAL_DELETE` (ваши собственные удаления сообщений, до подтверждения Discord) и `PHOECORD_TIMER`.",
-              "**События UI**: `ui:menu_action`, `ui:user_menu_action`, `ui:channel_menu_action`, `ui:server_menu_action` — когда в контекстном меню Phoenix нажат пункт `[[menu]]` плагина.",
+              "**События UI**: `ui:menu_action`, `ui:user_menu_action`, `ui:channel_menu_action`, `ui:server_menu_action` — когда в контекстном меню Phoenix нажат пункт `[[menu]]` плагина; `ui:modal_field`, `ui:modal_action`, `ui:modal_closed` — для модального окна, которое плагин открыл через `Host::open_modal` (Phoenix, внутри процесса).",
               "Сообщения, отправленные или изменённые с файлами (`multipart/form-data`), доходят до плагинов с `payload_json` в качестве тела.",
             ] },
             {
