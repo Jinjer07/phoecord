@@ -17,16 +17,21 @@
 //!
 //! The rewrite puts a `&'static str` `SharedString` in place (tag `0x18`, pointer, length), from
 //! [`intern`]. It is done only over an inline or `&'static str` one: neither owns anything, so
-//! nothing is leaked or freed twice. **Open (2.5.1, the v4 probe's `leaf-shape`):** whether
-//! anything else in the leaf depends on the name's length (text runs, a cached layout); a
-//! different length would then be drawn wrongly.
+//! nothing is leaked or freed twice. The v4 probe's `leaf-shape` found the leaf (`vt+0x14999a00`,
+//! size `0x30`) holds only the name and a heap pointer, no text runs, so a name of another length
+//! is safe there.
+//!
+//! **Log (the v4 feature run rewrote nothing):** each row ends in one [`Outcome`]. The first
+//! [`LOG_EACH`] of each kind go to the log with how far the hook got (no client text: counts,
+//! lengths, the path's steps), and a tally every [`TALLY_EVERY`] rows.
 
 use crate::hooks::abi::Memory;
 use crate::hooks::element::intern;
+use crate::hooks::guard::LogFn;
 use crate::hooks::view_wrap::{RenderCall, ViewHook};
 use crate::ui::name::{On, chat_name};
 use phoecord_plugins::names::Names;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -34,8 +39,8 @@ use std::time::{Duration, Instant};
 pub const AUTHOR_CHAIN: [usize; 3] = [0x120, 0x18, 0x130];
 /// Where the name's `SharedString` is in its element's data.
 pub const NAME_AT: usize = 0x10;
-/// The walk's bounds: elements, depth, and how much of each element is looked through.
-const MAX_NODES: usize = 400;
+/// The walk's bounds: distinct elements, depth, and how much of each element is looked through.
+const MAX_NODES: usize = 1500;
 const MAX_DEPTH: usize = 16;
 const SCAN: usize = 0x400;
 /// The paths to a name kept (a plain row, a row under a reply, …).
@@ -44,6 +49,68 @@ pub const MAX_PATHS: usize = 8;
 const KEEP: Duration = Duration::from_secs(5);
 /// A `SharedString`'s tag byte for a `&'static str`.
 const STATIC: u8 = 0x18;
+/// A `SharedString`'s tag byte for an `Arc<str>` (bytes at the pointer `+0x10`).
+const ARC: u8 = 0x19;
+/// How many rows of each [`Outcome`] are logged one by one.
+pub const LOG_EACH: usize = 3;
+/// A tally of the outcomes every so many rows, up to [`MAX_TALLIES`] times.
+pub const TALLY_EVERY: usize = 500;
+const MAX_TALLIES: usize = 20;
+
+/// How one row ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The author chain broke: a row without a name header.
+    NoAuthor,
+    /// The model has no name for the author.
+    UnknownAuthor,
+    /// None of the author's names was found in the row's output.
+    NotFound,
+    /// Found, but the line is the name already shown.
+    Same,
+    /// Found, but the string owns its bytes (`Arc`), so it is left.
+    NotRewritable,
+    /// Rewritten.
+    Rewritten,
+    /// The leaf already holds the line drawn for it last frame.
+    AlreadyRewritten,
+}
+
+impl Outcome {
+    const ALL: [Outcome; 7] = [
+        Outcome::NoAuthor,
+        Outcome::UnknownAuthor,
+        Outcome::NotFound,
+        Outcome::Same,
+        Outcome::NotRewritable,
+        Outcome::Rewritten,
+        Outcome::AlreadyRewritten,
+    ];
+
+    fn key(self) -> &'static str {
+        match self {
+            Outcome::NoAuthor => "no-author",
+            Outcome::UnknownAuthor => "author-unknown",
+            Outcome::NotFound => "not-found",
+            Outcome::Same => "nothing-to-change",
+            Outcome::NotRewritable => "not-rewritable",
+            Outcome::Rewritten => "rewritten",
+            Outcome::AlreadyRewritten => "already-rewritten",
+        }
+    }
+
+    fn index(self) -> usize {
+        Outcome::ALL.iter().position(|o| *o == self).unwrap_or(0)
+    }
+}
+
+/// The counts behind the log lines.
+#[derive(Default)]
+struct Tally {
+    rows: usize,
+    each: [usize; 7],
+    tallies: usize,
+}
 
 /// The client's image, to tell a vtable from any other pointer.
 #[derive(Clone, Copy, Debug)]
@@ -102,27 +169,28 @@ fn element_at(mem: &impl Memory, image: Image, addr: usize) -> Option<(usize, us
     Some((data, size))
 }
 
-/// The text of the `SharedString` at `at`, inline or `&'static str` only (the forms the rewrite
-/// may replace), with its form.
-fn name_at(mem: &impl Memory, at: usize) -> Option<String> {
+/// The text of the `SharedString` at `at`, and whether the rewrite may replace it: an inline or
+/// `&'static str` one may, an `Arc<str>` one (read only to say why it was left) may not.
+fn name_at(mem: &impl Memory, at: usize) -> Option<(String, bool)> {
     let mut b = [0u8; 24];
     if !mem.read(at, &mut b) {
         return None;
     }
-    let bytes = match b[0] {
-        STATIC => {
-            let ptr = u64::from_le_bytes(b[8..16].try_into().unwrap()) as usize;
-            let len = u64::from_le_bytes(b[16..24].try_into().unwrap()) as usize;
-            if !pointer(ptr) || len == 0 || len > 256 {
-                return None;
-            }
-            let mut v = vec![0u8; len];
-            mem.read(ptr, &mut v).then_some(v)?
+    let word = |i: usize| u64::from_le_bytes(b[8 * i..8 * i + 8].try_into().unwrap()) as usize;
+    let far = |ptr: usize, len: usize| {
+        if !pointer(ptr) || len == 0 || len > 256 {
+            return None;
         }
-        n @ 1..=23 => b[1..1 + n as usize].to_vec(),
+        let mut v = vec![0u8; len];
+        mem.read(ptr, &mut v).then_some(v)
+    };
+    let (bytes, rewritable) = match b[0] {
+        STATIC => (far(word(1), word(2))?, true),
+        ARC => (far(word(1).checked_add(0x10)?, word(2))?, false),
+        n @ 1..=23 => (b[1..1 + n as usize].to_vec(), true),
         _ => return None,
     };
-    String::from_utf8(bytes).ok()
+    Some((String::from_utf8(bytes).ok()?, rewritable))
 }
 
 /// The child one step from the element with `data`.
@@ -149,18 +217,35 @@ fn follow(mem: &impl Memory, image: Image, out: usize, path: &[Step]) -> Option<
     Some(data)
 }
 
-/// The first element under `out` (pre-order, bounded) whose name at [`NAME_AT`] `wanted` takes,
-/// with the path to it and that name.
+/// A leaf found: the path to it, its data, the name it holds and whether it may be rewritten.
+type Found = (Vec<Step>, usize, String, bool);
+
+/// How far a walk went: the root was an element, and how many distinct elements it looked at.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Walked {
+    root: bool,
+    nodes: usize,
+}
+
+/// The first element under `out` (pre-order, each element once, bounded) whose name at
+/// [`NAME_AT`] `wanted` takes, with the path to it and that name.
 fn search(
     mem: &impl Memory,
     image: Image,
     out: usize,
     wanted: &dyn Fn(&str) -> bool,
-) -> Option<(Vec<Step>, usize, String)> {
-    let root = element_at(mem, image, out)?;
-    let mut seen = 0;
+) -> (Option<Found>, Walked) {
+    let Some(root) = element_at(mem, image, out) else {
+        return (None, Walked::default());
+    };
+    let mut seen = HashSet::new();
     let mut path = Vec::new();
-    visit(mem, image, root, &mut path, &mut seen, wanted)
+    let hit = visit(mem, image, root, &mut path, &mut seen, wanted);
+    let walked = Walked {
+        root: true,
+        nodes: seen.len(),
+    };
+    (hit, walked)
 }
 
 fn visit(
@@ -168,18 +253,17 @@ fn visit(
     image: Image,
     (data, size): (usize, usize),
     path: &mut Vec<Step>,
-    seen: &mut usize,
+    seen: &mut HashSet<usize>,
     wanted: &dyn Fn(&str) -> bool,
-) -> Option<(Vec<Step>, usize, String)> {
-    *seen += 1;
-    if *seen > MAX_NODES || path.len() > MAX_DEPTH {
+) -> Option<Found> {
+    if seen.len() >= MAX_NODES || path.len() > MAX_DEPTH || !seen.insert(data) {
         return None;
     }
     if size >= NAME_AT + 24
-        && let Some(name) = name_at(mem, data + NAME_AT)
+        && let Some((name, rewritable)) = name_at(mem, data + NAME_AT)
         && wanted(&name)
     {
-        return Some((path.clone(), data, name));
+        return Some((path.clone(), data, name, rewritable));
     }
     let size = size.min(SCAN);
     let mut o = 0;
@@ -195,7 +279,7 @@ fn visit(
         }
         for s in tries {
             if let Some(child) = step(mem, image, data, s)
-                && child.0 != data
+                && !seen.contains(&child.0)
             {
                 path.push(s);
                 let hit = visit(mem, image, child, path, seen, wanted);
@@ -238,6 +322,8 @@ pub struct ChatNameHook<M> {
     on: On,
     paths: Mutex<Vec<Vec<Step>>>,
     kept: Mutex<Kept>,
+    log: Option<LogFn>,
+    tally: Mutex<Tally>,
 }
 
 impl<M: Memory + Send + Sync + 'static> ChatNameHook<M> {
@@ -252,6 +338,41 @@ impl<M: Memory + Send + Sync + 'static> ChatNameHook<M> {
             on,
             paths: Mutex::new(Vec::new()),
             kept: Mutex::new(Kept::default()),
+            log: None,
+            tally: Mutex::new(Tally::default()),
+        }
+    }
+
+    /// Logs each row's [`Outcome`] (the first few of each kind, and a tally) to `log`.
+    pub fn with_log(mut self, log: LogFn) -> Self {
+        self.log = Some(log);
+        self
+    }
+
+    /// Counts `outcome`, and logs it with `detail` while that kind is new.
+    fn note(&self, outcome: Outcome, detail: impl FnOnce() -> String) {
+        let Some(log) = &self.log else {
+            return;
+        };
+        let mut t = self.tally.lock().unwrap_or_else(PoisonError::into_inner);
+        t.rows += 1;
+        t.each[outcome.index()] += 1;
+        let n = t.each[outcome.index()];
+        if n <= LOG_EACH {
+            log(&format!(
+                "names: chat row {} #{n}: {}",
+                outcome.key(),
+                detail()
+            ));
+        }
+        if t.rows.is_multiple_of(TALLY_EVERY) && t.tallies < MAX_TALLIES {
+            t.tallies += 1;
+            let each = Outcome::ALL
+                .iter()
+                .map(|o| format!("{}={}", o.key(), t.each[o.index()]))
+                .collect::<Vec<_>>()
+                .join(" ");
+            log(&format!("names: chat rows={} {each}", t.rows));
         }
     }
 
@@ -284,6 +405,14 @@ impl<M: Memory + Send + Sync + 'static> ChatNameHook<M> {
         names
     }
 
+    /// Whether `shown` is a line this hook drew for `author`.
+    fn drawn(&self, author: u64, shown: &str) -> bool {
+        self.kept()
+            .lines
+            .iter()
+            .any(|((a, _), line)| *a == author && *line == Some(shown))
+    }
+
     fn line(&self, author: u64, shown: &str) -> Option<&'static str> {
         let mut k = self.kept();
         if let Some(line) = k.lines.get(&(author, shown.to_string())) {
@@ -294,8 +423,9 @@ impl<M: Memory + Send + Sync + 'static> ChatNameHook<M> {
         line
     }
 
-    /// The leaf holding one of `wanted` under `out`: by a kept path first, else by a walk.
-    fn find(&self, out: usize, wanted: &[String]) -> Option<(usize, String)> {
+    /// The leaf holding one of `wanted` under `out`: by a kept path first, else by a walk (how
+    /// far it went is returned for the log).
+    fn find(&self, out: usize, wanted: &[String]) -> Result<Found, (Walked, usize)> {
         let takes = |n: &str| wanted.iter().any(|w| w == n);
         let paths = self
             .paths
@@ -304,40 +434,87 @@ impl<M: Memory + Send + Sync + 'static> ChatNameHook<M> {
             .clone();
         for path in &paths {
             if let Some(data) = follow(&self.memory, self.image, out, path)
-                && let Some(name) = name_at(&self.memory, data + NAME_AT)
+                && let Some((name, rewritable)) = name_at(&self.memory, data + NAME_AT)
                 && takes(&name)
             {
-                return Some((data, name));
+                return Ok((path.clone(), data, name, rewritable));
             }
         }
-        let (path, data, name) = search(&self.memory, self.image, out, &takes)?;
+        let (hit, walked) = search(&self.memory, self.image, out, &takes);
+        let found = hit.ok_or((walked, paths.len()))?;
         let mut paths = self.paths.lock().unwrap_or_else(PoisonError::into_inner);
-        if paths.len() < MAX_PATHS && !paths.contains(&path) {
-            paths.push(path);
+        if paths.len() < MAX_PATHS && !paths.contains(&found.0) {
+            paths.push(found.0.clone());
         }
-        Some((data, name))
+        Ok(found)
     }
+}
+
+/// A path's steps for the log: `@0x40` inline, `*0x58` through a pointer, `[0x18]2` a `Vec`'s item.
+fn steps(path: &[Step]) -> String {
+    path.iter()
+        .map(|s| match *s {
+            Step::Inline(o) => format!("@{o:#x}"),
+            Step::Pointer(o) => format!("*{o:#x}"),
+            Step::Item { ptr, i, .. } => format!("[{ptr:#x}]{i}"),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 impl<M: Memory + Send + Sync + 'static> ViewHook for ChatNameHook<M> {
     fn after(&self, call: &RenderCall) {
         let Some(author) = author(&self.memory, call.state) else {
+            self.note(Outcome::NoAuthor, String::new);
             return;
         };
         let wanted = self.wanted(author);
         if wanted.is_empty() {
+            self.note(Outcome::UnknownAuthor, || format!("author={author}"));
             return;
         }
-        let Some((data, shown)) = self.find(call.out, &wanted) else {
-            return;
+        let (path, data, shown, rewritable) = match self.find(call.out, &wanted) {
+            Ok(found) => found,
+            Err((walked, kept)) => {
+                self.note(Outcome::NotFound, || {
+                    format!(
+                        "author={author} names={} root-is-element={} nodes={} limit={MAX_NODES} kept-paths={kept}",
+                        wanted.len(),
+                        walked.root,
+                        walked.nodes
+                    )
+                });
+                return;
+            }
         };
-        let Some(line) = self.line(author, &shown) else {
-            return;
+        let which = wanted.iter().position(|w| *w == shown).unwrap_or(0);
+        let detail = |extra: String| {
+            format!(
+                "author={author} name#{which}-of-{} len={} path=[{}]{extra}",
+                wanted.len(),
+                shown.len(),
+                steps(&path)
+            )
         };
-        if line != shown {
-            // SAFETY: `name_at` read an inline or `&'static str` `SharedString` there, which owns
-            // nothing; the element is the client's, written on its UI thread during its render.
-            unsafe { put_static(data + NAME_AT, line) };
+        if self.drawn(author, &shown) {
+            self.note(Outcome::AlreadyRewritten, || detail(String::new()));
+            return;
+        }
+        if !rewritable {
+            self.note(Outcome::NotRewritable, || detail(" form=arc".into()));
+            return;
+        }
+        match self.line(author, &shown) {
+            Some(line) if line != shown => {
+                // SAFETY: `name_at` read an inline or `&'static str` `SharedString` there, which
+                // owns nothing; the element is the client's, written on its UI thread during its
+                // render.
+                unsafe { put_static(data + NAME_AT, line) };
+                self.note(Outcome::Rewritten, || {
+                    detail(format!(" new-len={}", line.len()))
+                });
+            }
+            _ => self.note(Outcome::Same, || detail(String::new())),
         }
     }
 }
@@ -439,7 +616,10 @@ mod tests {
     impl Row {
         fn mem(&self) -> Direct {
             let span = |v: &Vec<u64>| (v.as_ptr() as usize, v.len() * 8);
+            // The line the hook puts there (`intern` keeps equal strings once), so a redraw reads it.
+            let line = intern("bob (Bobby)").unwrap();
             Direct(vec![
+                (line.as_ptr() as usize, line.len()),
                 span(&self.image),
                 span(&self.view),
                 span(&self.hop1),
@@ -462,7 +642,7 @@ mod tests {
             let bytes = unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) };
             return String::from_utf8(bytes.to_vec()).unwrap();
         }
-        name_at(&r.mem(), at).unwrap()
+        name_at(&r.mem(), at).unwrap().0
     }
 
     fn hook(r: &Row) -> ChatNameHook<Direct> {
@@ -495,8 +675,8 @@ mod tests {
         render(&h, &r);
         assert_eq!(leaf_name(&r).as_str(), "bob (Bobby)");
         assert_eq!(
-            name_at(&r.mem(), r.other.as_ptr() as usize + NAME_AT).as_deref(),
-            Some("hello")
+            name_at(&r.mem(), r.other.as_ptr() as usize + NAME_AT).map(|n| n.0),
+            Some("hello".to_string())
         );
         assert_eq!(h.paths.lock().unwrap().len(), 1);
         // Drawn again (the leaf kept from the last frame): still the same, no new path.
@@ -532,5 +712,114 @@ mod tests {
         let h = hook(&r);
         render(&h, &r);
         assert_eq!(r.leaf[2] as u8, 0x19);
+    }
+
+    fn logged(h: ChatNameHook<Direct>) -> (ChatNameHook<Direct>, Arc<Mutex<Vec<String>>>) {
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let sink = lines.clone();
+        let h = h.with_log(Arc::new(move |l: &str| {
+            sink.lock().unwrap().push(l.to_string())
+        }));
+        (h, lines)
+    }
+
+    #[test]
+    fn each_row_says_how_it_ended_without_the_name() {
+        let r = row(BOB);
+        let (h, lines) = logged(hook(&r));
+        render(&h, &r);
+        render(&h, &r);
+        let lines = lines.lock().unwrap().clone();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines[0].starts_with("names: chat row rewritten #1: author="),
+            "{}",
+            lines[0]
+        );
+        assert!(
+            lines[0].contains("len=5 path=[[0x20]1] new-len=11"),
+            "{}",
+            lines[0]
+        );
+        assert!(
+            lines[1].starts_with("names: chat row already-rewritten #1"),
+            "{}",
+            lines[1]
+        );
+        assert!(
+            lines
+                .iter()
+                .all(|l| !l.contains("Bobby") && !l.contains("bob "))
+        );
+    }
+
+    #[test]
+    fn a_miss_says_why() {
+        // No author.
+        let mut r = row(BOB);
+        r.view[0x120 / 8] = 7;
+        let (h, lines) = logged(hook(&r));
+        render(&h, &r);
+        assert!(lines.lock().unwrap()[0].contains("no-author #1"));
+        // Unknown author.
+        let r = row(200_000_000_000_000_099);
+        let (h, lines) = logged(hook(&r));
+        render(&h, &r);
+        assert!(lines.lock().unwrap()[0].contains("author-unknown #1"));
+        // Not found: the leaf shows something else.
+        let mut r = row(BOB);
+        r.leaf[2..5].copy_from_slice(&inline("someone"));
+        let (h, lines) = logged(hook(&r));
+        render(&h, &r);
+        let l = lines.lock().unwrap()[0].clone();
+        assert!(
+            l.contains("not-found #1") && l.contains("root-is-element=true nodes=3"),
+            "{l}"
+        );
+        // Arc.
+        let r = row(BOB);
+        let leaf = r.leaf.as_ptr() as *mut u64;
+        let text = Box::leak(Box::new([0u64; 3]));
+        text[2] = u64::from_le_bytes(*b"Bobby\0\0\0");
+        let mut tag = [0u8; 8];
+        tag[0] = ARC;
+        // SAFETY: the test's own buffer.
+        unsafe {
+            *leaf.add(2) = u64::from_le_bytes(tag);
+            *leaf.add(3) = text.as_ptr() as u64;
+            *leaf.add(4) = 5;
+        }
+        let mut mem = r.mem();
+        mem.0.push((text.as_ptr() as usize, 24));
+        let image = Image {
+            base: r.image.as_ptr() as usize,
+            len: r.image.len() * 8,
+        };
+        let on = On {
+            show_me_your_name: true,
+            ..On::default()
+        };
+        // SAFETY: as in `hook`.
+        let (h, lines) = logged(unsafe { ChatNameHook::new(mem, image, names(), on) });
+        render(&h, &r);
+        let l = lines.lock().unwrap()[0].clone();
+        assert!(
+            l.contains("not-rewritable #1") && l.contains("form=arc"),
+            "{l}"
+        );
+        assert_eq!(r.leaf[2] as u8, ARC);
+    }
+
+    #[test]
+    fn a_tree_that_points_back_is_walked_once() {
+        let mut r = row(BOB);
+        r.leaf[2..5].copy_from_slice(&inline("someone"));
+        // The other child holds the root again, inline at +0x20.
+        let root = r.out;
+        r.other[4..8].copy_from_slice(&root);
+        let (h, lines) = logged(hook(&r));
+        render(&h, &r);
+        let l = lines.lock().unwrap()[0].clone();
+        assert!(l.contains("nodes=3 "), "{l}");
     }
 }
