@@ -604,6 +604,102 @@ impl Members {
             _ => {}
         }
     }
+
+    /// [`Members::each`] for rewriting: calls `f(guild, user, member)` for every member object of
+    /// one dispatch's data, where `user` is the user object the member belongs to when the member
+    /// has none of its own (a message's `author`, a mention). Also reaches the members of a
+    /// message's `mentions`, which [`Members::each`] leaves to the caller.
+    pub fn each_mut(name: &str, d: &mut Val, mut f: impl FnMut(u64, Option<&Val>, &mut Val)) {
+        fn list_mut<'a>(v: &'a mut Val, key: &str) -> &'a mut [Val] {
+            match v.get_mut(key).and_then(Val::as_list_mut) {
+                Some(l) => l.as_mut_slice(),
+                None => &mut [],
+            }
+        }
+        let f = &mut f;
+        match name {
+            "READY" | "READY_SUPPLEMENTAL" => {
+                let guilds: Vec<Option<u64>> = d
+                    .get("guilds")
+                    .map(Val::as_list)
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|g| g.id_at(&["id"]))
+                    .collect();
+                for (g, guild) in list_mut(d, "guilds").iter_mut().zip(&guilds) {
+                    if let Some(guild) = *guild {
+                        for m in list_mut(g, "members") {
+                            f(guild, None, m);
+                        }
+                    }
+                }
+                // `merged_members` is a list per guild, in the order of `guilds`.
+                for (theirs, guild) in list_mut(d, "merged_members").iter_mut().zip(&guilds) {
+                    if let (Some(guild), Some(theirs)) = (*guild, theirs.as_list_mut()) {
+                        for m in theirs {
+                            f(guild, None, m);
+                        }
+                    }
+                }
+                return;
+            }
+            "GUILD_CREATE" => {
+                if let Some(guild) = d.id_at(&["id"]) {
+                    for m in list_mut(d, "members") {
+                        f(guild, None, m);
+                    }
+                }
+                return;
+            }
+            _ => {}
+        }
+        let Some(guild) = d.id_at(&["guild_id"]) else {
+            return;
+        };
+        match name {
+            "GUILD_MEMBER_ADD" | "GUILD_MEMBER_UPDATE" => f(guild, None, d),
+            "GUILD_MEMBERS_CHUNK" => {
+                for m in list_mut(d, "members") {
+                    f(guild, None, m);
+                }
+            }
+            "GUILD_MEMBER_LIST_UPDATE" => {
+                for op in list_mut(d, "ops") {
+                    for item in list_mut(op, "items") {
+                        if let Some(m) = item.get_mut("member") {
+                            f(guild, None, m);
+                        }
+                    }
+                    if let Some(m) = op.get_mut("item").and_then(|i| i.get_mut("member")) {
+                        f(guild, None, m);
+                    }
+                }
+            }
+            "MESSAGE_CREATE" | "MESSAGE_UPDATE" => {
+                let author = d.get("author").cloned();
+                if let Some(m) = d.get_mut("member") {
+                    f(guild, author.as_ref(), m);
+                }
+                for mention in list_mut(d, "mentions") {
+                    let user = mention.clone();
+                    if let Some(m) = mention.get_mut("member") {
+                        f(guild, Some(&user), m);
+                    }
+                }
+            }
+            "TYPING_START" | "VOICE_STATE_UPDATE" => {
+                // The user is only an id beside the member: a user object with just that.
+                let owner = d
+                    .get("user_id")
+                    .cloned()
+                    .map(|id| Val::Map(vec![(Val::Str("id".into()), id)]));
+                if let Some(m) = d.get_mut("member") {
+                    f(guild, owner.as_ref(), m);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// A bounded first-in first-out log, newest last.
@@ -834,5 +930,71 @@ mod tests {
             r.push(i);
         }
         assert_eq!(r.iter().copied().collect::<Vec<_>>(), [3, 4]);
+    }
+
+    #[test]
+    fn each_mut_reaches_the_members_each_reads_and_the_mentions() {
+        let cases = [
+            (
+                "READY",
+                r#"{"guilds":[{"id":"1","members":[{"user":{"id":"10"}}]},{"id":"2"}],
+                   "merged_members":[[{"user_id":"11"}],[{"user_id":"12"}]]}"#,
+            ),
+            (
+                "GUILD_CREATE",
+                r#"{"id":"1","members":[{"user":{"id":"10"}},{"user":{"id":"11"}}]}"#,
+            ),
+            (
+                "GUILD_MEMBER_UPDATE",
+                r#"{"guild_id":"1","user":{"id":"10"},"nick":"x"}"#,
+            ),
+            (
+                "GUILD_MEMBERS_CHUNK",
+                r#"{"guild_id":"1","members":[{"user":{"id":"10"}}]}"#,
+            ),
+            (
+                "GUILD_MEMBER_LIST_UPDATE",
+                r#"{"guild_id":"1","ops":[{"items":[{"group":{}},{"member":{"user":{"id":"10"}}}]},
+                   {"item":{"member":{"user":{"id":"11"}}}}]}"#,
+            ),
+            (
+                "MESSAGE_CREATE",
+                r#"{"guild_id":"1","author":{"id":"10"},"member":{}}"#,
+            ),
+            (
+                "TYPING_START",
+                r#"{"guild_id":"1","user_id":"10","member":{}}"#,
+            ),
+            ("MESSAGE_CREATE", r#"{"author":{"id":"10"}}"#),
+        ];
+        for (name, json) in cases {
+            let mut d = j(json);
+            let mut read = Vec::new();
+            Members::each(name, &d, |g, u, _| read.push((g, u)));
+            let mut written = Vec::new();
+            Members::each_mut(name, &mut d, |g, owner, m| {
+                let u = m
+                    .id_at(&["user", "id"])
+                    .or_else(|| m.id_at(&["user_id"]))
+                    .or_else(|| owner.and_then(|o| o.id_at(&["id"])));
+                written.push((g, u.unwrap()));
+            });
+            read.sort();
+            written.sort();
+            assert_eq!(read, written, "{name}");
+        }
+        let mut d = j(r#"{"guild_id":"1","author":{"id":"10"},
+                          "mentions":[{"id":"12","member":{"nick":"n"}},{"id":"13"}]}"#);
+        let mut seen = Vec::new();
+        Members::each_mut("MESSAGE_CREATE", &mut d, |_, owner, m| {
+            seen.push(owner.and_then(|o| o.id_at(&["id"])));
+            m.set("nick", Val::Str("written".into()));
+        });
+        assert_eq!(seen, [Some(12)]);
+        assert_eq!(d.str_at(&["mentions"]), None);
+        assert_eq!(
+            d.get("mentions").unwrap().as_list()[0].str_at(&["member", "nick"]),
+            Some("written")
+        );
     }
 }
