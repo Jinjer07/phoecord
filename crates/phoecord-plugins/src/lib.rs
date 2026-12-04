@@ -10,11 +10,13 @@ use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Verdict};
 pub mod anonymise_file_names;
 pub mod anti_rickroll;
 pub mod auto_dnd_while_playing;
+pub mod better_role_context;
 pub mod better_sessions;
 pub mod blur_nsfw;
 mod bounded;
 pub mod clear_urls;
 pub mod commands;
+pub mod copy_user_urls;
 pub mod custom_commands;
 pub mod custom_idle;
 pub mod custom_rpc;
@@ -45,6 +47,7 @@ pub mod no_blocked_messages;
 pub mod no_profile_themes;
 pub mod no_reply_mention;
 pub mod no_track;
+pub mod outside;
 pub mod override_forum_defaults;
 pub mod pause_invites_forever;
 pub mod permissions_viewer;
@@ -56,6 +59,7 @@ pub mod quest_master;
 pub mod read_all_notifications;
 pub mod relationship_notifier;
 pub mod reply_timestamp;
+pub mod reverse_image_search;
 pub mod review_db;
 pub mod rmcord;
 pub mod send_timestamps;
@@ -263,6 +267,36 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "view_icons",
         "ru",
         include_str!("../i18n/ru/view_icons.ftl"),
+    ),
+    (
+        "copy_user_urls",
+        "en",
+        include_str!("../i18n/en/copy_user_urls.ftl"),
+    ),
+    (
+        "copy_user_urls",
+        "ru",
+        include_str!("../i18n/ru/copy_user_urls.ftl"),
+    ),
+    (
+        "reverse_image_search",
+        "en",
+        include_str!("../i18n/en/reverse_image_search.ftl"),
+    ),
+    (
+        "reverse_image_search",
+        "ru",
+        include_str!("../i18n/ru/reverse_image_search.ftl"),
+    ),
+    (
+        "better_role_context",
+        "en",
+        include_str!("../i18n/en/better_role_context.ftl"),
+    ),
+    (
+        "better_role_context",
+        "ru",
+        include_str!("../i18n/ru/better_role_context.ftl"),
     ),
     ("view_raw", "en", include_str!("../i18n/en/view_raw.ftl")),
     ("view_raw", "ru", include_str!("../i18n/ru/view_raw.ftl")),
@@ -728,6 +762,10 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(read_all_notifications),
         Box::new(platform_indicators),
         Box::new(view_icons::ViewIcons::with_model(view_icons::shared_icons())),
+        // Task 2.4.14 context-menu plugins (off by default).
+        Box::new(copy_user_urls::CopyUserUrls::new()),
+        Box::new(reverse_image_search::ReverseImageSearch::new()),
+        Box::new(better_role_context::BetterRoleContext::new()),
         Box::new(permissions_viewer::PermissionsViewer::with_model(
             permissions_viewer::shared_permissions(),
         )),
