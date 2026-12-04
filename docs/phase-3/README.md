@@ -16,7 +16,7 @@ The work plan after the v1.0 release, written 04.12.2026 at Nanda's request. Goa
 ## Decisions
 
 - PDSTheme ([github.com/PrikolProvider/PDSTheme](https://github.com/PrikolProvider/PDSTheme), MIT) goes into the setup after the release, credited in the program and on the site (ruling, 2026-11-28, Phase 2 ledger).
-- It is Phase 3, task 3.1; ken owns the UI and the RE, Nanda everything else (ruling, 2026-12-04).
+- It is Phase 3, task 3.1; ken owns the UI and the RE, Nanda everything else (ruling, 2026-12-04); 3.1.3 moved to ken (ruling, 2026-12-04).
 - It is a port to Rust and egui, not a bundled Python + Qt app.
 - Phoenix has no CSS: a theme's values map onto the 2.3.1 token palette; what has no token (blur, background image, custom CSS) is Electron only until 3.1.4 lets Phoenix draw it.
 
@@ -33,8 +33,8 @@ Decisions from Phases 1 and 2 carry forward (GPL-3.0-or-later; every developer d
 
 | | Nanda | ken |
 |:---|:---|:---|
-| Area | everything except the UI and the RE: the theme core in Rust, saving and mapping, credits and licences | the UI and the RE: the themes tab, editors and live preview; his own RE in his own Ghidra |
-| Tasks | 3.1.1, 3.1.3, 3.1.5 | 3.1.2, 3.1.4 |
+| Area | the theme core in Rust, credits and licences | the UI and the RE: the themes tab, editors and live preview; saving as a PhoeCord theme and the Phoenix token mapping (3.1.3, ruling 2026-12-04); his own RE in his own Ghidra |
+| Tasks | 3.1.1, 3.1.5 | 3.1.2, 3.1.3, 3.1.4 |
 
 **A PR delivers a whole task**: one PR per task that meets the task's "done when". Nanda merges with **Rebase and merge** after green CI; every PR keeps all its commits.
 
@@ -48,7 +48,7 @@ Details, files and "done when" in [`ai/plan.md`](ai/plan.md). **This table is th
 |:--|:--|:--|:--|
 | **3.1.1** | Theme core in Rust: PDSTheme's CSS generator (`pds/cssgen.py`), the 8 presets, the palette randomizer, `.pds.json` projects read and written, the background image embedded in the CSS | Nanda | ⏳ |
 | **3.1.2** | The setup's themes tab: the six editors (general, typography, colours, background, shapes, effects), the live Discord preview, presets and randomizer buttons, open and save `.pds.json`, custom CSS on top, CSS export | ken | ⏳ |
-| **3.1.3** | Saving as a PhoeCord theme: CSS for Electron clients (the `phoecord theme` path), the values mapped onto the 2.3.1 token palette for Phoenix, what has no token reported as Electron only | Nanda | ⏳ |
+| **3.1.3** | Saving as a PhoeCord theme: CSS for Electron clients (the `phoecord theme` path), the values mapped onto the 2.3.1 token palette for Phoenix, what has no token reported as Electron only | ken | ⏳ |
 | **3.1.4** | Phoenix RE for what has no token: blur, background image, custom colours outside the palette; hooks or a "cannot" answer per item | ken | ⏳ |
 | **3.1.5** | Credits and licences: PDSTheme's MIT notice in `NOTICE` and `LICENSES/`, a line in the setup's Credits section, a `THANKS` entry on the site (en + ru); the UI sounds' licence settled before any ship | Nanda | ⏳ |
 

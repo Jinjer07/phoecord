@@ -11,7 +11,8 @@ Tasks are grouped by stage. Each has files, steps and "done when". Statuses and 
 |:---|:---|:---|
 | UI: the themes tab, editors, preview | **ken** | `crates/phoecord-installer-gui/src/tabs/` |
 | RE: Phoenix drawing what has no token | **ken** | `crates/phoecord-loader/src/hooks/`, `crates/phoecord-loader/src/locators/`, `signatures/` |
-| Theme core, saving, token mapping | **Nanda** | `crates/phoecord-installer-gui/src/` (theme core module), `crates/phoecord-loader/src/theme/` |
+| Theme core | **Nanda** | `crates/phoecord-installer-gui/src/` (theme core module) |
+| Saving as a PhoeCord theme, token mapping | **ken** | `crates/phoecord-loader/src/theme/` |
 | Credits and licences | **Nanda** | `NOTICE`, `LICENSES/`, `crates/phoecord-installer-gui/src/tabs/settings.rs`, `site/src/lib/credits.ts` |
 
 ## Stage 3.1. PDSTheme in the setup
@@ -40,7 +41,7 @@ Tasks are grouped by stage. Each has files, steps and "done when". Statuses and 
 
 **Done when:** every PDSTheme editor control has a counterpart in the tab, the preview follows every change, and open / save / export work.
 
-### 3.1.3. Saving as a PhoeCord theme (Nanda)
+### 3.1.3. Saving as a PhoeCord theme (ken)
 
 **Files:** the theme core of 3.1.1, `crates/phoecord-loader/src/theme/`
 
