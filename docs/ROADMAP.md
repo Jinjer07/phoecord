@@ -7,7 +7,7 @@ The plan from rebuilding the v0 codebase to a v1.0 release on Project Phoenix. H
 | **0. Foundation** | November 2026 | Workspace, docs, CI | ✅ |
 | **1. Before the Phoenix Canary public beta** | until Canary ships | Network layer works on today's Discord, dynamic plugins, installer and loader prototypes, localization | `0.2` – `0.6` |
 | **2. Phoenix Canary release** | started 25.11.2026 | Reverse engineering, signatures, UI hooks and themes, v1.0 | `0.7` – `1.0` |
-| **3. After v1.0** | after the v1.0 release | PDSTheme in the setup | — |
+| **3. After v1.0** | from 04.12.2026; 3.1.2 and 3.1.3 ship with v1.0 | PDSTheme in the setup | `1.0` (themes tab, saving as a PhoeCord theme), then — |
 
 Phase 2 started 25.11.2026: Phoenix Canary is available on the owner's account. Task-level detail: [`docs/phase-2/`](phase-2/README.md).
 
@@ -167,7 +167,7 @@ The goal is full Vencord parity on Phoenix, visual plugins and panels included: 
 
 ## Phase 3. After v1.0
 
-Starts after the v1.0 release (owner's ruling, 2026-12-04). Task-level detail: [`docs/phase-3/`](phase-3/README.md).
+Planned for after the v1.0 release (owner's ruling, 2026-12-04); the themes tab (3.1.2) and saving as a PhoeCord theme (3.1.3) are in progress and ship with v1.0 (owner's ruling, 2026-12-04), 3.1.4 stays after it. Task-level detail: [`docs/phase-3/`](phase-3/README.md).
 
 ### 3.1 PDSTheme in the setup
 

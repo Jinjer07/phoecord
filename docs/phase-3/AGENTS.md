@@ -1,6 +1,6 @@
 # Instructions for AI agents (Claude Code, Cursor): Phase 3
 
-Phase 3 brings PDSTheme's full functionality into PhoeCord's setup after the v1.0 release. Owner: Nanda.
+Phase 3 brings PDSTheme's full functionality into PhoeCord's setup; the themes tab (3.1.2) and saving as a PhoeCord theme (3.1.3) ship with v1.0, 3.1.4 after it (ruling, 2026-12-04). Owner: Nanda.
 
 ## Step 0: ask who the developer is
 
