@@ -25,11 +25,11 @@ Release targets (owner's rulings, 2026-11-26), in the **v1.0** column of every t
 
 | v1.0 | What it means | Count |
 |:---|:---|---:|
-| `v1.0` | In v1.0, network and on-screen parts: every 🌐 and 🌐 + 🎨 plugin, the theme engine (🖌️), 2.4.1's nine and the 30 🎨 plugins below | 97 |
-| `1.x` | After v1.0, until parity | 59 |
+| `v1.0` | In v1.0, network and on-screen parts: every 🌐 and 🌐 + 🎨 plugin, the theme engine (🖌️), 2.4.1's nine and the 29 🎨 plugins below | 96 |
+| `1.x` | After v1.0, until parity | 60 |
 | `—` | Not in any release: ⛔ (ShowHiddenChannels among them, removed 2026-11-26; FakeDeafenDetector, removed 2026-11-30), ♻️ (PhoeCord does it its own way), and USRBG, Decor and TrustMeBro (ruled out; ReviewDB writes and FixImagesQuality's default mode are out too, their other parts stay) | 29 |
 
-The 30 🎨 plugins of v1.0: BetterFolders, ShowMeYourName, RoleColorEverywhere, CallTimer, ImageZoom, PinDMs, ShowConnections, ReverseImageSearch, FavoriteEmojiFirst, MessageClickActions, ReplyTimestamp, TypingTweaks, VolumeBooster, VoiceDownload, AlwaysTrust, SpotifyControls, CopyUserURLs, BetterRoleContext, ShowAllMessageButtons, UserMessagesPronouns, ForceOwnerCrown, BiggerStreamPreview, ExpressionManager, ShikiCodeblocks, QuickReply, NoUnblockToJump, ShowTimeoutDuration, MoreQuickReactions, PictureInPicture, BlurNSFW. No usage data exists, so this is a judgment, not a measurement; reserves: ServerListIndicators, MutedServersActivityBadge, AlwaysAnimate, CopyEmojiMarkdown, FullSearchContext, KeepCurrentChannel, oneko, BetterActivities.
+The 29 🎨 plugins of v1.0 (RoleColorEverywhere moved to 1.x, 3.2.3, ruling 2026-12-04): BetterFolders, ShowMeYourName, CallTimer, ImageZoom, PinDMs, ShowConnections, ReverseImageSearch, FavoriteEmojiFirst, MessageClickActions, ReplyTimestamp, TypingTweaks, VolumeBooster, VoiceDownload, AlwaysTrust, SpotifyControls, CopyUserURLs, BetterRoleContext, ShowAllMessageButtons, UserMessagesPronouns, ForceOwnerCrown, BiggerStreamPreview, ExpressionManager, ShikiCodeblocks, QuickReply, NoUnblockToJump, ShowTimeoutDuration, MoreQuickReactions, PictureInPicture, BlurNSFW. No usage data exists, so this is a judgment, not a measurement; reserves: ServerListIndicators, MutedServersActivityBadge, AlwaysAnimate, CopyEmojiMarkdown, FullSearchContext, KeepCurrentChannel, oneko, BetterActivities.
 
 ## Vencord plugins
 
@@ -152,7 +152,7 @@ The 30 🎨 plugins of v1.0: BetterFolders, ShowMeYourName, RoleColorEverywhere,
 | RevealAllSpoilers | Reveal all spoilers in a message | 🎨 UI | 1.x | 3.2.1 |
 | ReverseImageSearch | Reverse image search in menus | 🎨 UI | v1.0 | ✅ 2.4.14 (`reverse_image_search`): "Search Image" in the message menu takes the message's first image (attachment, else embed) and opens a window with Vencord's seven engines and "All", each opening the engine in the browser; without a window the first engine's link is opened or shown. Not ported: the image menu (Phoenix has none) and picking among several images of one message; the live run is 2.5.1 |
 | ReviewDB | Reviews on user profiles | 🌐 + 🎨 | v1.0 | done: data — `/phoecord reviews` (read only) / 2 (profile section). Writing is out: it needs a token header, which stays refused |
-| RoleColorEverywhere | Top role colour everywhere | 🎨 UI | v1.0 | 2 |
+| RoleColorEverywhere | Top role colour everywhere | 🎨 UI | 1.x | 3.2.3 (moved from 2.3.13, ruling 2026-12-04) |
 | SecretRingToneEnabler | Always the secret ringtone | 🎨 UI | 1.x | 3.2.5 |
 | SendTimestamps | Send timestamps with shortcuts | 🌐 Network | v1.0 | done (the picker button is Phase 2) |
 | ServerInfo | Server info view | 🌐 + 🎨 | v1.0 | done: data — `/phoecord serverinfo`, with your friends, blocked and ignored users in that server (one gateway op 8) / 2 (menu item, modal) |

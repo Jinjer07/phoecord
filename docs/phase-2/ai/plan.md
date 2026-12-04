@@ -412,7 +412,7 @@ Added by the owner's ruling of 2026-11-26 (UI surfaces v1.0 needs that no task c
 
 **Files:** `crates/phoecord-loader/src/ui/name.rs`
 
-- Scope: how a user's name renders everywhere it appears: ShowMeYourName, RoleColorEverywhere, ForceOwnerCrown, PlatformIndicators' icons.
+- Scope: how a user's name renders everywhere it appears: ShowMeYourName, ForceOwnerCrown, PlatformIndicators' icons (RoleColorEverywhere moved to 3.2.3, ruling 2026-12-04).
 - Every anchor is a typed locator (2.2.5), with the panic guard; a miss turns off only this surface.
 
 **Done when:** a plugin changes the text, colour and trailing icons of a name in chat, the member list and mentions on Phoenix.
