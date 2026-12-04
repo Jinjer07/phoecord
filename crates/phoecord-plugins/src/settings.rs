@@ -11,6 +11,7 @@ use phoecord_core::{SettingKind, SettingSpec, Val};
 pub const KNOWN: &[&str] = &[
     "view_raw",
     "view_icons",
+    "better_role_context",
     "permissions_viewer",
     "anonymise_file_names",
     "anti_rickroll",
@@ -1154,6 +1155,14 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-wait-seconds",
             ),
         ],
+        "better_role_context" => vec![SettingSpec::choice(
+            "roleIconFileFormat",
+            crate::better_role_context::ICON_FORMATS
+                .map(|v| Val::Str(v.into()))
+                .to_vec(),
+            Val::Str("png".into()),
+            "setting-role-icon-file-format",
+        )],
         "view_icons" => vec![
             SettingSpec::choice(
                 "format",

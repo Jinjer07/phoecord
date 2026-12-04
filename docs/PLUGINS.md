@@ -45,7 +45,7 @@ The 30 🎨 plugins of v1.0: BetterFolders, ShowMeYourName, RoleColorEverywhere,
 | BetterFolders | Server folders in their own sidebar | 🎨 UI | v1.0 | 2 |
 | BetterGifAltText | GIF alt text from tags or file name | 🎨 UI | 1.x | 3.2.2 (Vencord only changes how the client renders the image; nothing is sent) |
 | BetterGifPicker | Open the GIF picker on favourites | 🎨 UI | 1.x | 3.2.1 |
-| BetterRoleContext | Copy colour, edit role, view icon in role menus | 🎨 UI | v1.0 | 2.4.14 |
+| BetterRoleContext | Copy colour, edit role, view icon in role menus | 🎨 UI | v1.0 | partial: 2.4.14: code done (`better_role_context`): "Copy Role Color" (`#rrggbb`), "View Role Icon" (in the `roleIconFileFormat` format, png by default) and "Copy Role ID" run on a role as Discord sends it; no entry is shown, because Phoenix has no role menu (2.3.11's menus are message, user, channel and server); not ported: "Edit Role" and "View Role Members", which open Discord's own server settings and member list, which a plugin cannot open on Phoenix; the live run is 2.5.1 |
 | BetterRoleDot | Copy role colour on click; dot and colour together | 🎨 UI | 1.x | 3.2.3 |
 | BetterSearch | Extra message search options | 🎨 UI | 1.x | 3.2.6 |
 | BetterSessions | Exact timestamps and names for sessions, new-session alerts | 🌐 + 🎨 | v1.0 | done: data — new-session alerts, `/phoecord sessions` / 2 (names, badge, icons) |
@@ -63,7 +63,7 @@ The 30 🎨 plugins of v1.0: BetterFolders, ShowMeYourName, RoleColorEverywhere,
 | ConsoleShortcuts | Console aliases | ⛔ N/A | — | web console only |
 | CopyEmojiMarkdown | Copy emoji as markdown | 🎨 UI | 1.x | 3.2.1 |
 | CopyFileContents | Copy text attachment contents | 🎨 UI | 1.x | 3.2.1 |
-| CopyUserURLs | Copy user URL from the context menu | 🎨 UI | v1.0 | 2.4.14 |
+| CopyUserURLs | Copy user URL from the context menu | 🎨 UI | v1.0 | ✅ 2.4.14 (`copy_user_urls`): "Copy User URL" in the user menu copies `<https://discord.com/users/{id}>` to the clipboard (shown as a notification through the proxy); the live run is 2.5.1 |
 | CrashHandler | Recover from crashes | ♻️ Replaced | — | loader degradation (ARCHITECTURE.md) |
 | CustomCommands | Your own slash commands and tags | 🌐 Network | v1.0 | done — `/phoecord tags`, `/phoecord tag` |
 | CustomIdle | Change or disable auto-idle | 🌐 Network | v1.0 | done (0 or over 10 minutes; `/phoecord exitidle`) |
@@ -150,7 +150,7 @@ The 30 🎨 plugins of v1.0: BetterFolders, ShowMeYourName, RoleColorEverywhere,
 | ReplaceGoogleSearch | Other search engines in menus | 🎨 UI | 1.x | 3.2.2 |
 | ReplyTimestamp | Timestamp on reply previews | 🎨 UI | v1.0 | done: 2.4.13: the time of the replied-to message (Vencord's `[12:30]`, with the day when it is not the reply's day) as a line under the reply, from the messages' snowflakes; Phoenix's reply preview is not reachable, so it is not inside the preview; the live run: 2.5.1 |
 | RevealAllSpoilers | Reveal all spoilers in a message | 🎨 UI | 1.x | 3.2.1 |
-| ReverseImageSearch | Reverse image search in menus | 🎨 UI | v1.0 | 2.4.14 |
+| ReverseImageSearch | Reverse image search in menus | 🎨 UI | v1.0 | ✅ 2.4.14 (`reverse_image_search`): "Search Image" in the message menu takes the message's first image (attachment, else embed) and opens a window with Vencord's seven engines and "All", each opening the engine in the browser; without a window the first engine's link is opened or shown. Not ported: the image menu (Phoenix has none) and picking among several images of one message; the live run is 2.5.1 |
 | ReviewDB | Reviews on user profiles | 🌐 + 🎨 | v1.0 | done: data — `/phoecord reviews` (read only) / 2 (profile section). Writing is out: it needs a token header, which stays refused |
 | RoleColorEverywhere | Top role colour everywhere | 🎨 UI | v1.0 | 2 |
 | SecretRingToneEnabler | Always the secret ringtone | 🎨 UI | 1.x | 3.2.5 |

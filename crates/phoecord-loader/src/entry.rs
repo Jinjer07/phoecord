@@ -512,6 +512,9 @@ fn install_context_menus(
                 // ViewIcons' menu entries open their picture in the browser, as the profile's
                 // buttons do; through the proxy they show the link as a notification instead.
                 phoecord_plugins::view_icons::set_opener(crate::hooks::profile::open_url);
+                // The 2.4.14 entries: links open in the browser, texts go to the clipboard.
+                phoecord_plugins::outside::set_opener(crate::hooks::profile::open_url);
+                phoecord_plugins::outside::set_copier(crate::ui::clipboard::copy_text);
                 std::sync::Arc::new(InProcessMenu(t))
             }
             None => match pipe::current_pipe_name() {
