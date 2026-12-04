@@ -72,3 +72,55 @@ Tasks are grouped by stage. Each has files, steps and "done when". Statuses and 
 - PDSTheme's UI sounds: ask its author for their licence; ship them only with a known licence, otherwise leave them out. Settled 2026-12-04: they come under PDSTheme's MIT licence (its README carves out only the font), in `crates/phoecord-installer-gui/assets/sounds/pdstheme/`.
 
 **Done when:** the notice, the Credits line and the site entry are in, and the UI sounds are either licensed and shipped or left out with the reason in the ledger.
+
+## Stage 3.2. The plugins after v1.0 (`1.x`)
+
+After v1.0. Every plugin marked `1.x` in `docs/PLUGINS.md`, on Phoenix in-process. Each one is ported from Vencord's source (the plugin's settings and behaviour; names and keys as in Vencord, so `phoecord import-vencord` carries them over), on the surfaces and hooks Phase 2 built (2.3.x, 2.4.9, 2.4.12). A plugin that needs a new surface gets its RE by the task's owner, in their own Ghidra. Live runs on Phoenix are part of each task (Phase 2's after-release rule, 2.5.1, does not carry over).
+
+### 3.2.1. Chat input and messages (owner: not assigned)
+
+**Plugins:** AddAttachments, BetterGifPicker, BetterUploadButton, CharacterCounter, CopyEmojiMarkdown, CopyFileContents, DontRoundMyTimestamps, GifPaste, GreetStickerPicker, IrcColors, MentionAvatars, NoMaskedUrlPaste, NoMiddleClickPaste, NoServerEmojis, NoTypingAnimation, PreviewMessage, QuickMention, RevealAllSpoilers, StickerPaste, SuperReactionTweaks.
+
+**Where:** the chat input, message rows, reactions, pickers.
+
+**Done when:** each plugin works on Phoenix as in Vencord (or its row in `docs/PLUGINS.md` says what is left out and why), with its settings, strings in English and Russian, tests on stand-ins, and a live run on the current Phoenix build.
+
+### 3.2.2. Media, embeds and links (owner: not assigned)
+
+**Plugins:** AlwaysAnimate, BetterGifAltText, BetterYouTubeEmbeds, DirectFileDownload, FixSpotifyEmbeds, HideMedia, ImageFilename, ImageLink, OpenInApp, ReplaceGoogleSearch, UnlockedAvatarZoom.
+
+**Where:** pictures, GIFs, embeds, file downloads, links that open elsewhere.
+
+**Done when:** each plugin works on Phoenix as in Vencord (or its row in `docs/PLUGINS.md` says what is left out and why), with its settings, strings in English and Russian, tests on stand-ins, and a live run on the current Phoenix build.
+
+### 3.2.3. Servers, channels, members and friends (owner: not assigned)
+
+**Plugins:** AlwaysExpandRoles, BetterRoleDot, ColorSighted, JumpToTop, KeepCurrentChannel, MutedServersActivityBadge, NoOnboardingDelay, NoPendingCount, NoSystemBadge, OnePingPerDM, PermissionFreeWill, PlainFolderIcon, ServerListIndicators, SortFriendRequests.
+
+**Where:** the server rail, channel and member lists, roles, permissions, friend requests, notifications.
+
+**Done when:** each plugin works on Phoenix as in Vencord (or its row in `docs/PLUGINS.md` says what is left out and why), with its settings, strings in English and Russian, tests on stand-ins, and a live run on the current Phoenix build.
+
+### 3.2.4. Account, profiles and activities (owner: not assigned)
+
+**Plugins:** AccountPanelServerProfile, BetterActivities.
+
+**Where:** the account panel and profiles.
+
+**Done when:** each plugin works on Phoenix as in Vencord (or its row in `docs/PLUGINS.md` says what is left out and why), with its settings, strings in English and Russian, tests on stand-ins, and a live run on the current Phoenix build.
+
+### 3.2.5. Voice, calls and sounds (owner: not assigned)
+
+**Plugins:** DisableCallIdle, NotificationVolume, SecretRingToneEnabler, SoundboardToVoice, StreamerModeOnStream, VoiceChatDoubleClick.
+
+**Where:** voice channels, calls, streams, ringtones and notification sounds.
+
+**Done when:** each plugin works on Phoenix as in Vencord (or its row in `docs/PLUGINS.md` says what is left out and why), with its settings, strings in English and Russian, tests on stand-ins, and a live run on the current Phoenix build.
+
+### 3.2.6. Search, settings and the rest (owner: not assigned)
+
+**Plugins:** BetterSearch, BetterSettings, FullSearchContext, LoadingQuotes, NoF1, oneko.
+
+**Where:** search, Discord's settings, loading screen, keys, oneko.
+
+**Done when:** each plugin works on Phoenix as in Vencord (or its row in `docs/PLUGINS.md` says what is left out and why), with its settings, strings in English and Russian, tests on stand-ins, and a live run on the current Phoenix build.

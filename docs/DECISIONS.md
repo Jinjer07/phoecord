@@ -172,7 +172,7 @@ Source: `docs/phase-2/ai/ledger.md`, decisions: 100.
 
 ## Phase 3. After v1.0
 
-Source: `docs/phase-3/ai/ledger.md`, decisions: 6.
+Source: `docs/phase-3/ai/ledger.md`, decisions: 7.
 
 - Ruling: PDSTheme in the setup moves to Phase 3 (after v1.0) as task 3.1, owned by ken for the UI and the RE and by Nanda for everything else (owner Nanda, 2026-12-04, "перенеси в этап 3 и назначь на Ken и Nanda. Ken - UI, RE. Nanda - Все иное" (translated: "move it to phase 3 and assign it to Ken and Nanda. Ken: UI, RE. Nanda: everything else")) — why: the owner's call; the task had no owner — risk: none
 - Ruling: Phase 3 gets its own plan folder, docs/phase-3/, shaped like Phase 2's, committed straight to main (owner Nanda, 2026-12-04, "сразу в main создай этап 3 и папку по аналогии с этапом 2" (translated: "create phase 3 and its folder straight in main, like phase 2")) — why: the owner's call — risk: none
@@ -180,3 +180,4 @@ Source: `docs/phase-3/ai/ledger.md`, decisions: 6.
 - Ruling: 3.1.1 (the theme core in Rust) moves from Nanda to ken (owner Nanda, 2026-12-04, agreed with ken; no written quote) — why: the owner's call — risk: none
 - Ruling: PDSTheme's UI sounds come under its MIT licence and ship with the themes tab (owner Nanda, 2026-12-04, "сделай" (translated: "do it"), the reading made by Claude: PDSTheme's LICENSE is MIT for the whole repository and its README carves out only the bundled font, not `assets/sounds/`) — why: answers open question 1 and closes 3.1.5 — risk: the sounds' own origin is not stated; if the author says they come from elsewhere, they are taken out
 - Ruling: the themes tab (3.1.2) and saving as a PhoeCord theme (3.1.3) ship with v1.0, not after it; both are in progress; 3.1.4 stays after v1.0 (owner Nanda, 2026-12-04, "обе задачи уже делаются. Темы пойдут в релиз вместе с 1.0" (translated: "both tasks are already under way. The themes go into the release together with 1.0")) — why: the owner's call — risk: v1.0 (2.4.7) now also waits on ken's 3.1.2 and 3.1.3
+- Ruling: the 59 plugins marked `1.x` in `docs/PLUGINS.md`, which had no task or owner, go into Phase 3 as stage 3.2, after v1.0 (owner Nanda, 2026-12-04, "в плане они есть? Если да то на ком. Если нет то записывай их в phase3" (translated: "are they in the plan? If so, on whom. If not, put them in phase 3"); the six tasks grouped by client surface by Claude) — why: none of them was in any plan — risk: no owners yet

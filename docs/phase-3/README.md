@@ -1,12 +1,12 @@
 # Phase 3. After v1.0: plan for people
 
-The work plan after the v1.0 release, written 04.12.2026 at Nanda's request. Goal: PDSTheme's full functionality inside PhoeCord's setup, credited in the program and on the site.
+The work plan after the v1.0 release, written 04.12.2026 at Nanda's request. Goal: PDSTheme's full functionality inside PhoeCord's setup, credited in the program and on the site; then the `1.x` plugins until Vencord parity (stage 3.2).
 
 > This is the plan for people. The spec, the step-by-step tasks and the ledger are in [`ai/`](ai/). If this file and [`ai/spec.md`](ai/spec.md) disagree, the spec wins.
 
 ## Status
 
-04.12.2026. Phase 3 started before the v1.0 release: 3.1.2 and 3.1.3 are in progress and ship with v1.0 (ruling, 2026-12-04); 3.1.4 comes after v1.0. **Done:** 3.1.1 (code, #282), 3.1.5 (notice and credits in 0.9.0; the UI sounds are MIT, in the repository for 3.1.2). **In progress:** 3.1.2, 3.1.3 (ken, for v1.0). **Open:** 3.1.4.
+04.12.2026. Phase 3 started before the v1.0 release: 3.1.2 and 3.1.3 are in progress and ship with v1.0 (ruling, 2026-12-04); 3.1.4 comes after v1.0. **Done:** 3.1.1 (code, #282), 3.1.5 (notice and credits in 0.9.0; the UI sounds are MIT, in the repository for 3.1.2). **In progress:** 3.1.2, 3.1.3 (ken, for v1.0). **Open:** 3.1.4, 3.2.1–3.2.6 (the `1.x` plugins, after v1.0).
 
 ## What we get
 
@@ -53,6 +53,19 @@ Details, files and "done when" in [`ai/plan.md`](ai/plan.md). **This table is th
 | **3.1.5** | Credits and licences: PDSTheme's MIT notice in `NOTICE` and `LICENSES/`, a line in the setup's Credits section, a `THANKS` entry on the site (en + ru); the UI sounds' licence settled before any ship | Nanda | ✅ **closed (2026-12-04)**: notice and credits shipped in 0.9.0 (`NOTICE`, `LICENSES/MIT-pdstheme.txt`, the setup's Credits line, the site's thanks, en + ru); the UI sounds come under PDSTheme's MIT licence (its README carves out only the font), copied byte for byte to `crates/phoecord-installer-gui/assets/sounds/pdstheme/` and named in the notice; the themes tab (3.1.2) plays them |
 
 Order: 3.1.1 → 3.1.2 and 3.1.3 (in parallel) → 3.1.5. 3.1.2 and 3.1.3 land before v1.0 (2.4.7 waits on them); 3.1.4 can start any time after v1.0; 3.1.3 lists as Electron only whatever 3.1.4 has not landed.
+
+### Stage 3.2. The plugins after v1.0 (`1.x`)
+
+The 59 plugins marked `1.x` in [`docs/PLUGINS.md`](../PLUGINS.md), until Vencord parity (added 2026-12-04; they had no task before). Grouped by the part of the client they draw on, as Phase 2's 2.3.x tasks are. Owners: not assigned yet.
+
+| Task | What | Who | Status |
+|:--|:--|:--|:--|
+| **3.2.1** | Chat input and messages: AddAttachments, BetterGifPicker, BetterUploadButton, CharacterCounter, CopyEmojiMarkdown, CopyFileContents, DontRoundMyTimestamps, GifPaste, GreetStickerPicker, IrcColors, MentionAvatars, NoMaskedUrlPaste, NoMiddleClickPaste, NoServerEmojis, NoTypingAnimation, PreviewMessage, QuickMention, RevealAllSpoilers, StickerPaste, SuperReactionTweaks | — | ⏳ |
+| **3.2.2** | Media, embeds and links: AlwaysAnimate, BetterGifAltText, BetterYouTubeEmbeds, DirectFileDownload, FixSpotifyEmbeds, HideMedia, ImageFilename, ImageLink, OpenInApp, ReplaceGoogleSearch, UnlockedAvatarZoom | — | ⏳ |
+| **3.2.3** | Servers, channels, members and friends: AlwaysExpandRoles, BetterRoleDot, ColorSighted, JumpToTop, KeepCurrentChannel, MutedServersActivityBadge, NoOnboardingDelay, NoPendingCount, NoSystemBadge, OnePingPerDM, PermissionFreeWill, PlainFolderIcon, ServerListIndicators, SortFriendRequests | — | ⏳ |
+| **3.2.4** | Account, profiles and activities: AccountPanelServerProfile, BetterActivities | — | ⏳ |
+| **3.2.5** | Voice, calls and sounds: DisableCallIdle, NotificationVolume, SecretRingToneEnabler, SoundboardToVoice, StreamerModeOnStream, VoiceChatDoubleClick | — | ⏳ |
+| **3.2.6** | Search, settings and the rest: BetterSearch, BetterSettings, FullSearchContext, LoadingQuotes, NoF1, oneko | — | ⏳ |
 
 ## Risks
 

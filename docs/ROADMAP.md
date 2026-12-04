@@ -7,7 +7,7 @@ The plan from rebuilding the v0 codebase to a v1.0 release on Project Phoenix. H
 | **0. Foundation** | November 2026 | Workspace, docs, CI | ✅ |
 | **1. Before the Phoenix Canary public beta** | until Canary ships | Network layer works on today's Discord, dynamic plugins, installer and loader prototypes, localization | `0.2` – `0.6` |
 | **2. Phoenix Canary release** | started 25.11.2026 | Reverse engineering, signatures, UI hooks and themes, v1.0 | `0.7` – `1.0` |
-| **3. After v1.0** | from 04.12.2026; 3.1.2 and 3.1.3 ship with v1.0 | PDSTheme in the setup | `1.0` (themes tab, saving as a PhoeCord theme), then — |
+| **3. After v1.0** | from 04.12.2026; 3.1.2 and 3.1.3 ship with v1.0 | PDSTheme in the setup; the `1.x` plugins (3.2) | `1.0` (themes tab, saving as a PhoeCord theme), then `1.x` |
 
 Phase 2 started 25.11.2026: Phoenix Canary is available on the owner's account. Task-level detail: [`docs/phase-2/`](phase-2/README.md).
 
@@ -187,4 +187,4 @@ Owners (owner's ruling, 2026-12-04): **ken**, the UI and the RE (the egui editor
 - UI plugins through WASM: declarative elements the loader turns into GPUI.
 - The UI layer on macOS and Linux.
 - More languages after English and Russian.
-- The remaining 🎨 plugins of `docs/PLUGINS.md` until full Vencord parity.
+- The remaining 🎨 plugins of `docs/PLUGINS.md` until full Vencord parity: the 59 `1.x` plugins are Phase 3, stage 3.2 (tasks 3.2.1–3.2.6, added 2026-12-04).
