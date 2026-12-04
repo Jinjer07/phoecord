@@ -153,7 +153,6 @@ mod tests {
 
     const CROWN: On = On {
         show_me_your_name: false,
-        role_color_everywhere: false,
         force_owner_crown: true,
     };
 

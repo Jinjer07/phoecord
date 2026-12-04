@@ -3,9 +3,9 @@
 //!
 //! [`Names`] keeps, from the gateway only, each user's `username` and `global_name`, each
 //! member's server nickname and roles, each server's roles (colour and position) and its owner.
-//! [`ShowMeYourName`](crate::show_me_your_name), [`RoleColorEverywhere`](crate::role_color_everywhere)
-//! and [`ForceOwnerCrown`](crate::force_owner_crown) all feed [`shared_names`] while any of them is
-//! on, so it is filled once whichever are on. The model only reads; ShowMeYourName rewrites the
+//! [`ShowMeYourName`](crate::show_me_your_name) and [`ForceOwnerCrown`](crate::force_owner_crown)
+//! both feed [`shared_names`] while either is on, so it is filled once whichever are on. Role
+//! colours are kept for RoleColorEverywhere (task 3.2.3, after v1.0). The model only reads; ShowMeYourName rewrites the
 //! nicknames the client is sent, after it has read the payload. Each nickname it writes is kept
 //! ([`Names::mark_ours`]) and never read back as the user's own, so the model keeps the real one
 //! whichever plugin reads the payload after it.
@@ -296,7 +296,6 @@ impl State {
 #[derive(Clone, Copy, Debug, Default)]
 struct Options {
     show_me_your_name: Option<crate::show_me_your_name::Options>,
-    role_color_everywhere: Option<crate::role_color_everywhere::Options>,
 }
 
 /// The names, nicknames, role colours and owners the gateway told, and the name plugins'
@@ -323,15 +322,6 @@ impl Names {
 
     pub(crate) fn set_show_me_your_name(&self, options: crate::show_me_your_name::Options) {
         self.options().show_me_your_name = Some(options);
-    }
-
-    /// RoleColorEverywhere's settings, as it last read them; `None` before it ran.
-    pub fn role_color_everywhere(&self) -> Option<crate::role_color_everywhere::Options> {
-        self.options().role_color_everywhere
-    }
-
-    pub(crate) fn set_role_color_everywhere(&self, options: crate::role_color_everywhere::Options) {
-        self.options().role_color_everywhere = Some(options);
     }
 
     /// Reads one dispatch (`payload` as the gateway sent it, or its `d`).
@@ -543,11 +533,10 @@ mod tests {
     fn every_name_plugin_asks_for_the_gateway_and_its_events() {
         use phoecord_core::{EventKind, Plugin};
         let model = Arc::new(Names::default());
-        let plugins: [Box<dyn Plugin>; 3] = [
+        let plugins: [Box<dyn Plugin>; 2] = [
             Box::new(crate::show_me_your_name::ShowMeYourName::with_model(
                 model.clone(),
             )),
-            Box::new(crate::role_color_everywhere::RoleColorEverywhere::with_model(model.clone())),
             Box::new(crate::force_owner_crown::ForceOwnerCrown::with_model(model)),
         ];
         for p in &plugins {

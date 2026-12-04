@@ -121,7 +121,6 @@ plugin-desc-shiki_codeblocks = VS Code-style colours for code blocks, under the 
 plugin-desc-show_timeout_duration = Shows how much longer a user's timeout lasts (Phoenix)
 plugin-desc-user_messages_pronouns = Shows pronouns on chat messages (Phoenix)
 plugin-desc-show_me_your_name = Shows the username next to the name people go by (Phoenix)
-plugin-desc-role_color_everywhere = Role colours on mentions (Phoenix)
 plugin-desc-force_owner_crown = The owner's crown in the member list on every server (Phoenix)
 plugin-desc-volume_booster = Volume above 200% on Phoenix; your account is never sent more than 200%
 plugin-desc-review_db = Read the reviews people left on a user with /phoecord reviews

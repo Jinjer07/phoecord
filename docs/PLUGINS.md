@@ -84,7 +84,7 @@ The 29 🎨 plugins of v1.0 (RoleColorEverywhere moved to 1.x, 3.2.3, ruling 202
 | FixCodeblockGap | Remove the gap under code blocks | 🖌️ Theme | v1.0 | 2.4.15 |
 | FixImagesQuality | Load images at original resolution | 🌐 Network | v1.0 | done: `originalImagesInChat` (image attachments, network layer); the default mode in-process on Phoenix (task 2.3.9, UI hook; not the image viewer); the live run is 2.5.1 (closed when the code is in, ruling 2026-12-04) |
 | FixSpotifyEmbeds | Volume for Spotify embeds | 🎨 UI | 1.x | 3.2.2 |
-| ForceOwnerCrown | Owner crown on large servers | 🎨 UI | v1.0 | 2 |
+| ForceOwnerCrown | Owner crown on large servers | 🎨 UI | v1.0 | ✅ 2.3.13 (`force_owner_crown`, `hooks::name_icons`): 👑 pinned at the bottom-right of the server owner's row in the member list; the server is the one whose member list the client asks for (op 14, op 37 naming one server, or a `SYNC`); the live run is 2.5.1 |
 | FriendInvites | Friend invite links via commands | 🌐 Network | v1.0 | done — `/phoecord create-friend-invite`, `view-friend-invites`, `revoke-friend-invites` |
 | FullSearchContext | Full context menus on search results | 🎨 UI | 1.x | 3.2.6 |
 | GameActivityToggle | Toggle showing your game | 🌐 Network | v1.0 | done |
@@ -162,7 +162,7 @@ The 29 🎨 plugins of v1.0 (RoleColorEverywhere moved to 1.x, 3.2.3, ruling 202
 | ShowConnections | Connected accounts in popouts | 🎨 UI | v1.0 | partial: on Phoenix (in-process) the profile lists the linked accounts as text (2.3.14), not checked live / 2 (icons and links); the rest: 2.4.17 (Nanda) |
 | ShowHiddenChannels | Show channels you cannot open | ⛔ N/A | — | removed (owner's ruling, 2026-11-26): no longer works on any Discord client |
 | ShowHiddenThings | Show hidden and moderator-only things | 🌐 + 🎨 | v1.0 | done: data — timeouts and paused invites, `/phoecord hiddenthings` / 2 (icons, mod view) |
-| ShowMeYourName | Usernames next to nicknames | 🎨 UI | v1.0 | 2 |
+| ShowMeYourName | Usernames next to nicknames | 🎨 UI | v1.0 | ✅ 2.3.13 (`show_me_your_name`): writes `first (second)` (Vencord's `mode` and `displayNames`) into the nicknames of the gateway dispatches the client is sent, so Phoenix draws it itself in chat, mentions, replies, the member list and the Activity panel; your own name is left alone; a moderator's `PATCH /guilds/{g}/members/{u}` gets the real nickname back, so the written one is never saved. Checked live on 0.1.0.2208 ([recon #8](https://github.com/Nanda070/phoecord-recon/issues/8)) |
 | ShowTimeoutDuration | How long a timeout lasts | 🎨 UI | v1.0 | done: 2.4.13: the time left of the author's timeout counting down in red under the message (`displayStyle`: `ssalggnikool` always, `tooltip` while the row is hovered); Phoenix's timeout icon is not reachable; the live run: 2.5.1 |
 | SilentMessageToggle | Button for silent messages | 🌐 + 🎨 | v1.0 | done: data and `/phoecord silent` / 2 (chat bar button) |
 | SilentTyping | Hide that you are typing | 🌐 Network | v1.0 | done |

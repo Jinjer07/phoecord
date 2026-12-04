@@ -64,7 +64,6 @@ pub mod reply_timestamp;
 pub mod reverse_image_search;
 pub mod review_db;
 pub mod rmcord;
-pub mod role_color_everywhere;
 pub mod send_timestamps;
 pub mod server_info;
 pub mod settings;
@@ -365,16 +364,6 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "show_me_your_name",
         "ru",
         include_str!("../i18n/ru/show_me_your_name.ftl"),
-    ),
-    (
-        "role_color_everywhere",
-        "en",
-        include_str!("../i18n/en/role_color_everywhere.ftl"),
-    ),
-    (
-        "role_color_everywhere",
-        "ru",
-        include_str!("../i18n/ru/role_color_everywhere.ftl"),
     ),
     (
         "volume_booster",
@@ -832,7 +821,6 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         )),
         // 2.3.13: the name plugins share one model, which the loader's name surfaces read.
         Box::new(show_me_your_name::ShowMeYourName::new()),
-        Box::new(role_color_everywhere::RoleColorEverywhere::new()),
         Box::new(force_owner_crown::ForceOwnerCrown::new()),
         Box::new(review_db),
         Box::new(translate),
