@@ -45,7 +45,7 @@ The 30 🎨 plugins of v1.0: BetterFolders, ShowMeYourName, RoleColorEverywhere,
 | BetterFolders | Server folders in their own sidebar | 🎨 UI | v1.0 | 2 |
 | BetterGifAltText | GIF alt text from tags or file name | 🎨 UI | 1.x | 3.2.2 (Vencord only changes how the client renders the image; nothing is sent) |
 | BetterGifPicker | Open the GIF picker on favourites | 🎨 UI | 1.x | 3.2.1 |
-| BetterRoleContext | Copy colour, edit role, view icon in role menus | 🎨 UI | v1.0 | 2 |
+| BetterRoleContext | Copy colour, edit role, view icon in role menus | 🎨 UI | v1.0 | 2.4.14 |
 | BetterRoleDot | Copy role colour on click; dot and colour together | 🎨 UI | 1.x | 3.2.3 |
 | BetterSearch | Extra message search options | 🎨 UI | 1.x | 3.2.6 |
 | BetterSessions | Exact timestamps and names for sessions, new-session alerts | 🌐 + 🎨 | v1.0 | done: data — new-session alerts, `/phoecord sessions` / 2 (names, badge, icons) |
@@ -57,13 +57,13 @@ The 30 🎨 plugins of v1.0: BetterFolders, ShowMeYourName, RoleColorEverywhere,
 | CallTimer | Timer in voice calls | 🎨 UI | v1.0 | 2 |
 | CharacterCounter | Character counter in the chat input | 🎨 UI | 1.x | 3.2.1 |
 | ClearURLs | Strip tracking parameters from links you send | 🌐 Network | v1.0 | done |
-| ClientTheme | Custom client colour | 🖌️ Theme | v1.0 | 2.3 |
+| ClientTheme | Custom client colour | 🖌️ Theme | v1.0 | 2.4.15 |
 | ColorSighted | Remove colourblind status icons | 🎨 UI | 1.x | 3.2.3 |
 | ConsoleJanitor | Silence console noise | ⛔ N/A | — | web console only |
 | ConsoleShortcuts | Console aliases | ⛔ N/A | — | web console only |
 | CopyEmojiMarkdown | Copy emoji as markdown | 🎨 UI | 1.x | 3.2.1 |
 | CopyFileContents | Copy text attachment contents | 🎨 UI | 1.x | 3.2.1 |
-| CopyUserURLs | Copy user URL from the context menu | 🎨 UI | v1.0 | 2 |
+| CopyUserURLs | Copy user URL from the context menu | 🎨 UI | v1.0 | 2.4.14 |
 | CrashHandler | Recover from crashes | ♻️ Replaced | — | loader degradation (ARCHITECTURE.md) |
 | CustomCommands | Your own slash commands and tags | 🌐 Network | v1.0 | done — `/phoecord tags`, `/phoecord tag` |
 | CustomIdle | Change or disable auto-idle | 🌐 Network | v1.0 | done (0 or over 10 minutes; `/phoecord exitidle`) |
@@ -81,8 +81,8 @@ The 30 🎨 plugins of v1.0: BetterFolders, ShowMeYourName, RoleColorEverywhere,
 | FakeNitro | Fake emoji and stickers, Nitro themes, Nitro stream quality | 🌐 Network | v1.0 | done: emoji; stickers, stream 1.2.5 / 2.4.9: data for the on-screen part (your real tier, received fake emoji and sticker links by message: `fake_nitro_view`; `transformEmojis`, `transformStickers`, `transformCompoundSentence`); 2.4.11: the notice on a message with fake emoji or stickers; 2.4.10: on Phoenix the emoji and stickers are drawn as pictures over that line (the 2.4.12 image element), and then their image embeds and sticker GIFs are hidden; not checked live |
 | FakeProfileThemes | Profile themes hidden in the bio | 🌐 Network | v1.0 | done |
 | FavoriteEmojiFirst | Favourite emoji first in autocomplete | 🎨 UI | v1.0 | 2 |
-| FixCodeblockGap | Remove the gap under code blocks | 🖌️ Theme | v1.0 | 2.3 |
-| FixImagesQuality | Load images at original resolution | 🌐 Network | v1.0 | partial: `originalImagesInChat` (image attachments, network layer); the default mode in-process on Phoenix (task 2.3.9, UI hook; not the image viewer); unverified on a live client *(2)* |
+| FixCodeblockGap | Remove the gap under code blocks | 🖌️ Theme | v1.0 | 2.4.15 |
+| FixImagesQuality | Load images at original resolution | 🌐 Network | v1.0 | done: `originalImagesInChat` (image attachments, network layer); the default mode in-process on Phoenix (task 2.3.9, UI hook; not the image viewer); the live run is 2.5.1 (closed when the code is in, ruling 2026-12-04) |
 | FixSpotifyEmbeds | Volume for Spotify embeds | 🎨 UI | 1.x | 3.2.2 |
 | ForceOwnerCrown | Owner crown on large servers | 🎨 UI | v1.0 | 2 |
 | FriendInvites | Friend invite links via commands | 🌐 Network | v1.0 | done — `/phoecord create-friend-invite`, `view-friend-invites`, `revoke-friend-invites` |
@@ -104,7 +104,7 @@ The 30 🎨 plugins of v1.0: BetterFolders, ShowMeYourName, RoleColorEverywhere,
 | LoadingQuotes | Custom loading quotes | 🎨 UI | 1.x | 3.2.6 |
 | MemberCount | Online, total and voice member counts | 🌐 + 🎨 | v1.0 | done: data — `/phoecord members` / 2 (counters in lists) |
 | MentionAvatars | Avatars and role icons in mentions | 🎨 UI | 1.x | 3.2.1 |
-| MessageClickActions | Click to delete, double-click to edit or reply | 🎨 UI | v1.0 | 2 |
+| MessageClickActions | Click to delete, double-click to edit or reply | 🎨 UI | v1.0 | 2.4.13 |
 | MessageLatency | Mark messages that were slow to send | 🌐 + 🎨 | v1.0 | done: data — `/phoecord latency` / 2 (indicator) |
 | MessageLinkEmbeds | Previews of linked messages | 🌐 + 🎨 | v1.0 | done: data — a rich embed per linked message, `/phoecord linkembeds` / 2 (message component) |
 | MessageLogger | Keep deleted and edited messages | 🌐 + 🎨 | v1.0 | done: data / 2.3.4: on Phoenix (in-process) a deleted message's row is struck through and labelled "Deleted", an edited one is labelled "Edited", the earlier versions show on hover, and the message's text is not marked (through the proxy it is); not checked live; 2.4.9: data for Vencord's edit times, history window, removed attachments and log clearing (`Mark`), menu entries to clear a message's or a channel's log (shown on every message and channel), `logDeletes`, `logDeletedAttachments`, `ignoreUsers` / `Channels` / `Guilds`, ephemeral messages not kept; 2.4.9 UI: on Phoenix the row is drawn styled, replacing 2.3.4's marks when the style functions are found: `deleteStyle` (red text or a red wash), `inlineEdits` (versions with times, or a "History" button), `collapseDeleted`, removed attachments; not checked live; 2.4.10: the history window ("View Edit History" in the message menu, a modal on Phoenix), not checked live; 2.4.11: on Phoenix the Up arrow, `s///` and `+:emoji:` skip deleted messages (`+:emoji:` checked live), and a deleted message's menu leaves out the actions that would fail |
@@ -118,7 +118,7 @@ The 30 🎨 plugins of v1.0: BetterFolders, ShowMeYourName, RoleColorEverywhere,
 | NoF1 | Disable the F1 help key | 🎨 UI | 1.x | 3.2.6 |
 | NoMaskedUrlPaste | No masked link on paste over text | 🎨 UI | 1.x | 3.2.1 |
 | NoMiddleClickPaste | No middle-click paste on Linux | 🎨 UI | 1.x | 3.2.1 |
-| NoMosaic | Remove the image mosaic | 🖌️ Theme | v1.0 | 2.3 |
+| NoMosaic | Remove the image mosaic | 🖌️ Theme | v1.0 | 2.4.15 |
 | NoOnboardingDelay | Skip the onboarding delay | 🎨 UI | 1.x | 3.2.3 |
 | NoPendingCount | Hide pending request counts | 🎨 UI | 1.x | 3.2.3 (counts are computed on the client; hiding them on the wire would hide the requests too) |
 | NoProfileThemes | Remove other people's Nitro profile themes | 🌐 Network | v1.0 | done |
@@ -135,7 +135,7 @@ The 30 🎨 plugins of v1.0: BetterFolders, ShowMeYourName, RoleColorEverywhere,
 | OverrideForumDefaults | Your own forum layout and sort | 🌐 Network | v1.0 | done: default forum layout and sort rewritten in payloads |
 | PauseInvitesForever | Pause invites indefinitely | 🌐 + 🎨 | v1.0 | done: data — `/phoecord pauseinvites` / 2 (invite dialog link) |
 | PermissionFreeWill | No client-side permission limits | 🎨 UI | 1.x | 3.2.3 |
-| PermissionsViewer | View user, channel and role permissions | 🎨 UI | v1.0 | partial: 2.4.9: data done (`permissions_viewer`: a member's "granted by" list, a server's roles, a channel's overwrites, effective permissions; `permissionsSortOrder`; on Phoenix the profile writes the list as text, not checked live); 2.4.9 UI: on the Phoenix profile, the owner badge and a chip per permission (Administrator red, folded past 12), not checked live; 2.4.10: "Permissions" (user menu), "Server Permissions" and "Channel Permissions" open the popout's and the modal's views as windows on Phoenix, not checked live; not ported: the button beside the roles, role icons |
+| PermissionsViewer | View user, channel and role permissions | 🎨 UI | v1.0 | partial: 2.4.9: data done (`permissions_viewer`: a member's "granted by" list, a server's roles, a channel's overwrites, effective permissions; `permissionsSortOrder`; on Phoenix the profile writes the list as text, not checked live); 2.4.9 UI: on the Phoenix profile, the owner badge and a chip per permission (Administrator red, folded past 12), not checked live; 2.4.10: "Permissions" (user menu), "Server Permissions" and "Channel Permissions" open the popout's and the modal's views as windows on Phoenix, not checked live; not ported: the button beside the roles, role icons; the rest: 2.4.16 (ken) |
 | petpet | /petpet headpat GIF command | 🌐 Network | v1.0 | done — `/phoecord petpet` |
 | PictureInPicture | Picture-in-picture for videos | 🎨 UI | v1.0 | 2 |
 | PinDMs | Pin DMs to the top | 🎨 UI | v1.0 | 2 |
@@ -148,22 +148,22 @@ The 30 🎨 plugins of v1.0: BetterFolders, ShowMeYourName, RoleColorEverywhere,
 | ReadAllNotificationsButton | Read all notifications at once | 🌐 + 🎨 | v1.0 | done: data — `/phoecord readall` / 2 (button) |
 | RelationshipNotifier | Notify when someone removes you | 🌐 Network | v1.0 | done |
 | ReplaceGoogleSearch | Other search engines in menus | 🎨 UI | 1.x | 3.2.2 |
-| ReplyTimestamp | Timestamp on reply previews | 🎨 UI | v1.0 | 2 |
+| ReplyTimestamp | Timestamp on reply previews | 🎨 UI | v1.0 | 2.4.13 |
 | RevealAllSpoilers | Reveal all spoilers in a message | 🎨 UI | 1.x | 3.2.1 |
-| ReverseImageSearch | Reverse image search in menus | 🎨 UI | v1.0 | 2 |
+| ReverseImageSearch | Reverse image search in menus | 🎨 UI | v1.0 | 2.4.14 |
 | ReviewDB | Reviews on user profiles | 🌐 + 🎨 | v1.0 | done: data — `/phoecord reviews` (read only) / 2 (profile section). Writing is out: it needs a token header, which stays refused |
 | RoleColorEverywhere | Top role colour everywhere | 🎨 UI | v1.0 | 2 |
 | SecretRingToneEnabler | Always the secret ringtone | 🎨 UI | 1.x | 3.2.5 |
 | SendTimestamps | Send timestamps with shortcuts | 🌐 Network | v1.0 | done (the picker button is Phase 2) |
 | ServerInfo | Server info view | 🌐 + 🎨 | v1.0 | done: data — `/phoecord serverinfo`, with your friends, blocked and ignored users in that server (one gateway op 8) / 2 (menu item, modal) |
 | ServerListIndicators | Online friends or server count in the list | 🎨 UI | 1.x | 3.2.3 |
-| ShikiCodeblocks | VS Code-style code blocks | 🎨 UI | v1.0 | 2 |
+| ShikiCodeblocks | VS Code-style code blocks | 🎨 UI | v1.0 | 2.4.13 |
 | ShowAllMessageButtons | Always show all message buttons | 🎨 UI | v1.0 | done: 2.3.20: hook written (`[plugins.show_all_message_buttons]`), off by default, signature for 0.1.0.2208, not checked live. It forces Shift in the client's cache of held modifiers, not only for the message row: other Shift-gated hover reveals show too, the buttons appear from the first key press after start, and pressing Shift alone is no longer reported as a change. Key events carry the real Shift; whether a click reads the cache (Shift+click on "Delete message" deletes without asking) is checked in 2.5.1 |
-| ShowConnections | Connected accounts in popouts | 🎨 UI | v1.0 | partial: on Phoenix (in-process) the profile lists the linked accounts as text (2.3.14), not checked live / 2 (icons and links) |
+| ShowConnections | Connected accounts in popouts | 🎨 UI | v1.0 | partial: on Phoenix (in-process) the profile lists the linked accounts as text (2.3.14), not checked live / 2 (icons and links); the rest: 2.4.17 (Nanda) |
 | ShowHiddenChannels | Show channels you cannot open | ⛔ N/A | — | removed (owner's ruling, 2026-11-26): no longer works on any Discord client |
 | ShowHiddenThings | Show hidden and moderator-only things | 🌐 + 🎨 | v1.0 | done: data — timeouts and paused invites, `/phoecord hiddenthings` / 2 (icons, mod view) |
 | ShowMeYourName | Usernames next to nicknames | 🎨 UI | v1.0 | 2 |
-| ShowTimeoutDuration | How long a timeout lasts | 🎨 UI | v1.0 | 2 |
+| ShowTimeoutDuration | How long a timeout lasts | 🎨 UI | v1.0 | 2.4.13 |
 | SilentMessageToggle | Button for silent messages | 🌐 + 🎨 | v1.0 | done: data and `/phoecord silent` / 2 (chat bar button) |
 | SilentTyping | Hide that you are typing | 🌐 Network | v1.0 | done |
 | SortFriendRequests | Sort friend requests by date | 🎨 UI | 1.x | 3.2.3 |
@@ -182,7 +182,7 @@ The 30 🎨 plugins of v1.0: BetterFolders, ShowMeYourName, RoleColorEverywhere,
 | Unindent | Trim indentation in code blocks | 🌐 Network | v1.0 | done: shared indentation removed from fenced code blocks of sent and edited messages, also of messages with files through the proxy (their `payload_json`, 2.4.2 a, up to 64 MiB); in-process not yet |
 | UnlockedAvatarZoom | More zoom when cropping avatars | 🎨 UI | 1.x | 3.2.2 |
 | UnsuppressEmbeds | Unsuppress embeds | 🌐 + 🎨 | v1.0 | done: data — `/phoecord unsuppress`; message menu entry `toggle_embeds` in Phoenix's message menu (2.3.5, checked live 2026-11-27) |
-| UserMessagesPronouns | Pronouns in chat | 🎨 UI | v1.0 | 2 |
+| UserMessagesPronouns | Pronouns in chat | 🎨 UI | v1.0 | 2.4.13 |
 | UserVoiceShow | Show who is in voice | 🌐 + 🎨 | v1.0 | done: data — `/phoecord voice` / 2 (badge, profile section) |
 | USRBG | Community banners without Nitro | 🌐 Network | — | not written; the CDN picture hook it needs is in (task 2.3.8, not run on Phoenix), the client loads the picture from the Discord CDN by hash *(2)* |
 | ValidReply | Fix 'message could not be loaded' in replies | 🌐 Network | v1.0 | done: missing `referenced_message` filled from the page or one lookup |
@@ -190,7 +190,7 @@ The 30 🎨 plugins of v1.0: BetterFolders, ShowMeYourName, RoleColorEverywhere,
 | VcNarrator | Announce voice joins and leaves | 🌐 + 🎨 | v1.0 | done: data — desktop notifications, no speech / 2 (TTS, test button) |
 | VencordToolbox | Quick actions button | ♻️ Replaced | — | PhoeCord toolbox in the client: switches in Phoenix's title bar (2.3.23) |
 | VesktopPatches | Vesktop patches | ⛔ N/A | — | Vesktop only |
-| ViewIcons | Click avatars and banners to view them | 🎨 UI | v1.0 | partial: 2.4.9: data done (`view_icons`: links per user, server and group DM at `imgSize` and 4096, `format`); 2.4.9 UI: on the Phoenix profile, a button per picture that opens it at full size in the browser, not checked live; 2.4.11: entries in the user and server menus open the pictures at full size; 2.4.10: on Phoenix they open the image window (the picture, "Open in Browser"), not checked live |
+| ViewIcons | Click avatars and banners to view them | 🎨 UI | v1.0 | partial: 2.4.9: data done (`view_icons`: links per user, server and group DM at `imgSize` and 4096, `format`); 2.4.9 UI: on the Phoenix profile, a button per picture that opens it at full size in the browser, not checked live; 2.4.11: entries in the user and server menus open the pictures at full size; 2.4.10: on Phoenix they open the image window (the picture, "Open in Browser"), not checked live; the rest: 2.4.16 (ken) |
 | ViewRaw | View raw message, channel or server JSON | 🌐 + 🎨 | v1.0 | done: data — `/phoecord viewraw`; "View Raw" in Phoenix's message, user and channel menus (2.3.5, 2.3.11; answer as a local message, checked live 2026-11-27) / 2 (other menus, modal, copy buttons) |
 | VoiceChatDoubleClick | Join voice on double-click | 🎨 UI | 1.x | 3.2.5 |
 | VoiceDownload | Download voice messages | 🎨 UI | v1.0 | done: "Download voice message" in Phoenix's message menu answers with the file's link as a local message (2.3.16) / 2 (a button on the player) |
@@ -238,6 +238,7 @@ From Nanda's Vencord `userplugins` folder. They behave 1:1 like the owner's orig
 
 - `done`: built and merged; `done: data` means the network part.
 - `1.2.x`: a Phase 1 task in [`phase-1/ai/plan.md`](phase-1/ai/plan.md).
+- `2.4.13`–`2.4.17`: the v1.0 plugins that had no task left (ruling 2026-12-04).
 - `2`: Phase 2 UI work; whether it ships in v1.0 is in the **v1.0** column.
 - `1.2.x / 2`: the network part in Phase 1, the on-screen part in Phase 2.
 - `3.2.x`: a Phase 3 task in [`phase-3/ai/plan.md`](phase-3/ai/plan.md): the `1.x` plugins, after v1.0 (added 2026-12-04).

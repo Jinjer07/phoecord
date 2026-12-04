@@ -604,6 +604,56 @@ New task (ruling, 2026-12-03). 2.4.10's images need an image element built the w
 
 **Done when:** the loader builds an image element from an `https` URL that matches, field by field, one the client built on 0.1.0.2208 (unit-tested on a stand-in, the comparison against the client's own element recorded in `phoecord-recon`). Drawing it live is 2.5.1.
 
+### 2.4.13. Message-row plugins (Nanda)
+
+New task (ruling, 2026-12-04): 2.3.10 closed on the wrap alone; none of these five has code. In v1.0 (every plugin before the release, ruling 2026-11-30).
+
+**Plugins:** MessageClickActions, ReplyTimestamp, ShikiCodeblocks, ShowTimeoutDuration, UserMessagesPronouns. Port each from Vencord's source: its settings and behaviour, names and keys as in Vencord.
+
+**Where:** on and in a message row, on 2.3.10's render wrap and 2.4.9's row UI.
+
+**Done when:** the code is in for each plugin (or its row in `docs/PLUGINS.md` says what is left out and why), with its settings, strings in English and Russian and tests on stand-ins; the live run is 2.5.1.
+
+### 2.4.14. Context-menu plugins (jinjer)
+
+New task (ruling, 2026-12-04): 2.3.11 closed on the menus alone; none of these three has code. In v1.0 (every plugin before the release, ruling 2026-11-30).
+
+**Plugins:** BetterRoleContext, CopyUserURLs, ReverseImageSearch. Port each from Vencord's source: its settings and behaviour, names and keys as in Vencord.
+
+**Where:** entries in the role, user and image menus, on 2.3.11's context menus.
+
+**Done when:** the code is in for each plugin (or its row in `docs/PLUGINS.md` says what is left out and why), with its settings, strings in English and Russian and tests on stand-ins; the live run is 2.5.1.
+
+### 2.4.15. Theme plugins (ken)
+
+New task (ruling, 2026-12-04): no task had them (`docs/PLUGINS.md` said only "2.3"). In v1.0 (every plugin before the release, ruling 2026-11-30).
+
+**Plugins:** ClientTheme, FixCodeblockGap, NoMosaic. Port each from Vencord's source: its settings and behaviour, names and keys as in Vencord.
+
+**Where:** the 2.3.1 theme engine (tokens) or a style hook where a token does not reach.
+
+**Done when:** the code is in for each plugin (or its row in `docs/PLUGINS.md` says what is left out and why), with its settings, strings in English and Russian and tests on stand-ins; the live run is 2.5.1.
+
+### 2.4.16. The rest of PermissionsViewer and ViewIcons (ken)
+
+New task (ruling, 2026-12-04): 2.4.9 and 2.4.10 closed with these parts not ported. In v1.0 (every plugin before the release, ruling 2026-11-30).
+
+**Plugins:** PermissionsViewer, ViewIcons. Port each from Vencord's source: its settings and behaviour, names and keys as in Vencord.
+
+**Where:** the profile (2.3.14) and 2.4.10's image window.
+
+**Done when:** the code is in for each plugin (or its row in `docs/PLUGINS.md` says what is left out and why), with its settings, strings in English and Russian and tests on stand-ins; the live run is 2.5.1.
+
+### 2.4.17. The rest of ShowConnections (Nanda)
+
+New task (ruling, 2026-12-04): 2.3.14 closed with the accounts as text. In v1.0 (every plugin before the release, ruling 2026-11-30).
+
+**Plugins:** ShowConnections. Port each from Vencord's source: its settings and behaviour, names and keys as in Vencord.
+
+**Where:** the profile sections of 2.3.14, with 2.4.12's image element for the icons.
+
+**Done when:** the code is in for each plugin (or its row in `docs/PLUGINS.md` says what is left out and why), with its settings, strings in English and Russian and tests on stand-ins; the live run is 2.5.1.
+
 ### 2.4.2. Remaining v1.0 scope (Nanda)
 
 **Files:** `crates/phoecord-plugins/src/`
