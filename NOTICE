@@ -18,6 +18,9 @@ Exceptions and third-party notices:
   license.
 - Code from the v0 network proxy is MIT-licensed by its author; its notice is
   kept in LICENSES/MIT-v0.txt.
+- The theme core in crates/phoecord-installer-gui/src/pds/ is ported from
+  PDSTheme by PrikolProvider (https://github.com/PrikolProvider/PDSTheme),
+  MIT-licensed; its notice is kept in LICENSES/MIT-pdstheme.txt.
 - Code adapted from Vencord (GPL-3.0-or-later, Copyright (c) Vendicated and
   contributors) carries a header naming the original file.
 

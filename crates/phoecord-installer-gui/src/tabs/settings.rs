@@ -10,6 +10,8 @@ use egui_phosphor::regular as icon;
 use phoecord_proxy::config::Config;
 
 const REPO: &str = "https://github.com/Nanda070/phoecord";
+/// PDSTheme, whose theme core the setup carries (3.1.1, 3.1.5).
+const PDSTHEME: &str = "https://github.com/PrikolProvider/PDSTheme";
 
 impl App {
     /// A settings group: title and hint on the left, the control below on narrow windows.
@@ -250,8 +252,8 @@ impl App {
         self.credits(ui);
     }
 
-    /// Credits: the repository link alone (owner, PR #66 review). The licences ship as files in
-    /// the installers instead of being listed here.
+    /// Credits: the repository link and PDSTheme, whose theme core the setup carries (3.1.5). The
+    /// licences ship as files in the installers instead of being listed here.
     fn credits(&mut self, ui: &mut egui::Ui) {
         widgets::title(ui, self.tr.t("gui-credits"));
         ui.add_space(theme::S2);
@@ -262,6 +264,14 @@ impl App {
             .clicked()
         {
             ui.ctx().open_url(egui::OpenUrl::new_tab(REPO));
+        }
+        ui.add_space(theme::S1);
+        if Button::new(&self.tr.t("gui-credits-pdstheme"), Kind::Ghost)
+            .icon(icon::GITHUB_LOGO)
+            .show(ui)
+            .clicked()
+        {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(PDSTHEME));
         }
     }
 

@@ -133,6 +133,14 @@ export const THANKS: { name: string; href: string; text: Text }[] = [
     },
   },
   {
+    name: "PDSTheme",
+    href: "https://github.com/PrikolProvider/PDSTheme",
+    text: {
+      en: "PrikolProvider's theme editor: its CSS generator, presets and palette randomizer are ported into PhoeCord's setup (MIT).",
+      ru: "Редактор тем от PrikolProvider: его генератор CSS, пресеты и случайные палитры перенесены в установщик PhoeCord (MIT).",
+    },
+  },
+  {
     name: "Wasmtime",
     href: "https://wasmtime.dev",
     text: {

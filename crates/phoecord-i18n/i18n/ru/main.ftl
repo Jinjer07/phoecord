@@ -453,6 +453,7 @@ gui-onboard-done-sub = PhoeCord будет настроен для { $name }. Э
 
 ## Installer window: credits
 gui-credits = Благодарности
+gui-credits-pdstheme = Темы: PDSTheme от PrikolProvider (MIT)
 
 # Установка и переустановка загрузчика (1.5.6)
 cli-step-loader-wanted = выбор загрузчика для Discord { $channel }
