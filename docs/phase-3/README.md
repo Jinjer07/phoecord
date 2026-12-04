@@ -6,7 +6,7 @@ The work plan after the v1.0 release, written 04.12.2026 at Nanda's request. Goa
 
 ## Status
 
-04.12.2026. Phase 3 starts after the v1.0 release (Phase 2). **Done:** 3.1.1 (code, #282). **In progress:** 3.1.5 (notice and credits in 0.9.0, the UI sounds open). **Open:** 3.1.2–3.1.4.
+04.12.2026. Phase 3 starts after the v1.0 release (Phase 2). **Done:** 3.1.1 (code, #282), 3.1.5 (notice and credits in 0.9.0; the UI sounds are MIT, in the repository for 3.1.2). **Open:** 3.1.2–3.1.4.
 
 ## What we get
 
@@ -22,11 +22,11 @@ The work plan after the v1.0 release, written 04.12.2026 at Nanda's request. Goa
 
 Decisions from Phases 1 and 2 carry forward (GPL-3.0-or-later; every developer does the RE for his own tasks; one task per PR, the whole task; rebase-merge, every commit kept).
 
-**Not doing in Phase 3:** bundling Python, PySide6 or Qt; shipping PDSTheme's UI sounds before their licence is known.
+**Not doing in Phase 3:** bundling Python, PySide6 or Qt.
 
 ## Open questions
 
-1. **UI sounds.** PDSTheme states no licence for its UI sounds. Ship them, replace them or leave them out? (3.1.5)
+1. ~~**UI sounds.**~~ Answered 2026-12-04 (ruling): they come under PDSTheme's MIT licence and ship with the themes tab (3.1.5, 3.1.2).
 2. **Phoenix coverage.** Which of blur, background image and custom CSS can Phoenix draw at all? (3.1.4)
 
 ## Who does what
@@ -50,7 +50,7 @@ Details, files and "done when" in [`ai/plan.md`](ai/plan.md). **This table is th
 | **3.1.2** | The setup's themes tab: the six editors (general, typography, colours, background, shapes, effects), the live Discord preview, presets and randomizer buttons, open and save `.pds.json`, custom CSS on top, CSS export | ken | ⏳ |
 | **3.1.3** | Saving as a PhoeCord theme: CSS for Electron clients (the `phoecord theme` path), the values mapped onto the 2.3.1 token palette for Phoenix, what has no token reported as Electron only | ken | ⏳ |
 | **3.1.4** | Phoenix RE for what has no token: blur, background image, custom colours outside the palette; hooks or a "cannot" answer per item | ken | ⏳ |
-| **3.1.5** | Credits and licences: PDSTheme's MIT notice in `NOTICE` and `LICENSES/`, a line in the setup's Credits section, a `THANKS` entry on the site (en + ru); the UI sounds' licence settled before any ship | Nanda | 🚧 notice and credits in, shipped with 0.9.0 (owner: the notice no later than the release that carries the port): `NOTICE`, `LICENSES/MIT-pdstheme.txt`, the setup's Credits line, the site's thanks (en + ru); open: the UI sounds' licence (they are not ported or shipped) |
+| **3.1.5** | Credits and licences: PDSTheme's MIT notice in `NOTICE` and `LICENSES/`, a line in the setup's Credits section, a `THANKS` entry on the site (en + ru); the UI sounds' licence settled before any ship | Nanda | ✅ **closed (2026-12-04)**: notice and credits shipped in 0.9.0 (`NOTICE`, `LICENSES/MIT-pdstheme.txt`, the setup's Credits line, the site's thanks, en + ru); the UI sounds come under PDSTheme's MIT licence (its README carves out only the font), copied byte for byte to `crates/phoecord-installer-gui/assets/sounds/pdstheme/` and named in the notice; the themes tab (3.1.2) plays them |
 
 Order: 3.1.1 → 3.1.2 and 3.1.3 (in parallel) → 3.1.5. 3.1.4 can start any time after v1.0; 3.1.3 lists as Electron only whatever 3.1.4 has not landed.
 
@@ -59,7 +59,7 @@ Order: 3.1.1 → 3.1.2 and 3.1.3 (in parallel) → 3.1.5. 3.1.4 can start any ti
 - **A port, not a copy.** About 1,500 lines of CSS generator plus QML editors are rewritten; the output must match PDSTheme's for the same project, or `.pds.json` files from PDSTheme will look different.
 - **Vencord CSS drift.** PDSTheme targets Vencord / Vesktop class names; Discord changes them, and the CSS breaks on Electron clients.
 - **Phoenix has no CSS.** Some of a theme may never reach Phoenix; the user must see which parts are Electron only.
-- **Licences.** PDSTheme is MIT, compatible with GPL-3.0-or-later with its notice kept; its UI sounds have no stated licence; its JetBrains Mono Nerd Font is OFL-1.1 (the setup already has its own font).
+- **Licences.** PDSTheme is MIT, compatible with GPL-3.0-or-later with its notice kept; its UI sounds come under the same MIT licence (its README carves out only the font; ruling 2026-12-04), kept in `crates/phoecord-installer-gui/assets/sounds/pdstheme/`; its JetBrains Mono Nerd Font is OFL-1.1 (the setup already has its own font).
 
 ## Living docs and publications
 

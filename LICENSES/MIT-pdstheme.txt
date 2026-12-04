@@ -1,5 +1,6 @@
 PDSTheme by PrikolProvider, https://github.com/PrikolProvider/PDSTheme
-Ported to Rust in crates/phoecord-installer-gui/src/pds/ (from commit ef6e60d).
+Ported to Rust in crates/phoecord-installer-gui/src/pds/ (from commit ef6e60d); its UI
+sounds are in crates/phoecord-installer-gui/assets/sounds/pdstheme/ as they are.
 The licence below is PDSTheme's LICENSE file, word for word.
 
 MIT License

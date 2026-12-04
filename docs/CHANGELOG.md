@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Added
+
+- 3.1.5 (credits and licences, closed): PDSTheme's eleven UI sounds, byte for byte, in `crates/phoecord-installer-gui/assets/sounds/pdstheme/`. They come under PDSTheme's MIT licence (its README carves out only the font) and are named in `NOTICE` and `LICENSES/MIT-pdstheme.txt`. The themes tab (3.1.2) plays them.
+
 ## [0.9.0] - 2026-12-04
 
 The on-screen parts of 0.8.0 that did not work on Phoenix 0.1.0.2208 are fixed and were run live: toasts, plugin windows, the toolbox, the quick plugin switches (the account panel no longer jumps over the title bar), profile sections on the member popout, PlatformIndicators in the member list and full-width message rows. New: plugin windows with pictures (ViewIcons' image window, PermissionsViewer's permission windows, Translate's settings window, MessageLogger's edit history), FakeNitro's emoji and stickers drawn in the chat, MessageLogger's patches for edit-last, `s///` and reactions, Translate's chat bar button. The setup carries the theme core ported from PDSTheme by PrikolProvider (MIT), credited in the setup and on the site; its themes tab comes later. Not yet run on Phoenix: FakeNitro's pictures and MessageLogger's history window (task 2.5.1).

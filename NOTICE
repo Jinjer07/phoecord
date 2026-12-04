@@ -20,7 +20,9 @@ Exceptions and third-party notices:
   kept in LICENSES/MIT-v0.txt.
 - The theme core in crates/phoecord-installer-gui/src/pds/ is ported from
   PDSTheme by PrikolProvider (https://github.com/PrikolProvider/PDSTheme),
-  MIT-licensed; its notice is kept in LICENSES/MIT-pdstheme.txt.
+  MIT-licensed, as are its UI sounds in
+  crates/phoecord-installer-gui/assets/sounds/pdstheme/; its notice is kept in
+  LICENSES/MIT-pdstheme.txt.
 - Code adapted from Vencord (GPL-3.0-or-later, Copyright (c) Vendicated and
   contributors) carries a header naming the original file.
 

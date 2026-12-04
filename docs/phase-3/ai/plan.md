@@ -37,6 +37,7 @@ Tasks are grouped by stage. Each has files, steps and "done when". Statuses and 
 - A themes tab with the six editors: general, typography, colours, background, shapes, effects.
 - A live Discord preview redrawn from the project model of 3.1.1.
 - Preset picker, randomizer button, open and save `.pds.json`, custom CSS field, CSS export.
+- PDSTheme's UI sounds (`assets/sounds/pdstheme/`, MIT, 3.1.5) at its volumes, with a switch to mute them, as PDSTheme has.
 - Strings in English and Russian.
 
 **Done when:** every PDSTheme editor control has a counterpart in the tab, the preview follows every change, and open / save / export work.
@@ -68,6 +69,6 @@ Tasks are grouped by stage. Each has files, steps and "done when". Statuses and 
 - PDSTheme's MIT notice in `NOTICE` and its licence text in `LICENSES/`.
 - A PDSTheme line in the setup's Credits section, next to the repository link.
 - A `THANKS` entry on the site's credits page, English and Russian.
-- PDSTheme's UI sounds: ask its author for their licence; ship them only with a known licence, otherwise leave them out.
+- PDSTheme's UI sounds: ask its author for their licence; ship them only with a known licence, otherwise leave them out. Settled 2026-12-04: they come under PDSTheme's MIT licence (its README carves out only the font), in `crates/phoecord-installer-gui/assets/sounds/pdstheme/`.
 
 **Done when:** the notice, the Credits line and the site entry are in, and the UI sounds are either licensed and shipped or left out with the reason in the ledger.
