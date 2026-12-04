@@ -7,6 +7,7 @@ The plan from rebuilding the v0 codebase to a v1.0 release on Project Phoenix. H
 | **0. Foundation** | November 2026 | Workspace, docs, CI | ✅ |
 | **1. Before the Phoenix Canary public beta** | until Canary ships | Network layer works on today's Discord, dynamic plugins, installer and loader prototypes, localization | `0.2` – `0.6` |
 | **2. Phoenix Canary release** | started 25.11.2026 | Reverse engineering, signatures, UI hooks and themes, v1.0 | `0.7` – `1.0` |
+| **3. After v1.0** | after the v1.0 release | PDSTheme in the setup | — |
 
 Phase 2 started 25.11.2026: Phoenix Canary is available on the owner's account. Task-level detail: [`docs/phase-2/`](phase-2/README.md).
 
@@ -164,13 +165,23 @@ The goal is full Vencord parity on Phoenix, visual plugins and panels included: 
 
 ---
 
+## Phase 3. After v1.0
+
+Starts after the v1.0 release (owner's ruling, 2026-12-04). Task-level detail: [`docs/phase-3/`](phase-3/README.md).
+
+### 3.1 PDSTheme in the setup
+
+Owners (owner's ruling, 2026-12-04): **ken**, the UI and the RE (the egui editors and live preview, and his own RE in his own Ghidra for whatever Phoenix needs to draw a theme); **Nanda**, everything else (the CSS generator, presets, randomizer and `.pds.json` projects in Rust, saving as a PhoeCord theme and the mapping onto the 2.3.1 tokens, the credits and licence notices, the UI sounds' licence).
+
+**PDSTheme in the setup** (owner's words relayed by ken, 2026-11-28: "После релиза: интеграция полного функционала этой программы: https://github.com/PrikolProvider/PDSTheme в наш setup, с указанием в credits в программе и на сайте" (translated: "after the release: integrate the full functionality of this program into our setup, credited in the program and on the site")): [PDSTheme](https://github.com/PrikolProvider/PDSTheme) (MIT, PrikolProvider) is a visual theme studio for Vencord / Vesktop: six editors (general, typography, colours, background, shapes, effects), a live Discord preview, 8 presets, a palette randomizer, `.pds.json` projects, a background image embedded in the CSS, custom CSS on top, CSS export. It is Python + PySide6 / QML; the setup is Rust + egui, so "integrate" means a port into a themes tab of `phoecord-installer-gui` (the CSS generator `pds/cssgen.py`, ~1,500 lines, the presets and the randomizer to Rust; the editors and preview to egui), not bundling Python and Qt. The result is saved as a PhoeCord theme: on Electron clients the CSS works as is (the `phoecord theme` path); on Phoenix there is no CSS, so the theme's values map onto the 2.3.1 token palette, and what has no token there (blur, background image, custom CSS) is Electron only until the theme engine can draw it. Credits: PDSTheme with its MIT notice in `NOTICE` and `LICENSES/`, a line in the setup's Credits section (today the repository link alone, per the owner's PR #66 review) and a `THANKS` entry on the site's credits page (`site/src/lib/credits.ts`, en + ru). Open: the licence of PDSTheme's UI sounds (none stated) before any are shipped; its JetBrains Mono Nerd Font is OFL-1.1, the setup already has its own font.
+
+---
+
 ## Later (after 1.0)
 
 - **Every check, by everyone together** (task 2.5.1, owner's ruling, 2026-11-29): every plugin on Phoenix and today's clients, `phoecord check` on new Phoenix builds, and real Windows, macOS and Linux machines, Desktop Phoenix on Linux and macOS included (2.1.3, 2.1.4; owner's ruling, 2026-11-27), the installers and the 0.5.1 macOS fixes.
 
 - **Built-in DPI bypass for Discord** (owner's ruling, 2026-11-27): Discord reachable from Russian networks without a separate tool, switched on in the installer, touching Discord's traffic only (its domains, IPs and voice UDP ports; other programs untouched). Based on Flowseal's [zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) (MIT; `winws.exe` and WinDivert from bol-van's zapret), Windows first. The driver needs administrator rights: one UAC prompt and a service when it is turned on. The strategy is picked automatically (Flowseal ships many because providers differ). Updates, proposed and not ruled: binaries and strategies pinned in PhoeCord and shipped through its own signed updates, a daily workflow opening a PR when Flowseal releases (its archives are unsigned and hold a kernel driver), only the Discord domain/IP lists fetched from Flowseal directly and checked. Advertising bypass tools is banned in Russia; using one is not, for individuals, today.
-
-- **PDSTheme in the setup** (owner's words relayed by ken, 2026-11-28: "После релиза: интеграция полного функционала этой программы: https://github.com/PrikolProvider/PDSTheme в наш setup, с указанием в credits в программе и на сайте" (translated: "after the release: integrate the full functionality of this program into our setup, credited in the program and on the site")): [PDSTheme](https://github.com/PrikolProvider/PDSTheme) (MIT, PrikolProvider) is a visual theme studio for Vencord / Vesktop: six editors (general, typography, colours, background, shapes, effects), a live Discord preview, 8 presets, a palette randomizer, `.pds.json` projects, a background image embedded in the CSS, custom CSS on top, CSS export. It is Python + PySide6 / QML; the setup is Rust + egui, so "integrate" means a port into a themes tab of `phoecord-installer-gui` (the CSS generator `pds/cssgen.py`, ~1,500 lines, the presets and the randomizer to Rust; the editors and preview to egui), not bundling Python and Qt. The result is saved as a PhoeCord theme: on Electron clients the CSS works as is (the `phoecord theme` path); on Phoenix there is no CSS, so the theme's values map onto the 2.3.1 token palette, and what has no token there (blur, background image, custom CSS) is Electron only until the theme engine can draw it. Credits: PDSTheme with its MIT notice in `NOTICE` and `LICENSES/`, a line in the setup's Credits section (today the repository link alone, per the owner's PR #66 review) and a `THANKS` entry on the site's credits page (`site/src/lib/credits.ts`, en + ru). Open: the licence of PDSTheme's UI sounds (none stated) before any are shipped; its JetBrains Mono Nerd Font is OFL-1.1, the setup already has its own font; owner of the task.
 
 - A third-party plugin catalogue with rights and signature checks.
 - UI plugins through WASM: declarative elements the loader turns into GPUI.
