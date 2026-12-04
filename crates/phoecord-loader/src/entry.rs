@@ -2186,7 +2186,6 @@ fn name_icons_surface(
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
     let on = crate::ui::name::On {
         show_me_your_name: config.is_enabled("show_me_your_name"),
-        role_color_everywhere: config.is_enabled("role_color_everywhere"),
         force_owner_crown: config.is_enabled("force_owner_crown"),
     };
     // The crown is the only mark drawn there yet.

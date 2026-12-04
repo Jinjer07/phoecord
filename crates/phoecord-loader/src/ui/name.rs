@@ -7,27 +7,25 @@
 //!
 //! * ShowMeYourName: nothing here. It writes `username (Nickname)` into the nicknames the client
 //!   is sent (`phoecord_plugins::show_me_your_name`), and the client draws that itself;
-//! * RoleColorEverywhere ([`role_color_everywhere::color`]): the colour, in mentions;
 //! * ForceOwnerCrown ([`force_owner_crown::crown`]): a crown after the name, in the member list.
 //!
 //! A plugin counts when it was on at start ([`On`]), like the loader's other surfaces; its
 //! settings are the ones it last read, so a change applies at the next draw.
 
+use phoecord_plugins::force_owner_crown;
 use phoecord_plugins::names::{Names, Place};
-use phoecord_plugins::{force_owner_crown, role_color_everywhere};
 
 /// Which name plugins were on at start.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct On {
     pub show_me_your_name: bool,
-    pub role_color_everywhere: bool,
     pub force_owner_crown: bool,
 }
 
 impl On {
     /// Whether any of them is on: without one, no name surface is hooked.
     pub fn any(self) -> bool {
-        self.show_me_your_name || self.role_color_everywhere || self.force_owner_crown
+        self.show_me_your_name || self.force_owner_crown
     }
 }
 
@@ -47,11 +45,9 @@ impl Icon {
     }
 }
 
-/// What the plugins change about one name; everything `None` or empty leaves the client's own.
+/// What the plugins change about one name; empty leaves the client's own.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NameStyle {
-    /// The colour (`0xRRGGBB`) in place of the name's own.
-    pub color: Option<u32>,
     /// Marks after the name, in order.
     pub icons: Vec<Icon>,
 }
@@ -59,7 +55,7 @@ pub struct NameStyle {
 impl NameStyle {
     /// Whether nothing changes.
     pub fn is_plain(&self) -> bool {
-        self.color.is_none() && self.icons.is_empty()
+        self.icons.is_empty()
     }
 }
 
@@ -67,10 +63,6 @@ impl NameStyle {
 /// `guild` (`None` outside one). A user `names` never saw is left as the client draws them.
 pub fn style(names: &Names, on: On, place: Place, guild: Option<u64>, user: u64) -> NameStyle {
     let mut style = NameStyle::default();
-    if on.role_color_everywhere {
-        let options = names.role_color_everywhere().unwrap_or_default();
-        style.color = role_color_everywhere::color(names, options, place, guild, user);
-    }
     if on.force_owner_crown && force_owner_crown::crown(names, place, guild, user) {
         style.icons.push(Icon::Crown);
     }
@@ -100,7 +92,6 @@ mod tests {
 
     const ALL: On = On {
         show_me_your_name: true,
-        role_color_everywhere: true,
         force_owner_crown: true,
     };
 
@@ -110,12 +101,10 @@ mod tests {
         // ShowMeYourName changes the traffic, not the drawing; the client colours an author.
         assert!(style(&names, ALL, Place::Chat, Some(G), BOB).is_plain());
 
-        let mention = style(&names, ALL, Place::Mention, Some(G), BOB);
-        assert_eq!(mention.color, Some(0xff0000));
+        assert!(style(&names, ALL, Place::Mention, Some(G), BOB).is_plain());
 
         let list = style(&names, ALL, Place::MemberList, Some(G), BOB);
         assert_eq!(list.icons, [Icon::Crown]);
-        assert!(list.color.is_none());
 
         assert!(style(&names, ALL, Place::DmHeader, None, BOB).is_plain());
     }

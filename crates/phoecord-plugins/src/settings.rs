@@ -59,7 +59,6 @@ pub const KNOWN: &[&str] = &[
     "show_timeout_duration",
     "user_messages_pronouns",
     "show_me_your_name",
-    "role_color_everywhere",
 ];
 
 /// The specs of built-in plugin `id`, in the order the settings tab shows them.
@@ -817,12 +816,6 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-smyn-display-names",
             ),
         ],
-        "role_color_everywhere" => vec![SettingSpec::new(
-            "chatMentions",
-            SettingKind::Bool,
-            Val::Bool(true),
-            "setting-rce-chat-mentions",
-        )],
         "volume_booster" => vec![SettingSpec::new(
             "multiplier",
             SettingKind::Number,
