@@ -659,7 +659,7 @@ New task (ruling, 2026-12-04): 2.3.14 closed with the accounts as text. In v1.0 
 **Files:** `crates/phoecord-plugins/src/`
 
 - Complete every remaining 🌐 and 🌐 + 🎨 plugin.
-- Port the 30 🎨 plugins of v1.0 (the list in `docs/PLUGINS.md`, ruling 2026-11-26) to Phoenix.
+- Port the 29 🎨 plugins of v1.0 (RoleColorEverywhere moved to 3.2.3, ruling 2026-12-04) (the list in `docs/PLUGINS.md`, ruling 2026-11-26) to Phoenix.
 - Implement all panels: settings, plugin list, plugin settings, modals.
 
 **Done when:** the plugin table in `docs/PLUGINS.md` shows all v1.0 plugins complete on Phoenix.
