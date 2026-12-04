@@ -86,7 +86,7 @@ export const WIKI: Record<Lang, Group[]> = {
                 ],
               },
             },
-            { note: "Status: early. The network layer runs on today's Discord with 60+ plugins, WASM plugins load without a restart, and releases install and update themselves on Windows, macOS and Linux. On Phoenix (0.8.0) PhoeCord also draws inside the client: its own settings section, themes, MessageLogger and Translate on message rows, profile sections, plugin modals and more. These on-screen parts have not been run on Phoenix by the team yet; 1.0 comes after they are." },
+            { note: "Status: early. The network layer runs on today's Discord with 60+ plugins, WASM plugins load without a restart, and releases install and update themselves on Windows, macOS and Linux. On Phoenix (0.9.0) PhoeCord also draws inside the client: its own settings section, themes, MessageLogger and Translate on message rows, profile sections, plugin windows with pictures, toasts, a toolbox and quick plugin switches. Most of them have been run on Phoenix 0.1.0.2208; the full check on every platform comes with 1.0." },
           ],
         },
         {
@@ -512,7 +512,7 @@ export const WIKI: Record<Lang, Group[]> = {
                 ],
               },
             },
-            { note: "Статус: ранний. Сетевой слой работает на нынешнем Discord с 60+ плагинами, WASM-плагины загружаются без перезапуска, релизы ставятся и обновляются сами в Windows, macOS и Linux. В Phoenix (0.8.0) PhoeCord уже рисует внутри клиента: свой раздел настроек, темы, MessageLogger и Translate в строках сообщений, разделы профиля, модальные окна плагинов и другое. Эти части команда ещё не запускала на Phoenix; 1.0 выйдет после этого." },
+            { note: "Статус: ранний. Сетевой слой работает на нынешнем Discord с 60+ плагинами, WASM-плагины загружаются без перезапуска, релизы ставятся и обновляются сами в Windows, macOS и Linux. В Phoenix (0.9.0) PhoeCord уже рисует внутри клиента: свой раздел настроек, темы, MessageLogger и Translate в строках сообщений, разделы профиля, окна плагинов с картинками, уведомления, панель инструментов и быстрые переключатели плагинов. Большую часть из этого уже запускали на Phoenix 0.1.0.2208; полная проверка на всех платформах будет к 1.0." },
           ],
         },
         {
