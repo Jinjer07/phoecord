@@ -67,7 +67,7 @@ Source: `docs/phase-1/ai/ledger.md`, decisions: 56.
 
 ## Phase 2. Phoenix Canary release
 
-Source: `docs/phase-2/ai/ledger.md`, decisions: 112.
+Source: `docs/phase-2/ai/ledger.md`, decisions: 113.
 
 - Ruling: task 2.2.1 (Ghidra / IDA project) is reassigned from matvee to Nanda (owner Nanda, 2026-11-25, "move 2.2.1 to Nanda" (translated)) — why: the project feeds the hook targets of 2.1.5–2.1.6 and 2.2.2, which Nanda owns — risk: Nanda's RE load grows; 2.2.5 (matvee) depends on the project
 - Ruling: the local Phase 2 work and the open pull requests go straight into main without a new PR, and other local branches and worktrees are deleted (owner Nanda, 2026-11-26, "Влей в main и запушь все на гитхаб (сразу в main, без PR) после проверь все открытые PR и тоже влей их в мейн" (translated: "merge into main and push everything to GitHub (straight into main, no PR), then check all open PRs and merge them into main too")) — why: the owner wants one up-to-date main — risk: the local work gets no PR review and CI runs only after the push
@@ -181,6 +181,7 @@ Source: `docs/phase-2/ai/ledger.md`, decisions: 112.
 - Ruling: a new task 2.4.21 (before v1.0, first) moves PhoeCord's signatures to Phoenix 0.1.0.2498; each hook's owner re-finds his own signatures and Nanda tracks it (owner Nanda, 2026-12-05, "делай все 3" (translated: "do all 3")) — why: 0.1.0.2208 expires and 47 of 90 signatures miss on 2498 — risk: every v1.0 hook is down on 2498 until its owner's part lands
 - Ruling: a new task 2.4.22 (before v1.0, owner not assigned yet) makes PhoeCord survive Phoenix updates as Sunbird does: structural locators cached per build, a manifest of the supported build with a download of Discord's own package; patching the client's build expiry is left out until the owner decides (owner Nanda, 2026-12-05, "делай все 3" (translated: "do all 3")) — why: with byte patterns about half of the signatures break on every Phoenix build, and a build lives 14 days — risk: a large task; v1.0 now also waits on it
 - Ruling: Sunbird's code may be reused in PhoeCord with credit: it is under EUPL-1.2 (compatible with PhoeCord's GPL-3.0) and the owner confirmed permission; copied code keeps its copyright lines, Sunbird goes into `NOTICE` and its licence into `LICENSES/`; this replaces the ruling of 2026-11-25 that sunbird's code is not copied because it had no licence (owner Nanda, 2026-12-05, "Разрешение на использование и копирования файлов sunbird у нас есть", "делай все 3" (translated: "we have permission to use and copy Sunbird's files", "do all 3")) — why: Sunbird already solves locating functions across builds and pinning a supported build — risk: EUPL-1.2 obligations (credit, licence text) must be kept on every copied file
+- Ruling: 2.4.22 (surviving Phoenix updates the way Sunbird does) goes to ken (owner Nanda, 2026-12-05, "ken") — why: it is locators, transport and the app's updater, ken's areas — risk: ken now has 2.4.20, 2.4.22, 2.4.16, 2.4.19 and 3.1.3 before v1.0, plus his part of 2.4.21
 
 ## Phase 3. After v1.0
 
