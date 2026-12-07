@@ -6,14 +6,14 @@ The plugin work of Phase 2 that has no existing code to port: on-screen parts of
 
 ## Status
 
-07.12.2026. 25 tasks aimed at v1.0 (P.1–P.25), assigned (ruling 2026-12-07), and three more from 2.4.27 (P.80–P.82, buslan); the v1.0 release does not wait for them: each ships in the next release after it lands (ruling 2026-12-07); 54 tasks after v1.0 (P.26–P.79, from stage 3.2, the `1.x` plugins), not assigned yet. None started.
+07.12.2026. 25 tasks aimed at v1.0 (P.1–P.25), assigned (ruling 2026-12-07), and three more from 2.4.27 (P.80–P.82, buslan); the v1.0 release does not wait for them: each ships in the next release after it lands (ruling 2026-12-07); 54 tasks after v1.0 (P.26–P.79, from stage 3.2, the `1.x` plugins): P.46–P.56 (media) to jinjer, the rest not assigned yet. None started.
 
 ## Who does what
 
 | | ken | meeeooooowwwwwww | matvee | jinjer | ctyzc | buslan |
 |:--|:--|:--|:--|:--|:--|:--|
 | Area | profile, Friends | message rows, chat input, rail and DM list | code-block colours, pickers, uploads | media | menus, windows, settings pages | voice; channel list, tooltips, voice icons |
-| Tasks | P.1, P.2, P.3, P.4 | P.5, P.6, P.7, P.8, P.10, P.14 | P.9, P.11, P.12, P.13 | P.15, P.16 | P.17, P.18, P.19, P.20, P.21, P.22, P.23 | P.24, P.25, P.80, P.81, P.82 |
+| Tasks | P.1, P.2, P.3, P.4 | P.5, P.6, P.7, P.8, P.10, P.14 | P.9, P.11, P.12, P.13 | P.15, P.16; after v1.0: P.46–P.56 | P.17, P.18, P.19, P.20, P.21, P.22, P.23 | P.24, P.25, P.80, P.81, P.82 |
 
 Every developer does the RE for his own tasks in his own Ghidra (rulings 2026-11-29, 2026-11-30, 2026-12-03, 2026-12-05; ctyzc since 2026-12-07), with write access to `phoecord-recon`.
 
@@ -78,17 +78,17 @@ Every task here is independent: no task waits on another task, on another develo
 | **P.43** | RevealAllSpoilers | everything | chat input, message rows, reactions, pickers | — | 1.x | 3.2.1 | ⏳ |
 | **P.44** | StickerPaste | everything | chat input, message rows, reactions, pickers | — | 1.x | 3.2.1 | ⏳ |
 | **P.45** | SuperReactionTweaks | everything | chat input, message rows, reactions, pickers | — | 1.x | 3.2.1 | ⏳ |
-| **P.46** | AlwaysAnimate | everything | pictures, GIFs, embeds, downloads, links | — | 1.x | 3.2.2 | ⏳ |
-| **P.47** | BetterGifAltText | everything | pictures, GIFs, embeds, downloads, links | — | 1.x | 3.2.2 | ⏳ |
-| **P.48** | BetterYouTubeEmbeds | everything | pictures, GIFs, embeds, downloads, links | — | 1.x | 3.2.2 | ⏳ |
-| **P.49** | DirectFileDownload | everything | pictures, GIFs, embeds, downloads, links | — | 1.x | 3.2.2 | ⏳ |
-| **P.50** | FixSpotifyEmbeds | everything | pictures, GIFs, embeds, downloads, links | — | 1.x | 3.2.2 | ⏳ |
-| **P.51** | HideMedia | everything | pictures, GIFs, embeds, downloads, links | — | 1.x | 3.2.2 | ⏳ |
-| **P.52** | ImageFilename | everything | pictures, GIFs, embeds, downloads, links | — | 1.x | 3.2.2 | ⏳ |
-| **P.53** | ImageLink | everything | pictures, GIFs, embeds, downloads, links | — | 1.x | 3.2.2 | ⏳ |
-| **P.54** | OpenInApp | everything | pictures, GIFs, embeds, downloads, links | — | 1.x | 3.2.2 | ⏳ |
-| **P.55** | ReplaceGoogleSearch | everything | pictures, GIFs, embeds, downloads, links | — | 1.x | 3.2.2 | ⏳ |
-| **P.56** | UnlockedAvatarZoom | everything | pictures, GIFs, embeds, downloads, links | — | 1.x | 3.2.2 | ⏳ |
+| **P.46** | AlwaysAnimate | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ⏳ |
+| **P.47** | BetterGifAltText | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ⏳ |
+| **P.48** | BetterYouTubeEmbeds | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ⏳ |
+| **P.49** | DirectFileDownload | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ⏳ |
+| **P.50** | FixSpotifyEmbeds | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ⏳ |
+| **P.51** | HideMedia | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ⏳ |
+| **P.52** | ImageFilename | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ⏳ |
+| **P.53** | ImageLink | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ⏳ |
+| **P.54** | OpenInApp | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ⏳ |
+| **P.55** | ReplaceGoogleSearch | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ⏳ |
+| **P.56** | UnlockedAvatarZoom | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ⏳ |
 | **P.57** | RoleColorEverywhere | everything | rail, channel and member lists, roles, friends | — | 1.x | 3.2.3 | ⏳ |
 | **P.58** | BetterRoleDot | everything | rail, channel and member lists, roles, friends | — | 1.x | 3.2.3 | ⏳ |
 | **P.59** | ColorSighted | everything | rail, channel and member lists, roles, friends | — | 1.x | 3.2.3 | ⏳ |

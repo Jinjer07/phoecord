@@ -184,47 +184,47 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 **Left:** everything. **Where:** chat input, message rows, reactions, pickers. **From:** 3.2.1.
 
-### P.46. AlwaysAnimate (owner: not assigned; 1.x)
+### P.46. AlwaysAnimate (owner: jinjer; 1.x)
 
 **Left:** everything. **Where:** pictures, GIFs, embeds, downloads, links. **From:** 3.2.2.
 
-### P.47. BetterGifAltText (owner: not assigned; 1.x)
+### P.47. BetterGifAltText (owner: jinjer; 1.x)
 
 **Left:** everything. **Where:** pictures, GIFs, embeds, downloads, links. **From:** 3.2.2.
 
-### P.48. BetterYouTubeEmbeds (owner: not assigned; 1.x)
+### P.48. BetterYouTubeEmbeds (owner: jinjer; 1.x)
 
 **Left:** everything. **Where:** pictures, GIFs, embeds, downloads, links. **From:** 3.2.2.
 
-### P.49. DirectFileDownload (owner: not assigned; 1.x)
+### P.49. DirectFileDownload (owner: jinjer; 1.x)
 
 **Left:** everything. **Where:** pictures, GIFs, embeds, downloads, links. **From:** 3.2.2.
 
-### P.50. FixSpotifyEmbeds (owner: not assigned; 1.x)
+### P.50. FixSpotifyEmbeds (owner: jinjer; 1.x)
 
 **Left:** everything. **Where:** pictures, GIFs, embeds, downloads, links. **From:** 3.2.2.
 
-### P.51. HideMedia (owner: not assigned; 1.x)
+### P.51. HideMedia (owner: jinjer; 1.x)
 
 **Left:** everything. **Where:** pictures, GIFs, embeds, downloads, links. **From:** 3.2.2.
 
-### P.52. ImageFilename (owner: not assigned; 1.x)
+### P.52. ImageFilename (owner: jinjer; 1.x)
 
 **Left:** everything. **Where:** pictures, GIFs, embeds, downloads, links. **From:** 3.2.2.
 
-### P.53. ImageLink (owner: not assigned; 1.x)
+### P.53. ImageLink (owner: jinjer; 1.x)
 
 **Left:** everything. **Where:** pictures, GIFs, embeds, downloads, links. **From:** 3.2.2.
 
-### P.54. OpenInApp (owner: not assigned; 1.x)
+### P.54. OpenInApp (owner: jinjer; 1.x)
 
 **Left:** everything. **Where:** pictures, GIFs, embeds, downloads, links. **From:** 3.2.2.
 
-### P.55. ReplaceGoogleSearch (owner: not assigned; 1.x)
+### P.55. ReplaceGoogleSearch (owner: jinjer; 1.x)
 
 **Left:** everything. **Where:** pictures, GIFs, embeds, downloads, links. **From:** 3.2.2.
 
-### P.56. UnlockedAvatarZoom (owner: not assigned; 1.x)
+### P.56. UnlockedAvatarZoom (owner: jinjer; 1.x)
 
 **Left:** everything. **Where:** pictures, GIFs, embeds, downloads, links. **From:** 3.2.2.
 
