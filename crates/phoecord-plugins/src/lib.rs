@@ -54,6 +54,7 @@ pub mod hide_media;
 mod history;
 pub mod i_love_spam;
 pub mod ignore_activities;
+pub mod image_filename;
 pub mod image_zoom;
 pub mod implicit_relationships;
 pub mod keyword_notify;
@@ -331,6 +332,16 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "image_zoom",
         "ru",
         include_str!("../i18n/ru/image_zoom.ftl"),
+    ),
+    (
+        "image_filename",
+        "en",
+        include_str!("../i18n/en/image_filename.ftl"),
+    ),
+    (
+        "image_filename",
+        "ru",
+        include_str!("../i18n/ru/image_filename.ftl"),
     ),
     (
         "hide_media",
@@ -1128,6 +1139,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(reverse_image_search::ReverseImageSearch::new()),
         Box::new(image_zoom::ImageZoom::new()),
         Box::new(better_role_context::BetterRoleContext::new()),
+        Box::new(image_filename::ImageFilename::new()),
         Box::new(hide_media::HideMedia::new()),
         Box::new(better_gif_alt_text::BetterGifAltText::new()),
         Box::new(replace_google_search::ReplaceGoogleSearch::new()),

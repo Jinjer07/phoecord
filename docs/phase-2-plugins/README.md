@@ -84,7 +84,7 @@ Every task here is independent: no task waits on another task, on another develo
 | **P.49** | DirectFileDownload | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ✅ |
 | **P.50** | FixSpotifyEmbeds | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ⏳ |
 | **P.51** | HideMedia | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ✅ |
-| **P.52** | ImageFilename | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ⏳ |
+| **P.52** | ImageFilename | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ✅ |
 | **P.53** | ImageLink | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ⏳ |
 | **P.54** | OpenInApp | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ✅ |
 | **P.55** | ReplaceGoogleSearch | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ✅ |
