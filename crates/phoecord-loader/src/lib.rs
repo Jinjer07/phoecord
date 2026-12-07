@@ -62,6 +62,10 @@ pub mod transport;
 #[cfg(feature = "dll")]
 pub mod net;
 
+/// Saving an attachment to the Downloads folder (P.49, DirectFileDownload).
+#[cfg(feature = "dll")]
+pub mod download;
+
 /// Starting the in-process transport in a launch that chose it: the engine from `config.toml`,
 /// the transport, the clock and the `send` detour (task 2.2.7).
 #[cfg(feature = "dll")]

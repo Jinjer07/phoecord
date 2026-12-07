@@ -29,6 +29,7 @@ pub mod custom_idle;
 pub mod custom_rpc;
 pub mod dearrow;
 pub mod decor;
+pub mod direct_file_download;
 pub mod disable_call_idle;
 pub mod experiments;
 pub mod expression_manager;
@@ -326,6 +327,16 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "image_zoom",
         "ru",
         include_str!("../i18n/ru/image_zoom.ftl"),
+    ),
+    (
+        "direct_file_download",
+        "en",
+        include_str!("../i18n/en/direct_file_download.ftl"),
+    ),
+    (
+        "direct_file_download",
+        "ru",
+        include_str!("../i18n/ru/direct_file_download.ftl"),
     ),
     (
         "reverse_image_search",
@@ -1083,6 +1094,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(reverse_image_search::ReverseImageSearch::new()),
         Box::new(image_zoom::ImageZoom::new()),
         Box::new(better_role_context::BetterRoleContext::new()),
+        Box::new(direct_file_download::DirectFileDownload::new()),
         Box::new(always_animate::AlwaysAnimate::new()),
         Box::new(permissions_viewer::PermissionsViewer::with_model(
             permissions_viewer::shared_permissions(),

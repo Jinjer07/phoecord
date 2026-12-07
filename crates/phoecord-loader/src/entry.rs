@@ -623,6 +623,8 @@ fn install_context_menus(
                 // The 2.4.14 entries: links open in the browser, texts go to the clipboard.
                 phoecord_plugins::outside::set_opener(crate::hooks::profile::open_url);
                 phoecord_plugins::outside::set_copier(crate::ui::clipboard::copy_text);
+                // P.49: DirectFileDownload saves attachments to the Downloads folder.
+                phoecord_plugins::outside::set_downloader(crate::download::start);
                 std::sync::Arc::new(InProcessMenu(t))
             }
             None => match pipe::current_pipe_name() {

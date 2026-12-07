@@ -1,5 +1,5 @@
 //! What a plugin's menu entry does outside the client (task 2.4.14): open a link in the browser,
-//! copy a text to the clipboard. A UI in the same process sets how ([`set_opener`],
+//! copy a text to the clipboard; and (P.49) save a file to the Downloads folder. A UI in the same process sets how ([`set_opener`],
 //! [`set_copier`]: the loader in an in-process launch on Phoenix); with none, or when it refuses,
 //! [`open_or_tell`] and [`copy_or_tell`] show the text as a notification instead, so the user can
 //! still take it.
@@ -11,9 +11,13 @@ use std::sync::OnceLock;
 pub type Opener = fn(&str) -> bool;
 /// Puts a text on the clipboard; `false` when it was not put there.
 pub type Copier = fn(&str) -> bool;
+/// Starts saving the file at a link under a name (P.49); the path it gets, or `None` when the
+/// link was refused.
+pub type Downloader = fn(&str, &str) -> Option<String>;
 
 static OPENER: OnceLock<Opener> = OnceLock::new();
 static COPIER: OnceLock<Copier> = OnceLock::new();
+static DOWNLOADER: OnceLock<Downloader> = OnceLock::new();
 
 /// How links are opened. The first one set stays.
 pub fn set_opener(open: Opener) {
@@ -23,6 +27,16 @@ pub fn set_opener(open: Opener) {
 /// How texts are copied. The first one set stays.
 pub fn set_copier(copy: Copier) {
     let _ = COPIER.set(copy);
+}
+
+/// How files are saved. The first one set stays.
+pub fn set_downloader(download: Downloader) {
+    let _ = DOWNLOADER.set(download);
+}
+
+/// Starts saving `url` as `name`; the path, or `None` when there is no downloader or it refused.
+pub fn download(url: &str, name: &str) -> Option<String> {
+    DOWNLOADER.get().and_then(|d| d(url, name))
 }
 
 /// Opens `url`; `false` when there is no opener or it refused.
