@@ -153,15 +153,17 @@ New task (ruling, 2026-12-06), after v1.0. The site already has the catalogue (`
 
 New task (ruling, 2026-12-06), after v1.0. The whole site (`site/`, Astro + TypeScript): every page, in English and Russian.
 
-**Goal:** a much more beautiful and better site: a new visual identity (colour palette, fonts, spacing, components), motion (page and section transitions, hover and scroll effects, the hero), and a mobile version that is designed, not only squeezed.
+**Goal:** the most beautiful and easy-to-use site we can make: a new visual identity (colour palette, fonts, spacing, components), real motion (page and section transitions, hover and scroll effects, the hero), and a mobile version that is designed, not only squeezed. Usability matters as much as looks: clear navigation, fast to find the download, the plugins and the docs.
 
-**Approval first, code second.** No code before the owner approves the design:
-1. A short spec in the PR description (a draft PR, or a design issue): the pages and their layout, the palette (with its hex values and a contrast check: WCAG AA for text), the fonts (licence: free for the web, self-hosted, no third-party font CDN), the motion (what moves, how long, the easing) and the mobile breakpoints.
-2. Screenshots or mock-ups of the main page and one inner page, desktop and mobile, posted in the PR and in the team's Discord.
-3. The owner (Nanda) approves in the PR; a change the owner asks for goes back to step 1. Only then the code.
+**Three steps, each approved by the owner before the next (ruling 2026-12-07).** No code before step 3:
+1. **References.** Find 5–10 very beautiful and convenient sites (any field, not only mods or Discord tools) and post them in a draft PR or a design issue and in the team's Discord: the link, a screenshot, and in one or two lines what we take from each (palette, type, motion, layout, navigation, mobile). The owner (Nanda) picks the direction from them.
+2. **Samples.** From the chosen references: a short spec (the pages and their layout; the palette with hex values and a WCAG AA contrast check for text; the fonts, free for the web and self-hosted, no third-party font CDN; the motion: what moves, how long, the easing; the mobile breakpoints) and samples: mock-ups of the main page and one inner page, desktop and mobile, plus the motion shown as a short screen recording or a clickable prototype. The owner approves in the PR; a change he asks for goes back to step 1 or 2.
+3. **Code**, only after step 2 is approved.
+
+**Advice:** for questions, design advice and reviews of the references and samples, ctyzc asks **ken** (Kennurken), who has a lot of experience with this; the owner still approves each step.
 
 **Rules for the code:** motion follows `prefers-reduced-motion` (none, or a fade only); no heavy runtime (CSS and small scripts first; a library only if the spec names it and the owner approves it); the pages stay fast and work without JavaScript where they do now; the plugin catalogue keeps reading `docs/PLUGINS.md` (3.3.1); the existing pages, links and their English and Russian texts stay.
 
 **Credits:** in the same PR, after his first commit, ctyzc adds himself to the site's credits team (`site/src/lib/credits.ts`, `TEAM`: name, role and area in English and Russian, his GitHub link), as the other members are listed.
 
-**Done when:** the owner approved the spec, palette, fonts and screenshots in the PR; every page has the new design on desktop and mobile in both languages; motion respects reduced motion; `npm test` and `npm run build` pass in `site/`; the 3.3.2 row and `docs/CHANGELOG.md` ("Unreleased") are updated; ctyzc is in the site's credits.
+**Done when:** the owner approved the references, then the spec, palette, fonts and samples in the PR; every page has the new design on desktop and mobile in both languages; motion respects reduced motion; `npm test` and `npm run build` pass in `site/`; the 3.3.2 row and `docs/CHANGELOG.md` ("Unreleased") are updated; ctyzc is in the site's credits.
