@@ -86,7 +86,7 @@ Every task here is independent: no task waits on another task, on another develo
 | **P.51** | HideMedia | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ⏳ |
 | **P.52** | ImageFilename | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ⏳ |
 | **P.53** | ImageLink | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ⏳ |
-| **P.54** | OpenInApp | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ⏳ |
+| **P.54** | OpenInApp | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ✅ |
 | **P.55** | ReplaceGoogleSearch | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ⏳ |
 | **P.56** | UnlockedAvatarZoom | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ⏳ |
 | **P.57** | RoleColorEverywhere | everything | rail, channel and member lists, roles, friends | — | 1.x | 3.2.3 | ⏳ |

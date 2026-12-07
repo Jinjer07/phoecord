@@ -14,6 +14,7 @@ pub const KNOWN: &[&str] = &[
     "show_connections",
     "expression_manager",
     "better_role_context",
+    "open_in_app",
     "permissions_viewer",
     "anonymise_file_names",
     "anti_rickroll",
@@ -1221,6 +1222,17 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-wait-seconds",
             ),
         ],
+        "open_in_app" => crate::open_in_app::RULES
+            .iter()
+            .map(|r| {
+                SettingSpec::new(
+                    r.key,
+                    SettingKind::Bool,
+                    Val::Bool(true),
+                    format!("setting-open-in-app-{}", r.key),
+                )
+            })
+            .collect(),
         "better_role_context" => vec![SettingSpec::choice(
             "roleIconFileFormat",
             crate::better_role_context::ICON_FORMATS

@@ -186,10 +186,22 @@ impl KitShared {
 /// The click keys of the profile: past the message rows'.
 pub const PROFILE_KEYS: usize = crate::hooks::click::ROUTED_KEYS + (1 << 20);
 
-/// Opens `url` in the default browser: an `https` link without spaces or control characters
-/// only (a picture of Discord's CDN, as ViewIcons gives them). `false` when refused.
+/// Whether [`open_url`] opens `url`: an `https` link, or an app's link of one of OpenInApp's
+/// schemes (P.54: `spotify:`, `steam:`, `com.epicgames.launcher:`, `tidal:`, `itunes:`), without
+/// spaces or control characters.
+pub fn may_open(url: &str) -> bool {
+    let scheme = url.starts_with("https://")
+        || phoecord_plugins::open_in_app::APP_SCHEMES
+            .iter()
+            .any(|s| url.len() > s.len() && url[..s.len()].eq_ignore_ascii_case(s));
+    scheme && !url.chars().any(|c| c.is_control() || c == ' ')
+}
+
+/// Opens `url` in the default browser, or an app's link in its app: what [`may_open`] lets
+/// through only (a picture of Discord's CDN, as ViewIcons gives them, a page, an app's link).
+/// `false` when refused.
 pub fn open_url(url: &str) -> bool {
-    if !url.starts_with("https://") || url.chars().any(|c| c.is_control() || c == ' ') {
+    if !may_open(url) {
         return false;
     }
     #[cfg(windows)]
@@ -631,5 +643,21 @@ mod tests {
             client.text("phoenix-profile-group-members", &[("count", "3")]),
             "Участников: 3"
         );
+    }
+
+    #[test]
+    fn https_and_the_apps_schemes_open_nothing_else() {
+        assert!(may_open("https://cdn.discordapp.com/a.png"));
+        assert!(may_open("spotify://track/1"));
+        assert!(may_open(
+            "steam://openurl/https://store.steampowered.com/app/1"
+        ));
+        assert!(may_open("com.epicgames.launcher://store/p/x"));
+        assert!(may_open("ITUNES://music.apple.com/us/album/a"));
+        assert!(!may_open("http://example.com"));
+        assert!(!may_open("file:///C:/Windows/system32/calc.exe"));
+        assert!(!may_open("spotify:"));
+        assert!(!may_open("steam://open url"));
+        assert!(!may_open("javascript:alert(1)"));
     }
 }

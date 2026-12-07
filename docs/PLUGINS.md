@@ -134,7 +134,7 @@ The 29 🎨 plugins of v1.0 (RoleColorEverywhere moved to 1.x, 3.2.3, ruling 202
 | NoUnblockToJump | Jump to blocked users' messages | 🎨 UI | v1.0 | done: 2.3.20: hook written (`[plugins.no_unblock_to_jump]`), off by default, signature for 0.1.0.2208, not checked live |
 | oneko | A cat that follows the mouse | 🎨 UI | 1.x | 3.2.6 |
 | OnePingPerDM | One ping per DM sender until read | 🎨 UI | 1.x | 3.2.3 |
-| OpenInApp | Open links in their apps | 🎨 UI | 1.x | 3.2.2 |
+| OpenInApp | Open links in their apps | 🎨 UI | 1.x | ✅ P.54 (`open_in_app`): "Open in App" in the message menu opens the first link of the message (its text, then its embeds) that Spotify, Steam, Epic Games, Tidal or Apple Music takes, in its app, by Vencord's rules and settings (`spotify`, `steam`, `epic`, `tidal`, `itunes`, all on); a `spotify.link` or `s.team` short link is followed first (`HEAD`, at most five hops; third-party hosts, asked only on a click). The loader's opener now takes the five app schemes besides `https` (`profile::may_open`). Not ported: a plain click on a link (no hook on Phoenix's link opening yet) and the profile's linked accounts (opened by the loader, outside the plugin chain); the live run is 2.5.1 |
 | OverrideForumDefaults | Your own forum layout and sort | 🌐 Network | v1.0 | done: default forum layout and sort rewritten in payloads |
 | PauseInvitesForever | Pause invites indefinitely | 🌐 + 🎨 | v1.0 | done: data — `/phoecord pauseinvites` / 2 (invite dialog link) |
 | PermissionFreeWill | No client-side permission limits | 🎨 UI | 1.x | 3.2.3 |

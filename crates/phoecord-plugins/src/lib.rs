@@ -75,6 +75,7 @@ pub mod no_profile_themes;
 pub mod no_reply_mention;
 pub mod no_track;
 pub mod notification_volume;
+pub mod open_in_app;
 pub mod outside;
 pub mod override_forum_defaults;
 pub mod pause_invites_forever;
@@ -327,6 +328,16 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "image_zoom",
         "ru",
         include_str!("../i18n/ru/image_zoom.ftl"),
+    ),
+    (
+        "open_in_app",
+        "en",
+        include_str!("../i18n/en/open_in_app.ftl"),
+    ),
+    (
+        "open_in_app",
+        "ru",
+        include_str!("../i18n/ru/open_in_app.ftl"),
     ),
     (
         "direct_file_download",
@@ -1094,6 +1105,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(reverse_image_search::ReverseImageSearch::new()),
         Box::new(image_zoom::ImageZoom::new()),
         Box::new(better_role_context::BetterRoleContext::new()),
+        Box::new(open_in_app::OpenInApp::new()),
         Box::new(direct_file_download::DirectFileDownload::new()),
         Box::new(always_animate::AlwaysAnimate::new()),
         Box::new(permissions_viewer::PermissionsViewer::with_model(
