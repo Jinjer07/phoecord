@@ -21,17 +21,22 @@ const PLUGIN_ID: &str = "better_gif_alt_text";
 const WORDS: usize = 20;
 const CHARS: usize = 300;
 
+fn hex(c: u8) -> Option<u8> {
+    (c as char).to_digit(16).map(|d| d as u8)
+}
+
 /// `text` with its `%XX` escapes decoded, as `decodeURI` does; unchanged when they are not UTF-8.
 fn decode(text: &str) -> String {
     let b = text.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
+        // Bytes, not `&text[..]`: a `%` before a multi-byte character must not split it.
         if b[i] == b'%'
-            && i + 2 < b.len()
-            && let Ok(n) = u8::from_str_radix(&text[i + 1..i + 3], 16)
+            && let Some(&[hi, lo]) = b.get(i + 1..i + 3)
+            && let (Some(hi), Some(lo)) = (hex(hi), hex(lo))
         {
-            out.push(n);
+            out.push(hi << 4 | lo);
             i += 3;
         } else {
             out.push(b[i]);
@@ -259,5 +264,13 @@ mod tests {
             method: "GET",
             route: "/channels/1/messages?before=5"
         }));
+    }
+
+    #[test]
+    fn a_percent_before_a_multi_byte_character_or_at_the_end_is_safe() {
+        assert_eq!(decode("%aé"), "%aé");
+        assert_eq!(decode("a%20"), "a ");
+        assert_eq!(decode("%"), "%");
+        assert_eq!(decode("%+1"), "%+1");
     }
 }
