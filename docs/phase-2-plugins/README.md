@@ -6,7 +6,7 @@ The plugin work of Phase 2 that has no existing code to port: on-screen parts of
 
 ## Status
 
-07.12.2026. 25 tasks for v1.0 (P.1–P.25), assigned (ruling 2026-12-07); 54 tasks after v1.0 (P.26–P.79, from stage 3.2, the `1.x` plugins), not assigned yet. None started.
+07.12.2026. 25 tasks aimed at v1.0 (P.1–P.25), assigned (ruling 2026-12-07); the v1.0 release does not wait for them: each ships in the next release after it lands (ruling 2026-12-07); 54 tasks after v1.0 (P.26–P.79, from stage 3.2, the `1.x` plugins), not assigned yet. None started.
 
 ## Who does what
 
