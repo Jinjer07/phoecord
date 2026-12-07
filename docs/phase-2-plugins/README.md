@@ -6,7 +6,7 @@ The plugin work of Phase 2 that has no existing code to port: on-screen parts of
 
 ## Status
 
-07.12.2026. 25 tasks aimed at v1.0 (P.1–P.25), assigned (ruling 2026-12-07); the v1.0 release does not wait for them: each ships in the next release after it lands (ruling 2026-12-07); 54 tasks after v1.0 (P.26–P.79, from stage 3.2, the `1.x` plugins), not assigned yet. None started.
+07.12.2026. 25 tasks aimed at v1.0 (P.1–P.25), assigned (ruling 2026-12-07), and three more from 2.4.27 (P.80–P.82, not assigned); the v1.0 release does not wait for them: each ships in the next release after it lands (ruling 2026-12-07); 54 tasks after v1.0 (P.26–P.79, from stage 3.2, the `1.x` plugins), not assigned yet. None started.
 
 ## Who does what
 
@@ -55,6 +55,9 @@ Every task here is independent: no task waits on another task, on another develo
 | **P.23** | BetterSessions | the names, badge and icons in the sessions list (alerts and `/phoecord sessions` are done) | settings | ctyzc | v1.0 | PLUGINS.md | ⏳ |
 | **P.24** | VcNarrator | speech (TTS) and the test button (the notifications are done) | voice | buslan | v1.0 | PLUGINS.md | ⏳ |
 | **P.25** | CallTimer | the hover card on a voice user (the timer is done) | voice | buslan | v1.0 | PLUGINS.md | ⏳ |
+| **P.80** | TypingIndicator | the icon or dots in the channel list while someone types (the data and `/phoecord typing` are done); needs a GPUI decoration on the channel row | channel list | — | v1.0 | 2.4.27 | ⏳ |
+| **P.81** | MemberCount | the online and total counts in the server tooltip and lists (the data and `/phoecord members` are done); needs a GPUI tooltip layer | server rail tooltip, member list | — | v1.0 | 2.4.27 | ⏳ |
+| **P.82** | UserVoiceShow | the voice icon in the DM list and the profile popout (the member list icon is done, 2.4.27) | DM list, profile popout | — | v1.0 | 2.4.27 | ⏳ |
 | **P.26** | AddAttachments | everything | chat input, message rows, reactions, pickers | — | 1.x | 3.2.1 | ⏳ |
 | **P.27** | BetterGifPicker | everything | chat input, message rows, reactions, pickers | — | 1.x | 3.2.1 | ⏳ |
 | **P.28** | BetterUploadButton | everything | chat input, message rows, reactions, pickers | — | 1.x | 3.2.1 | ⏳ |
