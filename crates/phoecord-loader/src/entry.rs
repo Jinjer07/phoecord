@@ -1797,8 +1797,11 @@ fn install_picture_hook(
                 filled.refused
             ));
         }
-        // USRBG and Decor fill the model later, from their databases.
-        if model.is_empty() && !cdn::plugins_on(&cfg) {
+        // USRBG and Decor fill the model later, from their databases. AlwaysAnimate (P.46)
+        // needs the hook without any picture to swap.
+        let animate = cfg.is_enabled(cdn::ANIMATE_PLUGIN);
+        let swap = !model.is_empty() || cdn::plugins_on(&cfg);
+        if !swap && !animate {
             log.log(&format!("{}: off (no pictures to show)", cdn::ID));
             return false;
         }
@@ -1829,12 +1832,13 @@ fn install_picture_hook(
         if !cdn::attach(shims, model.clone(), hook_log) {
             return false;
         }
+        cdn::set_modes(animate, swap);
         let Ok(mut set) = crate::hook::global().lock() else {
             log.log(&format!("{}: off (hook set poisoned)", cdn::ID));
             return false;
         };
         let mut on = Vec::new();
-        for builder in cdn::Builder::ALL {
+        for builder in cdn::builders(swap, animate) {
             let name = builder.name();
             let prepared = match builder.locate(&scan) {
                 // SAFETY: `attach` has the client's allocator; the target is the unique match
@@ -1857,7 +1861,9 @@ fn install_picture_hook(
                 log.log(&format!("{}: hooked ({})", cdn::ID, names.join(", ")));
                 // Each kind on its own: a plugin whose builder missed must not edit the client's
                 // data for a picture nobody swaps.
-                cdn::mark_hooked(&model, &on);
+                if swap {
+                    cdn::mark_hooked(&model, &on);
+                }
                 true
             }
             Err(e) => {

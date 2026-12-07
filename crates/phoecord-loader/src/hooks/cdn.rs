@@ -1,5 +1,5 @@
 //! The picture URL hook (task 2.3.8): another picture for a user's banner and for an avatar
-//! decoration.
+//! decoration; and (P.46, AlwaysAnimate) animated avatars, banners and group chat icons.
 //!
 //! Phoenix builds a picture's URL with one function per kind of asset. Two are detoured. Each
 //! detour calls the original with the same arguments and then, if
@@ -16,6 +16,18 @@
 //! | avatar decoration | `out, media_config, asset_ptr, asset_len, options` |
 //!
 //! Open: whether the client asks for the banner of a user who has none (2.5.1).
+//!
+//! **AlwaysAnimate (P.46).** The avatar, user banner and channel icon builders take an options
+//! record (`+0` size, `+4` scale, `+8` a byte: animation allowed, so an animated hash gives a
+//! `.gif`; read statically, private recon notes, 2.3.8). With the `always_animate` plugin on at
+//! start, their detours pass the original a copy of that record with `+8` set, so the client asks
+//! for the animated picture everywhere, not only on hover. The client's own record is never
+//! written. Not run on Phoenix (2.5.1).
+//!
+//! | Builder | Arguments |
+//! |:---|:---|
+//! | avatar | `out, media_config, user_id, hash_ptr, hash_len, discriminator_ptr, discriminator_len, options` |
+//! | channel icon | `out, media_config, channel_id, hash_ptr, hash_len, options` |
 //!
 //! The USRBG and Decor plugins (task 3.2.7) fill the overrides from their databases while the
 //! client runs, so the hook is installed when either is on at start, even with nothing to show
@@ -46,16 +58,24 @@ const MAX_ASSET: usize = 256;
 pub enum Builder {
     UserBanner,
     Decoration,
+    /// For AlwaysAnimate only (P.46).
+    Avatar,
+    /// For AlwaysAnimate only (P.46).
+    ChannelIcon,
 }
 
 impl Builder {
+    /// The builders that swap pictures (USRBG, Decor, the config's table).
     pub const ALL: [Builder; 2] = [Builder::UserBanner, Builder::Decoration];
+    /// The builders AlwaysAnimate needs.
+    pub const ANIMATE: [Builder; 3] = [Builder::Avatar, Builder::UserBanner, Builder::ChannelIcon];
 
-    /// The kind of picture this builder makes.
-    pub fn picture(self) -> Picture {
+    /// The kind of picture this builder swaps; `None` for the ones only AlwaysAnimate detours.
+    pub fn picture(self) -> Option<Picture> {
         match self {
-            Builder::UserBanner => Picture::Banner,
-            Builder::Decoration => Picture::Decoration,
+            Builder::UserBanner => Some(Picture::Banner),
+            Builder::Decoration => Some(Picture::Decoration),
+            Builder::Avatar | Builder::ChannelIcon => None,
         }
     }
 
@@ -63,6 +83,8 @@ impl Builder {
         match self {
             Builder::UserBanner => "user banner",
             Builder::Decoration => "avatar decoration",
+            Builder::Avatar => "avatar",
+            Builder::ChannelIcon => "channel icon",
         }
     }
 
@@ -71,9 +93,43 @@ impl Builder {
         let builds = match self {
             Builder::UserBanner => PictureUrl::UserBanner,
             Builder::Decoration => PictureUrl::DecorationPreset,
+            Builder::Avatar => PictureUrl::Avatar,
+            Builder::ChannelIcon => PictureUrl::ChannelIcon,
         };
         scan.picture_url(builds).map(|found| found.rva)
     }
+}
+
+/// The AlwaysAnimate plugin (P.46), which installs the hook on its own.
+pub const ANIMATE_PLUGIN: &str = "always_animate";
+
+/// The size of a builder's options record read and copied (`+0` u32, `+4` f32, `+8`, `+9`
+/// bytes, padded to 4).
+pub const OPTIONS: usize = 12;
+/// The byte of the options record that allows an animated picture.
+pub const ANIMATE_AT: usize = 8;
+
+/// A copy of the options record `options` with animation allowed.
+pub fn animated(mut options: [u8; OPTIONS]) -> [u8; OPTIONS] {
+    options[ANIMATE_AT] = 1;
+    options
+}
+
+/// The builders to detour for `cfg`: the swapping ones when a picture may be swapped, the
+/// AlwaysAnimate ones when it is on; each once.
+pub fn builders(swap: bool, animate: bool) -> Vec<Builder> {
+    let mut out: Vec<Builder> = Vec::new();
+    let wanted = swap
+        .then_some(Builder::ALL.as_slice())
+        .into_iter()
+        .chain(animate.then_some(Builder::ANIMATE.as_slice()))
+        .flatten();
+    for b in wanted {
+        if !out.contains(b) {
+            out.push(*b);
+        }
+    }
+    out
 }
 
 /// The built-in plugins that fill the overrides (task 3.2.7).
@@ -84,9 +140,9 @@ pub fn plugins_on(cfg: &Config) -> bool {
     PLUGINS.iter().any(|id| cfg.is_enabled(id))
 }
 
-/// Whether the user switched the hook on, or a plugin that fills it.
+/// Whether the user switched the hook on, or a plugin that fills it, or AlwaysAnimate.
 pub fn wanted(cfg: &Config) -> bool {
-    cfg.is_enabled(ID) || plugins_on(cfg)
+    cfg.is_enabled(ID) || plugins_on(cfg) || cfg.is_enabled(ANIMATE_PLUGIN)
 }
 
 /// How many of the configured pictures were taken.
@@ -130,10 +186,10 @@ pub fn fill(cfg: &Config, model: &PictureOverrides) -> Filled {
     filled
 }
 
-/// Marks hooked the kind of each builder whose detour is in, and only those.
+/// Marks hooked the kind of each swapping builder whose detour is in, and only those.
 pub fn mark_hooked(model: &PictureOverrides, on: &[Builder]) {
-    for builder in on {
-        model.mark_hooked(builder.picture());
+    for picture in on.iter().filter_map(|b| b.picture()) {
+        model.mark_hooked(picture);
     }
 }
 
@@ -150,12 +206,13 @@ pub fn read_asset(mem: &dyn Memory, ptr: usize, len: usize) -> Option<String> {
 }
 
 #[cfg(all(windows, target_arch = "x86_64"))]
-pub use install::{attach, prepare};
+pub use install::{attach, prepare, set_modes};
 
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod install {
-    use super::{Builder, read_asset};
+    use super::{Builder, OPTIONS, animated, read_asset};
     use crate::hook::{HookError, HookSet};
+    use crate::hooks::abi::Memory;
     use crate::hooks::detour::ProcessMemory;
     use crate::hooks::gateway_send::{put_string, read_frame};
     use crate::hooks::guard::{Breaker, LogFn};
@@ -174,7 +231,13 @@ mod install {
     static STATE: OnceLock<State> = OnceLock::new();
     static BANNER: AtomicUsize = AtomicUsize::new(0);
     static DECORATION: AtomicUsize = AtomicUsize::new(0);
+    static AVATAR: AtomicUsize = AtomicUsize::new(0);
+    static CHANNEL_ICON: AtomicUsize = AtomicUsize::new(0);
     static REFUSED: AtomicBool = AtomicBool::new(false);
+    /// Whether AlwaysAnimate is on (set once, before the hooks are installed).
+    static ANIMATE: AtomicBool = AtomicBool::new(false);
+    /// Whether the banner detour swaps pictures (USRBG, Decor, the table).
+    static SWAP: AtomicBool = AtomicBool::new(true);
 
     type BannerFn = unsafe extern "C-unwind" fn(
         *mut usize,
@@ -192,6 +255,38 @@ mod install {
         usize,
         *const u8,
     ) -> *mut usize;
+
+    type AvatarFn = unsafe extern "C-unwind" fn(
+        *mut usize,
+        *const u8,
+        u64,
+        *const u8,
+        usize,
+        *const u8,
+        usize,
+        *const u8,
+    ) -> *mut usize;
+
+    /// Sets what the detours do besides swapping: AlwaysAnimate (`animate`), and whether the
+    /// banner's picture may be swapped at all (`swap`). Call before the set is installed.
+    pub fn set_modes(animate: bool, swap: bool) {
+        ANIMATE.store(animate, Ordering::Release);
+        SWAP.store(swap, Ordering::Release);
+    }
+
+    /// `options` itself, or, with AlwaysAnimate on, a copy of it in `copy` with animation
+    /// allowed. The client's record is only read.
+    fn options_for(options: *const u8, copy: &mut [u8; OPTIONS]) -> *const u8 {
+        if options.is_null() || !ANIMATE.load(Ordering::Acquire) {
+            return options;
+        }
+        let mut read = [0u8; OPTIONS];
+        if !ProcessMemory.read(options as usize, &mut read) {
+            return options;
+        }
+        *copy = animated(read);
+        copy.as_ptr()
+    }
 
     /// Gives the detours what they need. The first call wins; returns whether this was it.
     pub fn attach(allocator: (usize, usize), model: Arc<PictureOverrides>, log: LogFn) -> bool {
@@ -219,6 +314,8 @@ mod install {
         let (detour, original) = match builder {
             Builder::UserBanner => (user_banner as BannerFn as *const (), &BANNER),
             Builder::Decoration => (decoration as DecorationFn as *const (), &DECORATION),
+            Builder::Avatar => (avatar as AvatarFn as *const (), &AVATAR),
+            Builder::ChannelIcon => (channel_icon as BannerFn as *const (), &CHANNEL_ICON),
         };
         if original.load(Ordering::Acquire) != 0 {
             return Err(HookError::Detour(format!(
@@ -242,14 +339,65 @@ mod install {
         hash_len: usize,
         options: *const u8,
     ) -> *mut usize {
+        let mut copy = [0u8; OPTIONS];
+        let options = options_for(options, &mut copy);
         // SAFETY: the trampoline of the function this detour covers, stored before the detour
-        // was enabled; the arguments are the client's own.
+        // was enabled; the arguments are the client's own, `options` or a copy of its record
+        // that lives through the call.
         let returned = unsafe {
             let original: BannerFn = std::mem::transmute(BANNER.load(Ordering::Acquire));
             original(out, config, user, hash, hash_len, options)
         };
-        replace(out as usize, |model| model.banner(user));
+        if SWAP.load(Ordering::Acquire) {
+            replace(out as usize, |model| model.banner(user));
+        }
         returned
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    unsafe extern "C-unwind" fn avatar(
+        out: *mut usize,
+        config: *const u8,
+        user: u64,
+        hash: *const u8,
+        hash_len: usize,
+        discriminator: *const u8,
+        discriminator_len: usize,
+        options: *const u8,
+    ) -> *mut usize {
+        let mut copy = [0u8; OPTIONS];
+        let options = options_for(options, &mut copy);
+        // SAFETY: as in `user_banner`.
+        unsafe {
+            let original: AvatarFn = std::mem::transmute(AVATAR.load(Ordering::Acquire));
+            original(
+                out,
+                config,
+                user,
+                hash,
+                hash_len,
+                discriminator,
+                discriminator_len,
+                options,
+            )
+        }
+    }
+
+    unsafe extern "C-unwind" fn channel_icon(
+        out: *mut usize,
+        config: *const u8,
+        channel: u64,
+        hash: *const u8,
+        hash_len: usize,
+        options: *const u8,
+    ) -> *mut usize {
+        let mut copy = [0u8; OPTIONS];
+        let options = options_for(options, &mut copy);
+        // SAFETY: as in `user_banner`.
+        unsafe {
+            let original: BannerFn = std::mem::transmute(CHANNEL_ICON.load(Ordering::Acquire));
+            original(out, config, channel, hash, hash_len, options)
+        }
     }
 
     unsafe extern "C-unwind" fn decoration(
@@ -535,6 +683,39 @@ mod tests {
         let model = PictureOverrides::default();
         assert_eq!(fill(&cfg, &model), Filled::default());
         assert_eq!(model.banner(7), None);
+    }
+
+    #[test]
+    fn always_animate_sets_one_byte_of_a_copy_and_adds_its_builders() {
+        let record = [0x50, 0, 0, 0, 0, 0, 0x80, 0x3f, 0, 1, 0, 0];
+        let copy = animated(record);
+        assert_eq!(copy[ANIMATE_AT], 1);
+        assert_eq!(copy[..ANIMATE_AT], record[..ANIMATE_AT]);
+        assert_eq!(copy[ANIMATE_AT + 1..], record[ANIMATE_AT + 1..]);
+        assert_eq!(builders(true, false), Builder::ALL);
+        assert_eq!(
+            builders(false, true),
+            [Builder::Avatar, Builder::UserBanner, Builder::ChannelIcon]
+        );
+        assert_eq!(
+            builders(true, true),
+            [
+                Builder::UserBanner,
+                Builder::Decoration,
+                Builder::Avatar,
+                Builder::ChannelIcon
+            ]
+        );
+        assert!(builders(false, false).is_empty());
+        assert!(wanted(&config(
+            "[plugins.always_animate]\nenabled = true\n"
+        )));
+        assert!(!wanted(&config(
+            "[plugins.always_animate]\nenabled = false\n"
+        )));
+        let model = PictureOverrides::default();
+        mark_hooked(&model, &[Builder::Avatar, Builder::ChannelIcon]);
+        assert!(!model.hooked(Picture::Banner));
     }
 
     #[test]

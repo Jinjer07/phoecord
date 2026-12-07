@@ -146,6 +146,7 @@ plugin-desc-copy_user_urls = "Copy User URL" in a user's context menu
 plugin-desc-reverse_image_search = Search a message's image with a reverse image search engine
 plugin-desc-image_zoom = Zoom an image of a message in a window (+ / − / reset)
 plugin-desc-better_role_context = Copy a role's colour or id and view its icon (no role menu on Phoenix yet)
+plugin-desc-always_animate = Animated avatars, banners and group chat icons without a hover (restart needed)
 plugin-desc-permissions_viewer = What users, channels and roles are allowed to do
 plugin-desc-unsuppress_embeds = Show the embeds of a message again, or hide them
 plugin-desc-music_rich_presence = Rich Presence for what you scrobble to Last.fm or ListenBrainz

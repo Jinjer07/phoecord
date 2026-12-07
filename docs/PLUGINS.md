@@ -37,7 +37,7 @@ The 29 🎨 plugins of v1.0 (RoleColorEverywhere moved to 1.x, 3.2.3, ruling 202
 |:---|:---|:---|:---|:---|
 | AccountPanelServerProfile | Right-click the account panel to open your server profile | 🎨 UI | 1.x | 3.2.4 |
 | AddAttachments | Add attachments while editing a message | 🎨 UI | 1.x | 3.2.1 |
-| AlwaysAnimate | Animate everything that can be animated | 🎨 UI | 1.x | 3.2.2 |
+| AlwaysAnimate | Animate everything that can be animated | 🎨 UI | 1.x | partial: P.46 (`always_animate`): with the plugin on at start, the picture URL hook (2.3.8) hands the client's avatar, user banner and group chat icon builders a copy of their options record with animation allowed (`+8`), so an animated avatar, banner or group icon is asked for as a `.gif` everywhere, not only on hover; the client's own record is never written; restart needed; signatures `picture_url_avatar`, `picture_url_user_banner`, `picture_url_channel_icon` (both builds); not run on Phoenix (2.5.1) / not ported: server icons and banners (their builders take a size and a flag whose meaning is not read yet), status emojis, gradient role colours and nameplates (no hook on them yet) |
 | AlwaysExpandRoles | Expand the role list in profile popouts | 🎨 UI | 1.x | done (3.2.3, #333): `always_expand_roles`, two client patches, found on 0.1.0.2498; not run on Phoenix |
 | AlwaysTrust | Skip untrusted-domain and suspicious-file warnings | 🎨 UI | v1.0 | done: 2.3.20: hooks written (`[plugins.always_trust]`), off by default, signatures for 0.1.0.2208, not checked live |
 | AnonymiseFileNames | Anonymise uploaded file names | 🌐 Network | v1.0 | done (cloud uploads; the per-file toggle button is Phase 2) |
