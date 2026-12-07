@@ -545,10 +545,10 @@ mod tests {
         let due = unsafe { ((data + 8) as *const u32).read() };
         assert!(!has_come(now_ms(), due));
         // A frame passes: nothing is rendered, the box is on the list again with the same time.
-        let before = NOTIFIED.lock().unwrap().len();
+        // (Other tests notify in parallel: look for this test's own entry, not at the count.)
         // SAFETY: the vtable PhoeCord wrote, with the box the stand-in made.
         unsafe { (DELAY_VTABLE.call_once)(data, w, 0xA77) };
-        assert_eq!(NOTIFIED.lock().unwrap().len(), before);
+        assert!(!NOTIFIED.lock().unwrap().contains(&(0xA77, 77, 4)));
         assert_eq!(list.len, 2);
         let [again, vtable] = items[1];
         assert_eq!(vtable, (&raw const DELAY_VTABLE) as usize);
