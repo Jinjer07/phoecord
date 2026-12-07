@@ -6,14 +6,14 @@ The plugin work of Phase 2 that has no existing code to port: on-screen parts of
 
 ## Status
 
-07.12.2026. 25 tasks aimed at v1.0 (P.1–P.25), assigned (ruling 2026-12-07), and three more from 2.4.27 (P.80–P.82, not assigned); the v1.0 release does not wait for them: each ships in the next release after it lands (ruling 2026-12-07); 54 tasks after v1.0 (P.26–P.79, from stage 3.2, the `1.x` plugins), not assigned yet. None started.
+07.12.2026. 25 tasks aimed at v1.0 (P.1–P.25), assigned (ruling 2026-12-07), and three more from 2.4.27 (P.80–P.82, buslan); the v1.0 release does not wait for them: each ships in the next release after it lands (ruling 2026-12-07); 54 tasks after v1.0 (P.26–P.79, from stage 3.2, the `1.x` plugins), not assigned yet. None started.
 
 ## Who does what
 
 | | ken | meeeooooowwwwwww | matvee | jinjer | ctyzc | buslan |
 |:--|:--|:--|:--|:--|:--|:--|
-| Area | profile, Friends | message rows, chat input, rail and DM list | code-block colours, pickers, uploads | media | menus, windows, settings pages | voice |
-| Tasks | P.1, P.2, P.3, P.4 | P.5, P.6, P.7, P.8, P.10, P.14 | P.9, P.11, P.12, P.13 | P.15, P.16 | P.17, P.18, P.19, P.20, P.21, P.22, P.23 | P.24, P.25 |
+| Area | profile, Friends | message rows, chat input, rail and DM list | code-block colours, pickers, uploads | media | menus, windows, settings pages | voice; channel list, tooltips, voice icons |
+| Tasks | P.1, P.2, P.3, P.4 | P.5, P.6, P.7, P.8, P.10, P.14 | P.9, P.11, P.12, P.13 | P.15, P.16 | P.17, P.18, P.19, P.20, P.21, P.22, P.23 | P.24, P.25, P.80, P.81, P.82 |
 
 Every developer does the RE for his own tasks in his own Ghidra (rulings 2026-11-29, 2026-11-30, 2026-12-03, 2026-12-05; ctyzc since 2026-12-07), with write access to `phoecord-recon`.
 
@@ -55,9 +55,9 @@ Every task here is independent: no task waits on another task, on another develo
 | **P.23** | BetterSessions | the names, badge and icons in the sessions list (alerts and `/phoecord sessions` are done) | settings | ctyzc | v1.0 | PLUGINS.md | ⏳ |
 | **P.24** | VcNarrator | speech (TTS) and the test button (the notifications are done) | voice | buslan | v1.0 | PLUGINS.md | ⏳ |
 | **P.25** | CallTimer | the hover card on a voice user (the timer is done) | voice | buslan | v1.0 | PLUGINS.md | ⏳ |
-| **P.80** | TypingIndicator | the icon or dots in the channel list while someone types (the data and `/phoecord typing` are done); needs a GPUI decoration on the channel row | channel list | — | v1.0 | 2.4.27 | ⏳ |
-| **P.81** | MemberCount | the online and total counts in the server tooltip and lists (the data and `/phoecord members` are done); needs a GPUI tooltip layer | server rail tooltip, member list | — | v1.0 | 2.4.27 | ⏳ |
-| **P.82** | UserVoiceShow | the voice icon in the DM list and the profile popout (the member list icon is done, 2.4.27) | DM list, profile popout | — | v1.0 | 2.4.27 | ⏳ |
+| **P.80** | TypingIndicator | the icon or dots in the channel list while someone types (the data and `/phoecord typing` are done); needs a GPUI decoration on the channel row | channel list | buslan | v1.0 | 2.4.27 | ⏳ |
+| **P.81** | MemberCount | the online and total counts in the server tooltip and lists (the data and `/phoecord members` are done); needs a GPUI tooltip layer | server rail tooltip, member list | buslan | v1.0 | 2.4.27 | ⏳ |
+| **P.82** | UserVoiceShow | the voice icon in the DM list and the profile popout (the member list icon is done, 2.4.27) | DM list, profile popout | buslan | v1.0 | 2.4.27 | ⏳ |
 | **P.26** | AddAttachments | everything | chat input, message rows, reactions, pickers | — | 1.x | 3.2.1 | ⏳ |
 | **P.27** | BetterGifPicker | everything | chat input, message rows, reactions, pickers | — | 1.x | 3.2.1 | ⏳ |
 | **P.28** | BetterUploadButton | everything | chat input, message rows, reactions, pickers | — | 1.x | 3.2.1 | ⏳ |

@@ -320,14 +320,14 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 **Left:** everything. **Where:** search, settings, the rest. **From:** 3.2.6.
 
-### P.80. TypingIndicator (owner: not assigned; v1.0)
+### P.80. TypingIndicator (owner: buslan; v1.0)
 
 **Left:** the icon or dots in the channel list while someone types (the data and `/phoecord typing` are done); needs a GPUI decoration on the channel row. **Where:** channel list. **From:** 2.4.27 (its source code needs a GPUI layer PhoeCord does not have, so it is written here).
 
-### P.81. MemberCount (owner: not assigned; v1.0)
+### P.81. MemberCount (owner: buslan; v1.0)
 
 **Left:** the online and total counts in the server tooltip and lists (the data and `/phoecord members` are done); needs a GPUI tooltip layer. **Where:** server rail tooltip, member list. **From:** 2.4.27 (its source code needs a GPUI layer PhoeCord does not have, so it is written here).
 
-### P.82. UserVoiceShow (owner: not assigned; v1.0)
+### P.82. UserVoiceShow (owner: buslan; v1.0)
 
 **Left:** the voice icon in the DM list and the profile popout (the member list icon is done, 2.4.27). **Where:** DM list, profile popout. **From:** 2.4.27 (its source code needs a GPUI layer PhoeCord does not have, so it is written here).
