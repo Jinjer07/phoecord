@@ -2,7 +2,7 @@
 //! HideAttachments).
 //!
 //! Ported from Vencord `src/plugins/hideAttachments/index.tsx` (GPL-3.0-or-later, Copyright (c)
-//! 2023 Vendicated and contributors; authors Ven, c0nnorgg). Vencord adds a button to a message's
+//! 2022 Vendicated and contributors; authors Ven, c0nnorgg). Vencord adds a button to a message's
 //! hover bar, shown when the message (or a message it forwards) has attachments, embeds, stickers
 //! or components; it toggles the message's id in a stored set, and the client then draws the
 //! message without its attachments, embeds and stickers, with "Media Hidden" in place of its
