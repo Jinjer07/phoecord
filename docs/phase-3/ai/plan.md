@@ -162,7 +162,7 @@ New task (ruling, 2026-12-06), after v1.0. The whole site (`site/`, Astro + Type
 
 **Advice and approval:** ctyzc asks **ken** (Kennurken), who has a lot of experience with this, for questions and design advice; ken also approves the references and the samples (ruling 2026-12-07).
 
-**Rules for the code:** motion follows `prefers-reduced-motion` (none, or a fade only); no heavy runtime (CSS and small scripts first; a library only if the spec names it and the owner approves it); the pages stay fast and work without JavaScript where they do now; the plugin catalogue keeps reading `docs/PLUGINS.md` (3.3.1); the existing pages, links and their English and Russian texts stay.
+**Rules for the code:** motion follows `prefers-reduced-motion` (none, or a fade only); no heavy runtime (CSS and small scripts first; a library only if the spec names it and ken approves it); the pages stay fast and work without JavaScript where they do now; the plugin catalogue keeps reading `docs/PLUGINS.md` (3.3.1); the existing pages, links and their English and Russian texts stay.
 
 **Credits:** in the same PR, after his first commit, ctyzc adds himself to the site's credits team (`site/src/lib/credits.ts`, `TEAM`: name, role and area in English and Russian, his GitHub link), as the other members are listed.
 
