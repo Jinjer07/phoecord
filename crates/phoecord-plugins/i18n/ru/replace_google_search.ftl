@@ -1,0 +1,7 @@
+menu-search-text = Найти текст
+search-text-part = Искать только эту часть (пусто: весь текст)
+search-text-close = Закрыть
+search-text-none = В этом сообщении нет текста для поиска.
+setting-custom-engine-name = Название своего поисковика
+setting-custom-engine-url = Адрес своего поисковика
+setting-replacement-engine = Сразу искать в выбранном поисковике вместо окна

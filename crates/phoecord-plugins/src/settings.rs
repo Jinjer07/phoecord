@@ -14,6 +14,7 @@ pub const KNOWN: &[&str] = &[
     "show_connections",
     "expression_manager",
     "better_role_context",
+    "replace_google_search",
     "open_in_app",
     "permissions_viewer",
     "anonymise_file_names",
@@ -1220,6 +1221,26 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 SettingKind::Number,
                 Val::Int(2),
                 "setting-wait-seconds",
+            ),
+        ],
+        "replace_google_search" => vec![
+            SettingSpec::new(
+                "customEngineName",
+                SettingKind::Text,
+                Val::Str(String::new()),
+                "setting-custom-engine-name",
+            ),
+            SettingSpec::new(
+                "customEngineURL",
+                SettingKind::Text,
+                Val::Str(String::new()),
+                "setting-custom-engine-url",
+            ),
+            SettingSpec::choice(
+                "replacementEngine",
+                crate::replace_google_search::replacement_options(),
+                Val::Str(crate::replace_google_search::OFF.into()),
+                "setting-replacement-engine",
             ),
         ],
         "open_in_app" => crate::open_in_app::RULES

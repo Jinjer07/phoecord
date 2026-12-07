@@ -90,6 +90,7 @@ pub mod quick_delete;
 pub mod quick_reply;
 pub mod read_all_notifications;
 pub mod relationship_notifier;
+pub mod replace_google_search;
 pub mod reply_timestamp;
 pub mod reverse_image_search;
 pub mod review_db;
@@ -328,6 +329,16 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "image_zoom",
         "ru",
         include_str!("../i18n/ru/image_zoom.ftl"),
+    ),
+    (
+        "replace_google_search",
+        "en",
+        include_str!("../i18n/en/replace_google_search.ftl"),
+    ),
+    (
+        "replace_google_search",
+        "ru",
+        include_str!("../i18n/ru/replace_google_search.ftl"),
     ),
     (
         "open_in_app",
@@ -1105,6 +1116,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(reverse_image_search::ReverseImageSearch::new()),
         Box::new(image_zoom::ImageZoom::new()),
         Box::new(better_role_context::BetterRoleContext::new()),
+        Box::new(replace_google_search::ReplaceGoogleSearch::new()),
         Box::new(open_in_app::OpenInApp::new()),
         Box::new(direct_file_download::DirectFileDownload::new()),
         Box::new(always_animate::AlwaysAnimate::new()),
