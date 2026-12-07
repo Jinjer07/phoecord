@@ -50,6 +50,7 @@ pub mod gif_names;
 pub mod gif_provider_switcher;
 pub mod global_badges;
 pub mod hide_composer_buttons;
+pub mod hide_media;
 mod history;
 pub mod i_love_spam;
 pub mod ignore_activities;
@@ -330,6 +331,16 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "image_zoom",
         "ru",
         include_str!("../i18n/ru/image_zoom.ftl"),
+    ),
+    (
+        "hide_media",
+        "en",
+        include_str!("../i18n/en/hide_media.ftl"),
+    ),
+    (
+        "hide_media",
+        "ru",
+        include_str!("../i18n/ru/hide_media.ftl"),
     ),
     (
         "replace_google_search",
@@ -1117,6 +1128,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(reverse_image_search::ReverseImageSearch::new()),
         Box::new(image_zoom::ImageZoom::new()),
         Box::new(better_role_context::BetterRoleContext::new()),
+        Box::new(hide_media::HideMedia::new()),
         Box::new(better_gif_alt_text::BetterGifAltText::new()),
         Box::new(replace_google_search::ReplaceGoogleSearch::new()),
         Box::new(open_in_app::OpenInApp::new()),

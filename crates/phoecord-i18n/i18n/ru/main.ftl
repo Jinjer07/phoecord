@@ -151,6 +151,7 @@ plugin-desc-copy_user_urls = «Копировать ссылку на польз
 plugin-desc-reverse_image_search = Поиск изображения из сообщения в поисковиках по картинкам
 plugin-desc-image_zoom = Увеличение изображения из сообщения в окне (+ / − / сброс)
 plugin-desc-better_role_context = Копирование цвета и ID роли, просмотр её значка (в Phoenix пока нет меню ролей)
+plugin-desc-hide_media = Скрытие вложений и встраиваний сообщения из его меню
 plugin-desc-better_gif_alt_text = Альт-текст GIF-вложений из имени файла
 plugin-desc-replace_google_search = Поиск текста сообщения в выбранном поисковике
 plugin-desc-open_in_app = Открытие ссылок Spotify, Steam, Epic Games, Tidal и Apple Music из сообщения в их приложениях

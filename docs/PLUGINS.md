@@ -92,7 +92,7 @@ The 29 🎨 plugins of v1.0 (RoleColorEverywhere moved to 1.x, 3.2.3, ruling 202
 | GifProviderSwitcher | Tenor or Giphy for GIF search | 🌐 Network | v1.0 | done: `gif_provider_switcher` (setting `provider`; the selector in the picker and `/tenor` are Phase 2 UI); unverified on a live client |
 | GifNames | Name your GIFs so :name: in a message sends them (not a Vencord plugin) | 🌐 data | 1.x | 2.4.27 (library page and autocomplete not ported) |
 | GreetStickerPicker | Pick any greet sticker | 🎨 UI | 1.x | 3.2.1 |
-| HideMedia | Hide attachments and embeds per message | 🎨 UI | 1.x | 3.2.2 |
+| HideMedia | Hide attachments and embeds per message | 🎨 UI | 1.x | ✅ P.51 (`hide_media`): "Hide or Show Media" in the message menu flips the message in the plugin's store (kept across restarts) and sends the client the message again without its attachments, embeds, stickers and components (or with them back); every later `MESSAGE_CREATE`, `MESSAGE_UPDATE` and history page of a hidden message comes without them, forwarded messages included. Not ported: the "Media Hidden" label (no row hook for it; in the text it would be saved by an edit) and a hover button (the entry is in the menu, on every message, and says when there is nothing to hide); the live run is 2.5.1 |
 | IgnoreActivities | Hide chosen activities from your status | 🌐 Network | v1.0 | done — `/phoecord activities`, `/phoecord ignoreactivity` |
 | iLoveSpam | Show messages from likely spammers | 🌐 Network | v1.0 | done |
 | ImageFilename | Image file name on hover | 🎨 UI | 1.x | 3.2.2 |
