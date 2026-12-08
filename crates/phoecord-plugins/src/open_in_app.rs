@@ -13,7 +13,8 @@
 //! App": it asks Discord for the message and opens the first of its links (in its text, then its
 //! embeds) that an app takes, after following a short link (`HEAD`, the `location` header, at most
 //! five hops, through `Host::fetch_with` to the two short link hosts only). The app's link is opened
-//! by the loader, which takes these five schemes besides `https`. Unlike Vencord, a Spotify link's
+//! by the loader's app opener (`outside::open_app`), which takes these five schemes only; the
+//! opener every other plugin shares keeps to `https`. Unlike Vencord, a Spotify link's
 //! query (`?si=…`) is not carried into the app's link. Not ported: a plain click on a link (no hook
 //! on Phoenix's link opening yet) and the profile's linked accounts (the loader opens those itself,
 //! outside the plugin chain).
@@ -223,7 +224,7 @@ impl OpenInApp {
                 link
             };
             if let Some(app) = app_link(&link, enabled) {
-                let body = if outside::open(&app) {
+                let body = if outside::open_app(&app) {
                     host.t("open-in-app-opened", &[])
                 } else {
                     app

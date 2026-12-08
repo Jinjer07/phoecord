@@ -186,24 +186,40 @@ impl KitShared {
 /// The click keys of the profile: past the message rows'.
 pub const PROFILE_KEYS: usize = crate::hooks::click::ROUTED_KEYS + (1 << 20);
 
-/// Whether [`open_url`] opens `url`: an `https` link, or an app's link of one of OpenInApp's
-/// schemes (P.54: `spotify:`, `steam:`, `com.epicgames.launcher:`, `tidal:`, `itunes:`), without
-/// spaces or control characters.
-pub fn may_open(url: &str) -> bool {
-    let scheme = url.starts_with("https://")
-        || phoecord_plugins::open_in_app::APP_SCHEMES
-            .iter()
-            .any(|s| url.len() > s.len() && url[..s.len()].eq_ignore_ascii_case(s));
-    scheme && !url.chars().any(|c| c.is_control() || c == ' ')
+/// Whether `url` has no spaces or control characters.
+fn plain(url: &str) -> bool {
+    !url.chars().any(|c| c.is_control() || c == ' ')
 }
 
-/// Opens `url` in the default browser, or an app's link in its app: what [`may_open`] lets
-/// through only (a picture of Discord's CDN, as ViewIcons gives them, a page, an app's link).
-/// `false` when refused.
+/// Whether [`open_url`] opens `url`: an `https` link without spaces or control characters.
+pub fn may_open(url: &str) -> bool {
+    url.starts_with("https://") && plain(url)
+}
+
+/// Whether [`open_app_url`] opens `url`: an app's link of one of OpenInApp's schemes (P.54:
+/// `spotify:`, `steam:`, `com.epicgames.launcher:`, `tidal:`, `itunes:`), without spaces or
+/// control characters.
+pub fn may_open_app(url: &str) -> bool {
+    phoecord_plugins::open_in_app::APP_SCHEMES
+        .iter()
+        .any(|s| url.len() > s.len() && url[..s.len()].eq_ignore_ascii_case(s))
+        && plain(url)
+}
+
+/// Opens `url` in the default browser: what [`may_open`] lets through only (a picture of
+/// Discord's CDN, as ViewIcons gives them, a page). `false` when refused.
 pub fn open_url(url: &str) -> bool {
-    if !may_open(url) {
-        return false;
-    }
+    may_open(url) && shell_open(url)
+}
+
+/// Opens an app's link in its app (OpenInApp's opener only): what [`may_open_app`] lets through
+/// only. `false` when refused.
+pub fn open_app_url(url: &str) -> bool {
+    may_open_app(url) && shell_open(url)
+}
+
+/// Hands `url` to the shell; `false` when it failed.
+fn shell_open(url: &str) -> bool {
     #[cfg(windows)]
     {
         use windows_sys::Win32::UI::Shell::ShellExecuteW;
@@ -225,6 +241,7 @@ pub fn open_url(url: &str) -> bool {
     }
     #[cfg(not(windows))]
     {
+        let _ = url;
         false
     }
 }
@@ -646,18 +663,21 @@ mod tests {
     }
 
     #[test]
-    fn https_and_the_apps_schemes_open_nothing_else() {
+    fn the_shared_opener_takes_https_and_the_app_opener_the_apps_schemes() {
         assert!(may_open("https://cdn.discordapp.com/a.png"));
-        assert!(may_open("spotify://track/1"));
-        assert!(may_open(
-            "steam://openurl/https://store.steampowered.com/app/1"
-        ));
-        assert!(may_open("com.epicgames.launcher://store/p/x"));
-        assert!(may_open("ITUNES://music.apple.com/us/album/a"));
+        assert!(!may_open("spotify://track/1"));
         assert!(!may_open("http://example.com"));
         assert!(!may_open("file:///C:/Windows/system32/calc.exe"));
-        assert!(!may_open("spotify:"));
-        assert!(!may_open("steam://open url"));
-        assert!(!may_open("javascript:alert(1)"));
+        assert!(!may_open("https://a b"));
+        assert!(may_open_app("spotify://track/1"));
+        assert!(may_open_app(
+            "steam://openurl/https://store.steampowered.com/app/1"
+        ));
+        assert!(may_open_app("com.epicgames.launcher://store/p/x"));
+        assert!(may_open_app("ITUNES://music.apple.com/us/album/a"));
+        assert!(!may_open_app("https://open.spotify.com/track/1"));
+        assert!(!may_open_app("spotify:"));
+        assert!(!may_open_app("steam://open url"));
+        assert!(!may_open_app("javascript:alert(1)"));
     }
 }
