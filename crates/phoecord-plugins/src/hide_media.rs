@@ -193,21 +193,25 @@ impl HideMedia {
             host.notify(&title, &body);
             return;
         };
+        // Checked before the store is touched: hiding a message without media must not evict
+        // the oldest id from a full store.
+        let media = has_media(&message);
         let hidden = self.with_hidden(host, |s| {
-            if !s.remove(id) {
+            if s.remove(id) {
+                Some(false)
+            } else if media {
                 s.insert(id);
-                true
+                Some(true)
             } else {
-                false
+                None
             }
         });
-        if hidden && !has_media(&message) {
-            // Nothing to hide (Vencord shows no button): leave the store as it was.
-            self.with_hidden(host, |s| s.remove(id));
+        let Some(hidden) = hidden else {
+            // Nothing to hide (Vencord shows no button): the store is left as it was.
             let body = host.t("hide-media-no-media", &[]);
             host.notify(&title, &body);
             return;
-        }
+        };
         let ids = self.with_hidden(host, |s| s.stored());
         host.kv_set(KEY, ids);
         if hidden {
@@ -438,6 +442,22 @@ mod tests {
         h.insert(5);
         assert_eq!(h.order.back(), Some(&5));
         assert_eq!(h.set.len(), MAX_HIDDEN);
+    }
+
+    #[test]
+    fn a_message_without_media_leaves_a_full_store_as_it_was() {
+        let p = HideMedia::new();
+        let mut host = host_with(r#"{"id":"20","content":"text"}"#);
+        let full: Vec<Val> = (1000..1000 + MAX_HIDDEN as u64)
+            .map(|i| Val::Str(i.to_string()))
+            .collect();
+        host.kv.insert(KEY.into(), Val::List(full));
+        click(&p, &mut host);
+        assert_eq!(host.notes[0].1, "This message has no media to hide.");
+        p.with_hidden(&host, |s| {
+            assert_eq!(s.set.len(), MAX_HIDDEN);
+            assert!(s.contains(1000) && !s.contains(ID));
+        });
     }
 
     #[test]
