@@ -57,6 +57,8 @@ pub const AT_START: &[&str] = &[
     "permissions_viewer",
     "read_all_notifications_button",
     "server_list_indicators",
+    // Scripts of embedded pages, added when the loader starts (`hooks::frame_scripts`).
+    "better_youtube_embeds",
 ];
 
 /// Whether switching plugin `id` on or off applies only after Discord restarts.

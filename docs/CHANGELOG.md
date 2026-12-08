@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Added
+
+- P.48 BetterYouTubeEmbeds (built-in plugin `better_youtube_embeds`, off by default; settings `blockAds`, `fixBlockedEmbeds`, both on; Vencord: BetterYouTubeEmbeds): a frame script for the `/embed/` pages of `www.youtube.com` and `www.youtube-nocookie.com`. `blockAds` drops `adPlacements`, `playerAds` and `adSlots` from `/youtubei/v1/player` responses; `fixBlockedEmbeds` moves an embed the owner blocked for Discord (`EMBEDDER_IDENTITY_DENIED`, `emb_err_woyt`) to `youtube-nocookie.com`. Adapted from Vencord's plugin (GPL-3.0-or-later; authors coolelectronics, ImLvna, Ven). Restart needed (the loader reads frame scripts at start); a setting change reaches the next embed. Not run on Phoenix.
+
 ## [0.9.6] - 2026-12-08
 
 Ctrl+R keeps PhoeCord for real: Phoenix 0.1.0.2498 restarts through its own `--phoenix-relaunch` helper, which the loader now replaces with `phoecord launch` (checked live). PhoeCord's settings pages get an Apple-style look (tinted glass, rounder cards, pill buttons), a banner with PhoeCord's mascot, more settings (Discord's analytics, automatic updates, how PhoeCord connects) and a richer plugin window (tags, authors, links to phoecord.dev and the source). From buslan: VcNarrator speaks (P.24), CallTimer's hover card on a voice user (P.25), TypingIndicator on the channel list (P.80) and UserVoiceShow on the DM list and the profile (P.82). Most on-screen parts are not yet run live on Phoenix (task 2.5.1).

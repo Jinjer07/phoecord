@@ -82,6 +82,7 @@ pub const KNOWN: &[&str] = &[
     "no_pending_count",
     "no_animations",
     "notification_volume",
+    "better_youtube_embeds",
     "font_changer",
     "more_quick_reactions",
     "hide_composer_buttons",
@@ -1586,6 +1587,20 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 SettingKind::Text,
                 Val::Str(String::new()),
                 "setting-font-changer-mono",
+            ),
+        ],
+        "better_youtube_embeds" => vec![
+            SettingSpec::new(
+                "fixBlockedEmbeds",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-better-youtube-embeds-fix",
+            ),
+            SettingSpec::new(
+                "blockAds",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-better-youtube-embeds-ads",
             ),
         ],
         "notification_volume" => vec![SettingSpec::new(

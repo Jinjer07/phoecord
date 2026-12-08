@@ -16,6 +16,7 @@ pub mod better_folders;
 pub mod better_gif_alt_text;
 pub mod better_role_context;
 pub mod better_sessions;
+pub mod better_youtube_embeds;
 pub mod bigger_stream_preview;
 pub mod block_keywords;
 pub mod blur_nsfw;
@@ -936,6 +937,16 @@ pub const I18N: &[(&str, &str, &str)] = &[
         include_str!("../i18n/ru/font_changer.ftl"),
     ),
     (
+        "better_youtube_embeds",
+        "en",
+        include_str!("../i18n/en/better_youtube_embeds.ftl"),
+    ),
+    (
+        "better_youtube_embeds",
+        "ru",
+        include_str!("../i18n/ru/better_youtube_embeds.ftl"),
+    ),
+    (
         "notification_volume",
         "en",
         include_str!("../i18n/en/notification_volume.ftl"),
@@ -1198,6 +1209,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(no_animations::NoAnimations::new()),
         Box::new(font_changer::FontChanger::new()),
         Box::new(notification_volume::NotificationVolume::new()),
+        Box::new(better_youtube_embeds::BetterYouTubeEmbeds::new()),
         Box::new(no_pending_count::NoPendingCount::new()),
         Box::new(more_quick_reactions::MoreQuickReactions::new()),
         Box::new(spotify_tweaks::SpotifyTweaks::new()),
