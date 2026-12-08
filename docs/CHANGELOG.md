@@ -42,6 +42,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - 3.3.1 (the site's plugin catalogue): every plugin has its own page on phoecord.dev, `/plugins/<name>` and `/ru/plugins/<name>`, built from `docs/PLUGINS.md`: its description, type, release, status and what is done, plus its settings with their keys, defaults and labels (English and Russian) where the plugin has them, read from the plugin's own code. The catalogue's cards link to these pages, and the catalogue filters by release and by type next to status; the filters and the search combine and stay in the address, so a reload or a shared link shows the same list. The catalogue now also lists the "Other desktop plugins" (2.4.23) and counts rows marked ✅ as ready.
 ### Fixed
 
+- P.51 HideMedia: the store of hidden messages keeps at most 1000 ids; hiding one more shows the one hidden longest ago again, so the store no longer grows without end.
 - `discover` (and so `phoecord launch --channel phoenix` and the app's client tiles) finds Phoenix when its package names the executable `DiscordDevelopment.exe` (`discord-packaging.json`), not only `Discord.exe`. Found by the 2.5.1 checks.
 - The loader's theme line reads `loaded (N palette colours, M [remap] entries)` instead of `(N colours, M remapped)`, which read as if no colour had been applied when a theme had no `[remap]` section.
 - When no loader DLL is next to `phoecord`, the launch line says how to get one (copy `phoecord_loader.dll` there as `version.dll`, or start the installed PhoeCord). English and Russian.

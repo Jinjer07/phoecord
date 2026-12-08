@@ -9,7 +9,8 @@
 //! components.
 //!
 //! Here (task P.51) the button is an entry of the message menu, "Hide or Show Media". It asks
-//! Discord for the message, flips its id in the plugin's store (`hidden`, kept across restarts),
+//! Discord for the message, flips its id in the plugin's store (`hidden`, kept across restarts,
+//! at most [`MAX_HIDDEN`] ids: past that the id hidden longest ago is shown again),
 //! and sends the client the message again as a `MESSAGE_UPDATE` that only it sees: without its
 //! media when hidden, as Discord has it when shown. Every message the client is sent after that
 //! (`MESSAGE_CREATE`, `MESSAGE_UPDATE`, the history pages of `GET /channels/{id}/messages`) comes
@@ -20,14 +21,16 @@
 use crate::state::{dispatch_data_mut, is_one_of};
 use phoecord_core::plugin::HostResponse;
 use phoecord_core::{Event, EventKind, Host, Manifest, MenuEntry, Plugin, UiEvent, Val, Verdict};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::Mutex;
 
 const PLUGIN_ID: &str = "hide_media";
 /// The message menu entry (Vencord's hover button).
 const MENU_TOGGLE: &str = "hide_media";
-/// The store's key: the hidden message ids, as strings.
+/// The store's key: the hidden message ids, as strings, in the order they were hidden.
 const KEY: &str = "hidden";
+/// The most ids kept hidden; hiding one more shows the one hidden longest ago again.
+pub const MAX_HIDDEN: usize = 1000;
 /// What a message's media is: the fields that are emptied.
 const MEDIA: [&str; 4] = ["attachments", "embeds", "sticker_items", "components"];
 
@@ -90,7 +93,61 @@ fn is_history(method: &str, route: &str) -> bool {
 pub struct HideMedia {
     manifest: Manifest,
     /// The hidden ids, read from the store at the first need.
-    hidden: Mutex<Option<BTreeSet<u64>>>,
+    hidden: Mutex<Option<Hidden>>,
+}
+
+/// The hidden ids: a set to look them up, and the order they were hidden in.
+#[derive(Default)]
+struct Hidden {
+    set: BTreeSet<u64>,
+    order: VecDeque<u64>,
+}
+
+impl Hidden {
+    fn load(stored: Option<Val>) -> Hidden {
+        let mut h = Hidden::default();
+        for id in stored
+            .map(|v| {
+                v.as_list()
+                    .iter()
+                    .filter_map(Val::snowflake)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+        {
+            h.insert(id);
+        }
+        h
+    }
+
+    fn contains(&self, id: u64) -> bool {
+        self.set.contains(&id)
+    }
+
+    /// Hides `id`; past [`MAX_HIDDEN`] the oldest ids are shown again.
+    fn insert(&mut self, id: u64) {
+        if self.set.insert(id) {
+            self.order.push_back(id);
+        }
+        while self.order.len() > MAX_HIDDEN {
+            if let Some(old) = self.order.pop_front() {
+                self.set.remove(&old);
+            }
+        }
+    }
+
+    /// Shows `id` again; whether it was hidden.
+    fn remove(&mut self, id: u64) -> bool {
+        if !self.set.remove(&id) {
+            return false;
+        }
+        self.order.retain(|&i| i != id);
+        true
+    }
+
+    fn stored(&self) -> Val {
+        Val::List(self.order.iter().map(|i| Val::Str(i.to_string())).collect())
+    }
 }
 
 impl HideMedia {
@@ -111,18 +168,14 @@ impl HideMedia {
     }
 
     /// The hidden ids, loaded from the store once.
-    fn with_hidden<R>(&self, host: &dyn Host, f: impl FnOnce(&mut BTreeSet<u64>) -> R) -> R {
+    fn with_hidden<R>(&self, host: &dyn Host, f: impl FnOnce(&mut Hidden) -> R) -> R {
         let mut hidden = self.hidden.lock().unwrap_or_else(|e| e.into_inner());
-        let set = hidden.get_or_insert_with(|| {
-            host.kv_get(KEY)
-                .map(|v| v.as_list().iter().filter_map(Val::snowflake).collect())
-                .unwrap_or_default()
-        });
+        let set = hidden.get_or_insert_with(|| Hidden::load(host.kv_get(KEY)));
         f(set)
     }
 
     fn is_hidden(&self, host: &dyn Host, id: u64) -> bool {
-        self.with_hidden(host, |s| s.contains(&id))
+        self.with_hidden(host, |s| s.contains(id))
     }
 
     /// Strips `message` when its id is hidden.
@@ -141,7 +194,7 @@ impl HideMedia {
             return;
         };
         let hidden = self.with_hidden(host, |s| {
-            if !s.remove(&id) {
+            if !s.remove(id) {
                 s.insert(id);
                 true
             } else {
@@ -150,17 +203,13 @@ impl HideMedia {
         });
         if hidden && !has_media(&message) {
             // Nothing to hide (Vencord shows no button): leave the store as it was.
-            self.with_hidden(host, |s| s.remove(&id));
+            self.with_hidden(host, |s| s.remove(id));
             let body = host.t("hide-media-no-media", &[]);
             host.notify(&title, &body);
             return;
         }
-        let ids = self.with_hidden(host, |s| {
-            s.iter()
-                .map(|i| Val::Str(i.to_string()))
-                .collect::<Vec<_>>()
-        });
-        host.kv_set(KEY, Val::List(ids));
+        let ids = self.with_hidden(host, |s| s.stored());
+        host.kv_set(KEY, ids);
         if hidden {
             strip(&mut message);
         }
@@ -371,6 +420,24 @@ mod tests {
             },
         );
         assert_eq!(v, Verdict::Pass);
+    }
+
+    #[test]
+    fn the_store_keeps_at_most_max_hidden_ids_and_drops_the_oldest() {
+        let mut h = Hidden::load(Some(j(r#"["7","3","7"]"#)));
+        assert_eq!(h.stored(), j(r#"["7","3"]"#));
+        for id in 100..100 + MAX_HIDDEN as u64 {
+            h.insert(id);
+        }
+        assert_eq!(h.set.len(), MAX_HIDDEN);
+        assert_eq!(h.order.len(), MAX_HIDDEN);
+        assert!(!h.contains(7) && !h.contains(3));
+        assert!(h.contains(100) && h.contains(99 + MAX_HIDDEN as u64));
+        assert!(h.remove(100));
+        assert!(!h.remove(100));
+        h.insert(5);
+        assert_eq!(h.order.back(), Some(&5));
+        assert_eq!(h.set.len(), MAX_HIDDEN);
     }
 
     #[test]
