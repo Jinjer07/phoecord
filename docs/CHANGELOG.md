@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Added
+
+- 2.3.18 (ImageZoom): Vencord's settings in the settings tab (`saveZoomValues`, `invertScroll`, `nearestNeighbour`, `square`, `zoom`, `size`, `zoomSpeed`, same names and defaults), and the groundwork for zooming in Discord's own picture viewer on Phoenix 0.1.0.2498: the loader decides the wheel zoom and the lens from them and can read and write the viewer's zoom. It stays off for now: whether the viewer takes a zoom written from outside, and where the mouse is, are not confirmed yet; the wheel and the lens also need parts Phoenix does not give PhoeCord yet. "Zoom image" in the message menu keeps working as before. No Plugin API change. Not run on Phoenix (2.5.1).
+
 ## [0.9.6] - 2026-12-08
 
 Ctrl+R keeps PhoeCord for real: Phoenix 0.1.0.2498 restarts through its own `--phoenix-relaunch` helper, which the loader now replaces with `phoecord launch` (checked live). PhoeCord's settings pages get an Apple-style look (tinted glass, rounder cards, pill buttons), a banner with PhoeCord's mascot, more settings (Discord's analytics, automatic updates, how PhoeCord connects) and a richer plugin window (tags, authors, links to phoecord.dev and the source). From buslan: VcNarrator speaks (P.24), CallTimer's hover card on a voice user (P.25), TypingIndicator on the channel list (P.80) and UserVoiceShow on the DM list and the profile (P.82). Most on-screen parts are not yet run live on Phoenix (task 2.5.1).
