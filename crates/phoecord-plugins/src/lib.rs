@@ -551,6 +551,16 @@ pub const I18N: &[(&str, &str, &str)] = &[
         include_str!("../i18n/ru/show_connections.ftl"),
     ),
     (
+        "show_hidden_things",
+        "en",
+        include_str!("../i18n/en/show_hidden_things.ftl"),
+    ),
+    (
+        "show_hidden_things",
+        "ru",
+        include_str!("../i18n/ru/show_hidden_things.ftl"),
+    ),
+    (
         "show_timeout_duration",
         "en",
         include_str!("../i18n/en/show_timeout_duration.ftl"),
@@ -1176,6 +1186,8 @@ pub fn register_strings(strings: &phoecord_i18n::PluginStrings) {
 ///   client sees the lines the proxy's copy wrote, so the observer's copy (`builtin_observer`)
 ///   recovers the real nickname from each such line and rewrites nothing.
 /// - `pin_dms`: the pinned direct messages, read once from `kv.json` on `READY` (the list order).
+/// - `show_hidden_things`: members' timeouts and moderator view fields (the timeout mark in the
+///   member list, the profile's moderator view, P.3).
 ///
 /// Left out on purpose:
 /// - `message_logger`: the proxy rewrites `MESSAGE_DELETE` into a marked `MESSAGE_UPDATE`, so a
@@ -1200,6 +1212,7 @@ pub const OBSERVER_PLUGINS: &[&str] = &[
     "show_timeout_duration",
     "user_messages_pronouns",
     "pin_dms",
+    "show_hidden_things",
 ];
 
 pub fn builtin() -> Vec<Box<dyn Plugin>> {
