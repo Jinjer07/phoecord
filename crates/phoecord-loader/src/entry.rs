@@ -3741,9 +3741,10 @@ fn member_row_surface(
     }
 }
 
-/// The marks after a name in the member list (2.3.13): ForceOwnerCrown's crown. Registered only
-/// when `force_owner_crown` is on at start and the element functions (with their layout, to pin)
-/// are found. After PlatformIndicators' pills, which it keeps clear of.
+/// The marks after a name in the member list (2.3.13): ForceOwnerCrown's crown and
+/// ShowHiddenThings' timeout mark (P.3). Registered only when one of them is on at start (the
+/// crown only where the client's own crown hook is not found) and the element functions (with
+/// their layout, to pin) are found. After PlatformIndicators' pills, which it keeps clear of.
 #[cfg(target_arch = "x86_64")]
 fn name_icons_surface(
     hooks: &mut crate::hooks::view_wrap::ViewHooks,
@@ -3754,13 +3755,15 @@ fn name_icons_surface(
     use crate::hooks::name_icons;
     use phoecord_transport::config::{Config, Paths};
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    // Where the row builder is found, the client draws its own crown and none is pinned.
+    let crown = config.is_enabled("force_owner_crown") && !owner_crown_hook(scan, base, log);
     let on = crate::ui::name::On {
         show_me_your_name: config.is_enabled("show_me_your_name"),
-        force_owner_crown: config.is_enabled("force_owner_crown"),
+        force_owner_crown: crown,
+        // ShowHiddenThings' timeout mark (P.3).
+        show_hidden_things: config.is_enabled("show_hidden_things"),
     };
-    // The crown is the only mark drawn there yet. Where the row builder is found, the client
-    // draws its own crown and nothing is pinned.
-    if !on.force_owner_crown || owner_crown_hook(scan, base, log) {
+    if !on.force_owner_crown && !on.show_hidden_things {
         return;
     }
     let found = match scan.element_builders() {
@@ -3795,7 +3798,10 @@ fn name_icons_surface(
         ))
         .with_layout()
     };
-    log.log("names: owner's crown in the member list on");
+    log.log(&format!(
+        "names: member list marks on (crown: {}, timeouts: {})",
+        on.force_owner_crown, on.show_hidden_things
+    ));
     // SAFETY: the builders are the client's own, and `add` puts the hook on `MemberRowView`'s
     // render only.
     unsafe {
@@ -3804,6 +3810,7 @@ fn name_icons_surface(
             crate::hooks::detour::ProcessMemory,
             builders,
             phoecord_plugins::names::shared_names(),
+            phoecord_plugins::show_hidden_things::shared_hidden(),
             on,
         );
     }
