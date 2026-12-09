@@ -73,6 +73,7 @@ pub const KNOWN: &[&str] = &[
     "call_timer",
     "message_click_actions",
     "shiki_codeblocks",
+    "show_hidden_things",
     "show_timeout_duration",
     "user_messages_pronouns",
     "show_me_your_name",
@@ -885,6 +886,20 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 SettingKind::Number,
                 Val::Int(100),
                 "setting-shiki-bg-opacity",
+            ),
+        ],
+        "show_hidden_things" => vec![
+            SettingSpec::new(
+                "showTimeouts",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-show-timeouts",
+            ),
+            SettingSpec::new(
+                "showModView",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-show-mod-view",
             ),
         ],
         "show_timeout_duration" => vec![SettingSpec::choice(
