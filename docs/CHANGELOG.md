@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Added
+
+- P.56 UnlockedAvatarZoom (built-in plugin `unlocked_avatar_zoom`, off by default; setting `zoomMultiplier`, 2 to 16, default 4; Vencord: UnlockedAvatarZoom): the avatar crop window's zoom slider goes up to `zoomMultiplier` instead of Phoenix's 2. The loader points the instruction that loads the slider's maximum at a value of its own, as VolumeBooster does (the shared `2.0` is not touched), after checking that it and the minimum's load read exactly 2.0 and 1.0. Phoenix 0.1.0.2498 only; a restart applies a change. The signature comes from a live probe's bytes and is not yet checked against the whole `.text`; not run on Phoenix (2.5.1).
+
 ## [0.9.6] - 2026-12-08
 
 Ctrl+R keeps PhoeCord for real: Phoenix 0.1.0.2498 restarts through its own `--phoenix-relaunch` helper, which the loader now replaces with `phoecord launch` (checked live). PhoeCord's settings pages get an Apple-style look (tinted glass, rounder cards, pill buttons), a banner with PhoeCord's mascot, more settings (Discord's analytics, automatic updates, how PhoeCord connects) and a richer plugin window (tags, authors, links to phoecord.dev and the source). From buslan: VcNarrator speaks (P.24), CallTimer's hover card on a voice user (P.25), TypingIndicator on the channel list (P.80) and UserVoiceShow on the DM list and the profile (P.82). Most on-screen parts are not yet run live on Phoenix (task 2.5.1).
