@@ -18,7 +18,7 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 ### P.4. ImplicitRelationships (owner: ken; v1.0)
 
-**Left:** the Friends tab (the data and `/phoecord implicit` are done). **Where:** Friends page. **From:** PLUGINS.md.
+**Left:** a live check (2.5.1); the tab inside the Friends page (not located; to find in RE: the Friends page's tab bar and list render) and the avatars (#438) left out. Done: an "Implicit Friends" button under Home and its window. **Where:** Friends page. **From:** PLUGINS.md.
 
 ### P.5. BetterFolders (owner: meeeooooowwwwwww; v1.0)
 
