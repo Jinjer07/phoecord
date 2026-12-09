@@ -1253,7 +1253,8 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
     let who_reacted_command = who_reacted.command();
     let message_latency = message_latency::MessageLatency::new();
     let message_latency_command = message_latency.command();
-    let show_hidden_things = show_hidden_things::ShowHiddenThings::new();
+    let show_hidden_things =
+        show_hidden_things::ShowHiddenThings::with_model(show_hidden_things::shared_hidden());
     let show_hidden_things_command = show_hidden_things.command();
     let experiments = experiments::Experiments::new();
     let experiments_command = experiments.command();
