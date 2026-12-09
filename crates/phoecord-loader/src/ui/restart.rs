@@ -54,6 +54,7 @@ pub const AT_START: &[&str] = &[
     "message_click_actions",
     "show_connections",
     "mutual_group_dms",
+    "show_hidden_things",
     "review_db",
     "permissions_viewer",
     "read_all_notifications_button",
