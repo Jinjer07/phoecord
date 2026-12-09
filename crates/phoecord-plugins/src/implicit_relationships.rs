@@ -17,14 +17,28 @@
 //! `/phoecord toggle implicit_relationships`. Setting `sortByAffinity` (default `true`, as
 //! Vencord) lists the strongest affinity first.
 //!
-//! Not ported: the "Implicit" tab, its counter and the Friends empty state (Phase 2 UI hooks).
+//! On screen (P.4): the Friends page has no hook on Phoenix 0.1.0.2498 (not located), so an
+//! "Implicit Friends" button under Home opens a window with the same list, under Vencord's tab
+//! name and count ("Implicit — N"): each person's name and affinity, strongest first with
+//! `sortByAffinity`. Where no windows are drawn, the list comes as a notification.
+//!
+//! Not ported: the "Implicit" tab inside the Friends page, its counter and the Friends empty
+//! state (the Friends page is not located; to find in RE: the Friends page's tab bar and list
+//! render), the avatars (no pictures in the loader's UI on 0.1.0.2498, #438).
 
 use crate::commands::{FnCmd, Subcommand};
 use crate::state::{Shared, Users, is_one_of};
-use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
+use phoecord_core::{
+    Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Modal, ModalButton, ModalItem, Plugin,
+    UiEvent, Val, Verdict,
+};
 use std::collections::BTreeSet;
 
 const PLUGIN_ID: &str = "implicit_relationships";
+/// The button under Home.
+const BUTTON: &str = "implicit";
+/// The window's id.
+const WINDOW: &str = "implicit_relationships";
 /// People shown by one command.
 const SHOW: usize = 40;
 /// Bound on the remembered relationship ids (Discord caps friends at a few thousand).
@@ -62,6 +76,8 @@ impl ImplicitRelationships {
                 );
                 m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("ImplicitRelationships".into());
+                m.menu =
+                    vec![MenuEntry::new(BUTTON, "implicit-friends").in_menu(MenuKind::ServerList)];
                 m
             },
             state: Shared::new(State::default()),
@@ -142,20 +158,21 @@ impl State {
     }
 }
 
-fn run(host: &mut dyn Host, state: &Shared<State>) -> String {
-    let r = match host.rest("GET", "/users/@me/affinities/users", None) {
-        Ok(r) => r,
-        Err(e) => return format!("Could not read your affinities: {e}"),
-    };
+/// The people you talk to a lot but have no relationship with: `(user, affinity)`, strongest
+/// first with `sortByAffinity`, else in Discord's order. `Err` says why they could not be read.
+fn implicit(host: &mut dyn Host, state: &Shared<State>) -> Result<Vec<(u64, f64)>, String> {
+    let r = host
+        .rest("GET", "/users/@me/affinities/users", None)
+        .map_err(|e| format!("Could not read your affinities: {e}"))?;
     if r.status != 200 {
-        return format!(
+        return Err(format!(
             "Could not read your affinities: Discord answered {}.",
             r.status
-        );
+        ));
     }
-    let Some(body) = r.body else {
-        return "Could not read your affinities: empty answer.".into();
-    };
+    let body = r
+        .body
+        .ok_or_else(|| "Could not read your affinities: empty answer.".to_string())?;
     let sort = host.setting("sortByAffinity").and_then(|v| v.as_bool()) != Some(false);
     let me = host.self_id();
     let st = state.lock();
@@ -170,6 +187,70 @@ fn run(host: &mut dyn Host, state: &Shared<State>) -> String {
     if sort {
         rows.sort_by(|a, b| b.1.total_cmp(&a.1));
     }
+    Ok(rows)
+}
+
+/// The window of the button under Home: Vencord's "Implicit" tab as a list.
+fn show(host: &mut dyn Host, state: &Shared<State>) {
+    let title = host.t("implicit-friends", &[]);
+    let rows = match implicit(host, state) {
+        Ok(rows) => rows,
+        Err(_) => {
+            let body = host.t("implicit-failed", &[]);
+            host.notify(&title, &body);
+            return;
+        }
+    };
+    let (lines, ready) = {
+        let st = state.lock();
+        let lines: Vec<String> = rows
+            .iter()
+            .take(SHOW)
+            .map(|(id, score)| {
+                let score = format!("{score:.2}");
+                let name = st.users.display(*id);
+                format!(
+                    "{name} · {}",
+                    host.t("implicit-affinity", &[("score", &score)])
+                )
+            })
+            .collect();
+        (lines, st.ready)
+    };
+    let mut text = if rows.is_empty() {
+        host.t("implicit-none", &[])
+    } else {
+        let mut text = lines.join("\n");
+        if rows.len() > SHOW {
+            let more = (rows.len() - SHOW).to_string();
+            text.push('\n');
+            text.push_str(&host.t("implicit-more", &[("count", &more)]));
+        }
+        text
+    };
+    let count = rows.len().to_string();
+    let heading = host.t("implicit-heading", &[("count", &count)]);
+    let mut window = Modal::new(WINDOW, title.clone())
+        .with(ModalItem::Muted(heading.clone()))
+        .with(ModalItem::Text(text.clone()));
+    if !ready {
+        let note = host.t("implicit-unready", &[]);
+        window = window.with(ModalItem::Alert(note.clone()));
+        text = format!("{text}\n{note}");
+    }
+    let close = host.t("implicit-close", &[]);
+    window = window.button(ModalButton::new("close", close));
+    if host.open_modal(window).is_err() {
+        host.notify(&title, &format!("{heading}\n{text}"));
+    }
+}
+
+fn run(host: &mut dyn Host, state: &Shared<State>) -> String {
+    let rows = match implicit(host, state) {
+        Ok(rows) => rows,
+        Err(e) => return e,
+    };
+    let st = state.lock();
     let mut out = if rows.is_empty() {
         "No implicit relationships: everyone you talk to a lot is already on your list.".to_string()
     } else {
@@ -199,14 +280,22 @@ impl Plugin for ImplicitRelationships {
     }
 
     fn wants(&self, event: &EventKind) -> bool {
-        matches!(event, EventKind::Dispatch { name } if interesting(name))
+        match event {
+            EventKind::Dispatch { name } => interesting(name),
+            EventKind::Ui { name } => *name == "server_list_action",
+            _ => false,
+        }
     }
 
     fn wants_gateway(&self) -> bool {
         true
     }
 
-    fn on_event(&self, _host: &mut dyn Host, event: Event<'_>) -> Verdict {
+    fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
+        if let Event::Ui(UiEvent::ServerListAction { entry: BUTTON }) = event {
+            show(host, &self.state);
+            return Verdict::Pass;
+        }
         if let Event::Dispatch { name, payload, .. } = event
             && interesting(name)
             && let Some(d) = payload.get("d")
@@ -303,6 +392,65 @@ mod tests {
             Verdict::Pass
         );
         assert_eq!(feed(&p, "RELATIONSHIP_ADD", r#"{"x":1}"#), Verdict::Pass);
+    }
+
+    fn press(p: &ImplicitRelationships, h: &mut Rec) {
+        p.on_event(h, Event::Ui(UiEvent::ServerListAction { entry: BUTTON }));
+    }
+
+    #[test]
+    fn the_button_under_home_opens_the_implicit_list() {
+        let p = ImplicitRelationships::new();
+        assert!(p.wants(&EventKind::Ui {
+            name: "server_list_action"
+        }));
+        assert_eq!(p.manifest().menu[0].menu, MenuKind::ServerList);
+        feed(
+            &p,
+            "READY",
+            r#"{"d":{"user":{"id":"1","username":"me"},"relationships":[{"id":"10","type":1}]}}"#,
+        );
+        feed(
+            &p,
+            "MESSAGE_CREATE",
+            r#"{"d":{"author":{"id":"20","username":"zed","global_name":"Zed"}}}"#,
+        );
+        let mut h = Rec {
+            draws_modals: true,
+            ..Rec::default()
+        }
+        .answer("GET", "/users/@me/affinities/users", 200, AFF);
+        press(&p, &mut h);
+        let window = &h.modals[0];
+        assert_eq!(window.title, "Implicit Friends");
+        assert_eq!(window.body[0], ModalItem::Muted("Implicit — 2".into()));
+        assert_eq!(
+            window.body[1],
+            ModalItem::Text("Zed · affinity 0.90\n<@30> · affinity 0.50".into())
+        );
+        assert_eq!(window.body.len(), 2, "READY seen: no warning");
+        assert!(h.notes.is_empty());
+    }
+
+    #[test]
+    fn without_windows_or_an_answer_the_button_notifies() {
+        let p = ImplicitRelationships::new();
+        // No windows drawn: the list as a notification, with the warning before READY.
+        let mut h = Rec::default().answer("GET", "/users/@me/affinities/users", 200, AFF);
+        press(&p, &mut h);
+        let (title, body) = &h.notes[0];
+        assert_eq!(title, "Implicit Friends");
+        assert!(body.starts_with("Implicit — 3\n"), "{body}");
+        assert!(body.contains("friends list has not been seen"), "{body}");
+        // Discord refuses: a notification says so, and no window opens.
+        let mut h = Rec {
+            draws_modals: true,
+            ..Rec::default()
+        }
+        .answer("GET", "/users/@me/affinities/users", 403, "{}");
+        press(&p, &mut h);
+        assert!(h.modals.is_empty());
+        assert_eq!(h.notes[0].1, "Your affinities could not be loaded.");
     }
 
     #[test]
