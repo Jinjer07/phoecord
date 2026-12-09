@@ -34,6 +34,8 @@ ureq = { version = "3", default-features = false, features = ["rustls"], optiona
 retour = { version = "0.3", default-features = false, optional = true }
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
+    # `ScreenToClient`: ImageZoom's wheel hook turns a taken wheel into a mouse move (2.3.18).
+    "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
