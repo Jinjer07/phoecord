@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Changed
+
+- Plugins that cannot work are archived instead of deleted: not listed in the settings, `phoecord plugins` or the site, no commands or hooks, and `enabled = true` in the config is ignored with one log line. UserVoiceShow is the first (it did not work on Phoenix 0.1.0.2498).
+
 ### Added
 
 - P.3: ShowHiddenThings on screen. With the plugin on, a timed-out member gets a ⏱ after their name in the member list (`showTimeouts`), and a profile opened in a server gets a "Moderator view" section (`showModView`): when the timeout ends, since when the member is in the server, their member flags (rejoined, completed onboarding, bypasses verification, name held by AutoMod) and unusual DM activity, as Discord shows moderators. Both switches are in the settings tab, on by default as in Vencord. On the proxy transport (Phoenix 0.1.0.2498) the plugin runs in the loader's read-only observer, so both have their data there. Strings in English and Russian. Tested on stand-ins; not run on Phoenix (2.5.1).
