@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Added
+
+- 2.3.18: PictureInPicture (built-in plugin `picture_in_picture`, off by default; setting `loop`, on; Vencord: PictureInPicture): "Picture in Picture" in the message menu plays the message's first video (an attachment, or a GIF or video embed through Discord's media proxy) in a small window over the others, which you can move and resize, with the usual video controls. Phoenix draws its videos itself, so instead of the browser's picture-in-picture the loader opens a window of its own with the WebView2 runtime Phoenix already uses (its own data folder, only Discord's video hosts). The video starts from the beginning and Discord's own player keeps playing; there is no button on the video yet. Through the proxy, or without WebView2, the video's link opens in the browser. Strings in English and Russian, tested on stand-ins; not run on Phoenix (2.5.1).
+
 ### Changed
 
 - 2.3.18 (ImageZoom): on Phoenix 0.1.0.2498 the hook in Discord's own picture viewer is on. A live probe (v7) confirmed that the viewer keeps a zoom set from outside and where the mouse is, so with `saveZoomValues` a picture now opens at the zoom you last left with the viewer's button or Ctrl+wheel. The wheel zoom and the lens still need parts Phoenix does not give PhoeCord yet. No Plugin API change. Not run live (2.5.1).
