@@ -571,16 +571,6 @@ pub const I18N: &[(&str, &str, &str)] = &[
         include_str!("../i18n/ru/show_connections.ftl"),
     ),
     (
-        "show_hidden_things",
-        "en",
-        include_str!("../i18n/en/show_hidden_things.ftl"),
-    ),
-    (
-        "show_hidden_things",
-        "ru",
-        include_str!("../i18n/ru/show_hidden_things.ftl"),
-    ),
-    (
         "show_timeout_duration",
         "en",
         include_str!("../i18n/en/show_timeout_duration.ftl"),
@@ -1206,6 +1196,7 @@ pub fn register_strings(strings: &phoecord_i18n::PluginStrings) {
 ///   client sees the lines the proxy's copy wrote, so the observer's copy (`builtin_observer`)
 ///   recovers the real nickname from each such line and rewrites nothing.
 /// - `pin_dms`: the pinned direct messages, read once from `kv.json` on `READY` (the list order).
+/// - `mutual_group_dms`: your group DMs and their members (the profile's mutual groups, P.2).
 /// - `show_hidden_things`: members' timeouts and moderator view fields (the timeout mark in the
 ///   member list, the profile's moderator view, P.3).
 ///
@@ -1232,6 +1223,7 @@ pub const OBSERVER_PLUGINS: &[&str] = &[
     "show_timeout_duration",
     "user_messages_pronouns",
     "pin_dms",
+    "mutual_group_dms",
     "show_hidden_things",
 ];
 
@@ -1280,7 +1272,8 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
     let better_sessions_command = better_sessions.command();
     let implicit_relationships = implicit_relationships::ImplicitRelationships::new();
     let implicit_relationships_command = implicit_relationships.command();
-    let mutual_group_dms = mutual_group_dms::MutualGroupDms::new();
+    let mutual_group_dms =
+        mutual_group_dms::MutualGroupDms::with_model(mutual_group_dms::shared_groups());
     let mutual_group_dms_command = mutual_group_dms.command();
     let who_reacted = who_reacted::WhoReacted::new();
     let who_reacted_command = who_reacted.command();
