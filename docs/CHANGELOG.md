@@ -41,6 +41,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Fixed
 
+- `phoecord setup --loader` for Discord Phoenix no longer reports a missing `app-x.y.z` build: it copies nothing, says `phoecord launch` injects the loader, and checks the DLL is there (#434).
 - Phoenix on the proxy transport: "Copy Emoji Markdown" and the other copy, open-link and save entries only showed a notification; `phoecord launch` now does them. "Copy Emoji Markdown" says "No emojis in this message" when there are none.
 - PermissionsViewer: its menu entries are labelled "View Permissions".
 - The user menu's PhoeCord entries ("View Permissions" and the rest) show for accounts and servers made before 2020; they were refused as unreadable ids on 0.1.0.2498.
