@@ -20,10 +20,10 @@
 //! members).
 //!
 //! Switching it on: `[plugins.show_hidden_things] enabled = true` (off by default). It never
-//! rewrites a payload, so there is no extra switch and no added ban risk. The settings of
-//! Vencord (`showTimeouts`, `showInvitesPaused`, `showModView`, `disableDiscoveryFilters`,
-//! `disableDisallowedDiscoveryFilters`) are accepted by `import-vencord` but only mean something
-//! once the on-screen part exists.
+//! rewrites a payload, so there is no extra switch and no added ban risk. Of Vencord's settings,
+//! `showTimeouts` and `showModView` switch the parts on screen (below); `showInvitesPaused`,
+//! `disableDiscoveryFilters` and `disableDisallowedDiscoveryFilters` are accepted by
+//! `import-vencord` and do nothing yet.
 //!
 //! On screen (P.3): the loader reads [`shared_hidden`], the model this plugin fills. With
 //! `showTimeouts` a timed-out member gets a timeout mark after their name in the member list
