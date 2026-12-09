@@ -4107,8 +4107,8 @@ fn shortcut_surface(hooks: &mut crate::hooks::view_wrap::ViewHooks, log: &Logger
 
 /// ImageZoom on the client's media viewer (2.3.18): registered on `Viewer`'s render only when
 /// `image_zoom` is on at start, the build is checked and its viewer layout has something the
-/// callback may do (`hooks::image_zoom::wanted`: today the zoom write, off until a probe confirms
-/// it). The message menu's zoom window stays the plugin's other way in, on every build.
+/// callback may do (`hooks::image_zoom::wanted`: the zoom write, confirmed on 0.1.0.2498 by probe
+/// v7). The message menu's zoom window stays the plugin's other way in, on every build.
 #[cfg(target_arch = "x86_64")]
 fn image_zoom_surface(
     hooks: &mut crate::hooks::view_wrap::ViewHooks,
@@ -4129,7 +4129,7 @@ fn image_zoom_surface(
         return log.log("image zoom: viewer off (no viewer layout for this build, 2.5.1)");
     };
     if !image_zoom::wanted(&layout) {
-        return log.log("image zoom: viewer off (the zoom write is not confirmed yet)");
+        return log.log("image zoom: viewer off (the zoom write is not confirmed for this build)");
     }
     let out: crate::hooks::guard::LogFn =
         std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
