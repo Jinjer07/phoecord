@@ -4,16 +4,18 @@
 //! [`Session::step`](crate::ui::image_zoom::Session::step) what to change and writes the zoom
 //! back, before the client's render, so the frame shows it.
 //!
-//! The offsets are per build ([`for_build`]); only 0.1.0.2498 has them, from a live probe of the
-//! viewer (`phoecord-recon`, `re-2-3-18-viewer-2498-2026-12-08.md` §1, §6, §7). Two facts are not
-//! checked yet, and each is one field of [`ViewerLayout`] to switch on when a probe confirms it:
+//! The offsets are per build ([`for_build`]); only 0.1.0.2498 has them, from live probes of the
+//! viewer (`phoecord-recon`, `re-2-3-18-viewer-2498-2026-12-08.md` §1, §6, §7, §8). Two facts are
+//! per build, each one field of [`ViewerLayout`], both confirmed on 0.1.0.2498 by probe v7 (§8):
 //! - [`ViewerLayout::window_mouse`]: where the window keeps the mouse (`Window+0x3d58`, two `f32`
-//!   in logical px, seen live but not yet read during this render). `None` reads no mouse;
+//!   in logical px; it matched the OS cursor on 237 of 240 viewer renders and the drag's mouse on
+//!   all of them). `None` reads no mouse;
 //! - [`ViewerLayout::zoom_writable`]: whether a zoom written from outside is taken by the client
-//!   (it might keep a copy, or animate towards a target). `false` writes nothing.
+//!   (1.5 written before a render stayed for the 30 renders after it). `false` writes nothing.
 //!
 //! With `zoom_writable` off the callback can change nothing, so the loader does not register it
-//! ([`wanted`]). What [`crate::ui::image_zoom`] lists as not wired (the wheel, a held button, the
+//! ([`wanted`]). Today the write is the kept zoom of `saveZoomValues`: a new opening at fit starts
+//! at the zoom the client's own button or Ctrl+wheel last left (the client's ceiling is 2.5). What [`crate::ui::image_zoom`] lists as not wired (the wheel, a held button, the
 //! lens) stays so here: the callback passes no wheel turn and `held: false`, and a lens asked for
 //! is not drawn.
 
@@ -43,10 +45,10 @@ pub struct ViewerLayout {
 pub const LAYOUT_2498: ViewerLayout = ViewerLayout {
     zoom: 0x4c0,
     pan: 0x490,
-    // Probe v7: `Some(0x3d58)` once the mouse is confirmed there during the viewer's render.
-    window_mouse: None,
-    // Probe v7: `true` once a written zoom is confirmed to take.
-    zoom_writable: false,
+    // Probe v7 (recon §8): the OS cursor's position during the viewer's render.
+    window_mouse: Some(0x3d58),
+    // Probe v7 (recon §8): a zoom written before the render stays.
+    zoom_writable: true,
 };
 
 /// The layout of the build `file_version` (`None` for a build nobody read).
@@ -253,19 +255,23 @@ mod tests {
         ViewerZoom::new(mem, layout, Settings::default(), logger(journal))
     }
 
-    const CONFIRMED: ViewerLayout = ViewerLayout {
-        window_mouse: Some(0x3d58),
-        zoom_writable: true,
+    const CONFIRMED: ViewerLayout = LAYOUT_2498;
+
+    /// A build whose two facts nobody checked.
+    const UNCONFIRMED: ViewerLayout = ViewerLayout {
+        window_mouse: None,
+        zoom_writable: false,
         ..LAYOUT_2498
     };
 
     #[test]
-    fn only_2498_has_a_layout_and_it_is_off_until_the_probe() {
+    fn only_2498_has_a_layout_and_its_mouse_and_write_are_on() {
         assert_eq!(for_build(Some("0.1.0.2498")), Some(LAYOUT_2498));
         assert_eq!(for_build(Some("0.1.0.2208")), None);
         assert_eq!(for_build(None), None);
-        assert!(!wanted(&LAYOUT_2498), "probe v7 switches it on");
-        assert!(wanted(&CONFIRMED));
+        assert_eq!(LAYOUT_2498.window_mouse, Some(0x3d58), "probe v7");
+        assert!(wanted(&LAYOUT_2498), "probe v7");
+        assert!(!wanted(&UNCONFIRMED));
     }
 
     #[test]
@@ -277,7 +283,7 @@ mod tests {
         assert_eq!(seen.mouse, Some(Point { x: 400.0, y: 300.0 }));
         assert_eq!((seen.wheel, seen.held), (None, false), "not wired");
         // Unconfirmed: no mouse read.
-        let seen = hook(mem, LAYOUT_2498, &journal).read(&call()).unwrap();
+        let seen = hook(mem, UNCONFIRMED, &journal).read(&call()).unwrap();
         assert_eq!(seen.mouse, None);
         // An unreadable field: nothing.
         let empty = Box::leak(Box::default());
@@ -305,7 +311,7 @@ mod tests {
 
         // The same with writes unconfirmed: read, decided, never written.
         let mem = viewer(1.0, (0.0, 0.0), Vec::new());
-        let zoom = hook(mem, LAYOUT_2498, &journal);
+        let zoom = hook(mem, UNCONFIRMED, &journal);
         let decision = Decision {
             zoom: Some(3.0),
             ..Decision::default()

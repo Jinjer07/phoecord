@@ -23,7 +23,8 @@
 //!
 //! **Not wired yet** (what the decisions are ready for):
 //! - the **wheel**: no event source reaches the loader in the viewer, so the hook passes no
-//!   [`Wheel`] and the zoom never moves by it; the client's own wheel only pans a zoomed picture.
+//!   [`Wheel`] and the zoom never moves by it. The client's own wheel pans a zoomed picture (60
+//!   logical px a notch, vertically) and its Ctrl+wheel zooms (up to 2.5), both left as they are.
 //!   An event source must also swallow a wheel turn [`Decision::wheel_taken`] says was used, or
 //!   the client pans as well;
 //! - **holding the mouse**: whether `Viewer`'s drag fields say a button is down now (they stay
@@ -39,8 +40,8 @@ pub const ID: &str = "image_zoom";
 
 /// Phoenix's "fit" zoom.
 pub const FIT: f32 = 1.0;
-/// PhoeCord's own bound on the viewer's zoom: the client's button goes to `2.5`, and nothing
-/// larger was seen live, so the wheel does not go past this.
+/// PhoeCord's own bound on the viewer's zoom: the client's button and Ctrl+wheel stop at `2.5`;
+/// a write above that is not tried live yet (only `1.5` was), so the wheel does not go past this.
 pub const MAX_VIEWER_ZOOM: f32 = 8.0;
 /// A browser's wheel notch, the unit Vencord's `deltaY` counts in.
 pub const NOTCH: f32 = 100.0;
