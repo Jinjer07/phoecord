@@ -18,7 +18,8 @@
 //!
 //! The profile section (P.2): the loader's profile reads [`shared_groups`], the model this plugin
 //! fills, through [`Groups::mutual`]; its heading is Vencord's "N Mutual Groups" tab label.
-//! Not ported: click-to-open (no hook opens a channel) and the group icons.
+//! Each group's icon is its `icon` hash as a `channel-icons` URL (the client's own picture);
+//! a group without one gets none. Not ported: click-to-open (no hook opens a channel).
 
 use crate::commands::{FnCmd, Subcommand};
 use crate::state::{Users, is_one_of};
@@ -51,6 +52,8 @@ struct Group {
     name: Option<String>,
     /// Everyone but the signed-in user.
     recipients: Vec<u64>,
+    /// The icon's hash, if the group has one.
+    icon: Option<String>,
 }
 
 #[derive(Default)]
@@ -71,6 +74,18 @@ fn recipients_of(ch: &Val) -> Option<Vec<u64>> {
             .filter_map(|u| u.id_at(&["id"]).or_else(|| u.snowflake()))
             .collect()
     })
+}
+
+/// The `icon` of a channel object: `Some(None)` when it says there is none, `None` when the object
+/// does not mention it (an update keeps the icon it had).
+fn icon_of(ch: &Val) -> Option<Option<String>> {
+    let icon = ch.get("icon")?;
+    Some(icon.as_str().filter(|s| !s.is_empty()).map(str::to_string))
+}
+
+/// A group icon's URL, 64 px.
+pub fn icon_url(channel_id: u64, hash: &str) -> String {
+    format!("https://cdn.discordapp.com/channel-icons/{channel_id}/{hash}.png?size=64")
 }
 
 fn group_name(ch: &Val) -> Option<String> {
@@ -98,12 +113,16 @@ impl State {
         }
         let name = group_name(ch);
         let recipients = recipients_of(ch);
+        let icon = icon_of(ch);
         match self.groups.get_mut(&id) {
             // An update may carry only some fields: keep what it does not mention.
             Some(g) => {
                 g.name = name;
                 if let Some(r) = recipients {
                     g.recipients = r;
+                }
+                if let Some(icon) = icon {
+                    g.icon = icon;
                 }
             }
             None => {
@@ -112,6 +131,7 @@ impl State {
                     Group {
                         name,
                         recipients: recipients.unwrap_or_default(),
+                        icon: icon.flatten(),
                     },
                 );
             }
@@ -185,6 +205,8 @@ pub struct MutualGroup {
     pub title: String,
     /// Members, you included.
     pub members: usize,
+    /// The group's icon ([`icon_url`]), if it has one.
+    pub icon: Option<String>,
 }
 
 /// Your group DMs: the model a UI reads.
@@ -206,6 +228,7 @@ impl Groups {
                 channel_id: *id,
                 title: st.title(g),
                 members: g.recipients.len() + 1,
+                icon: g.icon.as_deref().map(|hash| icon_url(*id, hash)),
             })
             .collect()
     }
@@ -428,11 +451,13 @@ mod tests {
                     channel_id: 100,
                     title: "Raid night".into(),
                     members: 3,
+                    icon: None,
                 },
                 MutualGroup {
                     channel_id: 101,
                     title: "ann, Bob".into(),
                     members: 3,
+                    icon: None,
                 },
             ]
         );
@@ -440,6 +465,36 @@ mod tests {
         assert!(model.mutual(999).is_empty());
         feed(&p, "CHANNEL_DELETE", r#"{"d":{"id":"100","type":3}}"#);
         assert_eq!(model.mutual(6), Vec::new());
+    }
+
+    #[test]
+    fn a_groups_icon_is_kept_changed_and_removed() {
+        let model = Arc::new(Groups::default());
+        let p = MutualGroupDms::with_model(model.clone());
+        feed(&p, "READY", READY);
+        feed(
+            &p,
+            "CHANNEL_UPDATE",
+            r#"{"d":{"id":"100","type":3,"name":"Raid night","icon":"abc"}}"#,
+        );
+        let icon = |m: &Groups| m.mutual(5)[0].icon.clone();
+        assert_eq!(
+            icon(&model).as_deref(),
+            Some("https://cdn.discordapp.com/channel-icons/100/abc.png?size=64")
+        );
+        // An update that does not mention the icon keeps it.
+        feed(
+            &p,
+            "CHANNEL_UPDATE",
+            r#"{"d":{"id":"100","type":3,"name":"Raid night"}}"#,
+        );
+        assert!(icon(&model).is_some());
+        feed(
+            &p,
+            "CHANNEL_UPDATE",
+            r#"{"d":{"id":"100","type":3,"name":"Raid night","icon":null}}"#,
+        );
+        assert_eq!(icon(&model), None);
     }
 
     #[test]

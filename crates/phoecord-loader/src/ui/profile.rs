@@ -74,6 +74,8 @@ pub struct Group {
     pub channel_id: u64,
     pub title: String,
     pub members: usize,
+    /// The group's icon URL, if it has one.
+    pub icon: Option<String>,
 }
 
 /// One review (ReviewDB). `author` and `text` are other people's words, shown as they are.
@@ -306,6 +308,7 @@ impl Models {
                 channel_id: g.channel_id,
                 title: g.title,
                 members: g.members,
+                icon: g.icon,
             })
             .collect();
         facts.mod_view = facts
@@ -797,6 +800,7 @@ mod tests {
                 channel_id: 9,
                 title: "Raid night".into(),
                 members: 3,
+                icon: Some("https://cdn.discordapp.com/channel-icons/9/abc.png?size=64".into()),
             }],
             reviews: Some(vec![Review {
                 author: "ann".into(),
@@ -1048,11 +1052,13 @@ mod tests {
                     channel_id: 100,
                     title: "Raid night".into(),
                     members: 3,
+                    icon: None,
                 },
                 Group {
                     channel_id: 101,
                     title: "ann".into(),
                     members: 2,
+                    icon: None,
                 },
             ]
         );
