@@ -6,6 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- MutualGroupDMs: on Phoenix each mutual group on a profile shows its icon before its name (P.2, now that the client's image element is found on 0.1.0.2498, #438).
 - Questify (built-in plugin `questify`, off by default, from Sunbird): a notification when a quest shows up or is ready to claim (`notify`), and claimed or all quests left off the quests page (`hide`).
 - BiggerStreamPreview also sees streams started in servers that are not open (passive and batch voice events).
 - GifPaste (built-in plugin `gif_paste`, off by default, Windows x64, needs a client restart): a GIF chosen in the picker is pasted into the message box instead of being sent. The link stays on the clipboard.
