@@ -17,10 +17,12 @@
 //! `/phoecord toggle implicit_relationships`. Setting `sortByAffinity` (default `true`, as
 //! Vencord) lists the strongest affinity first.
 //!
-//! On screen (P.4): the Friends page has no hook on Phoenix 0.1.0.2498 (not located), so an
-//! "Implicit Friends" button under Home opens a window with the same list, under Vencord's tab
-//! name and count ("Implicit — N"): each person's name and affinity, strongest first with
-//! `sortByAffinity`. Where no windows are drawn, the list comes as a notification.
+//! On screen (P.4): the Friends page has no hook on Phoenix 0.1.0.2498 (not located), so the
+//! list is an "Implicit Friends" page of PhoeCord's settings section (`MenuKind::SettingsPage`,
+//! entry `implicit`), listed only while the plugin is on, as Experiments and Sessions are. It
+//! carries Vencord's tab name and count ("Implicit — N"): each person's name and affinity,
+//! strongest first with `sortByAffinity`. Where no windows are drawn, the list comes as a
+//! notification.
 //!
 //! Not ported: the "Implicit" tab inside the Friends page, its counter and the Friends empty
 //! state (the Friends page is not located; to find in RE: the Friends page's tab bar and list
@@ -29,15 +31,15 @@
 use crate::commands::{FnCmd, Subcommand};
 use crate::state::{Shared, Users, is_one_of};
 use phoecord_core::{
-    Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Modal, ModalButton, ModalItem, Plugin,
-    UiEvent, Val, Verdict,
+    Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Modal, ModalItem, Plugin, UiEvent, Val,
+    Verdict,
 };
 use std::collections::BTreeSet;
 
 const PLUGIN_ID: &str = "implicit_relationships";
-/// The button under Home.
+/// The page's entry in the settings sidebar.
 const BUTTON: &str = "implicit";
-/// The window's id.
+/// The id of the window laid out as the page.
 const WINDOW: &str = "implicit_relationships";
 /// People shown by one command.
 const SHOW: usize = 40;
@@ -76,8 +78,9 @@ impl ImplicitRelationships {
                 );
                 m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("ImplicitRelationships".into());
-                m.menu =
-                    vec![MenuEntry::new(BUTTON, "implicit-friends").in_menu(MenuKind::ServerList)];
+                m.menu = vec![
+                    MenuEntry::new(BUTTON, "implicit-friends").in_menu(MenuKind::SettingsPage),
+                ];
                 m
             },
             state: Shared::new(State::default()),
@@ -190,14 +193,17 @@ fn implicit(host: &mut dyn Host, state: &Shared<State>) -> Result<Vec<(u64, f64)
     Ok(rows)
 }
 
-/// The window of the button under Home: Vencord's "Implicit" tab as a list.
+/// The settings page: Vencord's "Implicit" tab as a list. Why there is none goes on the page.
 fn show(host: &mut dyn Host, state: &Shared<State>) {
     let title = host.t("implicit-friends", &[]);
     let rows = match implicit(host, state) {
         Ok(rows) => rows,
         Err(_) => {
             let body = host.t("implicit-failed", &[]);
-            host.notify(&title, &body);
+            let page = Modal::new(WINDOW, title.clone()).with(ModalItem::Alert(body.clone()));
+            if host.open_modal(page).is_err() {
+                host.notify(&title, &body);
+            }
             return;
         }
     };
@@ -238,8 +244,6 @@ fn show(host: &mut dyn Host, state: &Shared<State>) {
         window = window.with(ModalItem::Alert(note.clone()));
         text = format!("{text}\n{note}");
     }
-    let close = host.t("implicit-close", &[]);
-    window = window.button(ModalButton::new("close", close));
     if host.open_modal(window).is_err() {
         host.notify(&title, &format!("{heading}\n{text}"));
     }
@@ -282,7 +286,7 @@ impl Plugin for ImplicitRelationships {
     fn wants(&self, event: &EventKind) -> bool {
         match event {
             EventKind::Dispatch { name } => interesting(name),
-            EventKind::Ui { name } => *name == "server_list_action",
+            EventKind::Ui { name } => *name == "settings_page_action",
             _ => false,
         }
     }
@@ -292,7 +296,7 @@ impl Plugin for ImplicitRelationships {
     }
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
-        if let Event::Ui(UiEvent::ServerListAction { entry: BUTTON }) = event {
+        if let Event::Ui(UiEvent::SettingsPageAction { entry: BUTTON }) = event {
             show(host, &self.state);
             return Verdict::Pass;
         }
@@ -395,16 +399,21 @@ mod tests {
     }
 
     fn press(p: &ImplicitRelationships, h: &mut Rec) {
-        p.on_event(h, Event::Ui(UiEvent::ServerListAction { entry: BUTTON }));
+        p.on_event(h, Event::Ui(UiEvent::SettingsPageAction { entry: BUTTON }));
     }
 
     #[test]
-    fn the_button_under_home_opens_the_implicit_list() {
+    fn the_settings_page_shows_the_implicit_list() {
         let p = ImplicitRelationships::new();
         assert!(p.wants(&EventKind::Ui {
+            name: "settings_page_action"
+        }));
+        assert!(!p.wants(&EventKind::Ui {
             name: "server_list_action"
         }));
-        assert_eq!(p.manifest().menu[0].menu, MenuKind::ServerList);
+        assert_eq!(p.manifest().menu.len(), 1);
+        assert_eq!(p.manifest().menu[0].id, BUTTON);
+        assert_eq!(p.manifest().menu[0].menu, MenuKind::SettingsPage);
         feed(
             &p,
             "READY",
@@ -429,11 +438,12 @@ mod tests {
             ModalItem::Text("Zed · affinity 0.90\n<@30> · affinity 0.50".into())
         );
         assert_eq!(window.body.len(), 2, "READY seen: no warning");
+        assert!(window.buttons.is_empty(), "a page has no Close button");
         assert!(h.notes.is_empty());
     }
 
     #[test]
-    fn without_windows_or_an_answer_the_button_notifies() {
+    fn without_windows_or_an_answer_the_page_says_why() {
         let p = ImplicitRelationships::new();
         // No windows drawn: the list as a notification, with the warning before READY.
         let mut h = Rec::default().answer("GET", "/users/@me/affinities/users", 200, AFF);
@@ -442,14 +452,23 @@ mod tests {
         assert_eq!(title, "Implicit Friends");
         assert!(body.starts_with("Implicit — 3\n"), "{body}");
         assert!(body.contains("friends list has not been seen"), "{body}");
-        // Discord refuses: a notification says so, and no window opens.
+        // Discord refuses: the page says so.
         let mut h = Rec {
             draws_modals: true,
             ..Rec::default()
         }
         .answer("GET", "/users/@me/affinities/users", 403, "{}");
         press(&p, &mut h);
-        assert!(h.modals.is_empty());
+        assert_eq!(
+            h.modals[0].body,
+            [ModalItem::Alert(
+                "Your affinities could not be loaded.".into()
+            )]
+        );
+        assert!(h.notes.is_empty());
+        // Refused where no windows are drawn: a notification.
+        let mut h = Rec::default().answer("GET", "/users/@me/affinities/users", 403, "{}");
+        press(&p, &mut h);
         assert_eq!(h.notes[0].1, "Your affinities could not be loaded.");
     }
 
