@@ -61,6 +61,8 @@ pub mod modal;
 #[cfg(desktop_locators)]
 pub mod mosaic;
 #[cfg(desktop_locators)]
+pub mod onboarding;
+#[cfg(desktop_locators)]
 pub mod pending;
 #[cfg(desktop_locators)]
 pub mod profile_roles;
