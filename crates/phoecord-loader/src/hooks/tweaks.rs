@@ -12,6 +12,7 @@
 //! | DisableCallIdle | `dmCall` | the solo DM call's 3-minute disconnect timer ends its future at once |
 //! | DisableCallIdle | `guildAfk` | the server AFK move and disconnect timers end their futures at once (two patches) |
 //! | NoPendingCount | `hideFriendRequestsCount` | the friend requests count answers 0: the DM list's Friends row and badge, the inbox's Friends tab and the Home button's count and badge |
+//! | DontRoundMyTimestamps | (enabled) | relative timestamps round down: `relativeTime`'s six rounds and the next-change one call `floor`, whose `+ 0.5` becomes `+ 1.0` (eight patches, written together) |
 //! | SendAndForget | (enabled) | after a forward to one channel or DM, the function that opens it returns at once |
 //!
 //! The rule is the AOB table's, "exactly one match or off": a switch whose locator missed is off,
@@ -43,6 +44,8 @@ pub const CALL_IDLE_ID: &str = "disable_call_idle";
 pub const PENDING_ID: &str = "no_pending_count";
 /// NoAnimations' table in `config.toml`.
 pub const ANIMATIONS_ID: &str = "no_animations";
+/// DontRoundMyTimestamps' table in `config.toml`.
+pub const ROUND_DOWN_ID: &str = "dont_round_my_timestamps";
 /// MoreQuickReactions' table in `config.toml`.
 pub const REACTIONS_ID: &str = "more_quick_reactions";
 /// How many quick reactions MoreQuickReactions shows when `reactionCount` is not set (Vencord's
@@ -72,13 +75,15 @@ pub enum Switch {
     NoFriendCount,
     /// NoAnimations `messageFade`: new and deleted messages show at once.
     NoMessageFade,
+    /// DontRoundMyTimestamps, which has no switch but `enabled`: relative timestamps round down.
+    RoundDown,
     /// MoreQuickReactions `reactionCount`: how many quick reactions, 1 to [`REACTIONS_MOST`].
     QuickReactions(u8),
 }
 
 impl Switch {
     /// The plugins' boolean switches, in the order they are applied and logged.
-    pub const SWITCHES: [Switch; 9] = [
+    pub const SWITCHES: [Switch; 10] = [
         Switch::SpotifyAutoPause,
         Switch::SpotifyIdleActivity,
         Switch::StayAfterForward,
@@ -88,6 +93,7 @@ impl Switch {
         Switch::CallIdleAfk,
         Switch::NoFriendCount,
         Switch::NoMessageFade,
+        Switch::RoundDown,
     ];
 
     /// The plugin's table in `config.toml`.
@@ -101,6 +107,7 @@ impl Switch {
             Switch::CallIdleDm | Switch::CallIdleAfk => CALL_IDLE_ID,
             Switch::NoFriendCount => PENDING_ID,
             Switch::NoMessageFade => ANIMATIONS_ID,
+            Switch::RoundDown => ROUND_DOWN_ID,
         }
     }
 
@@ -111,7 +118,7 @@ impl Switch {
             Switch::SpotifyIdleActivity => "keepActivityWhenIdle",
             Switch::QuickReactions(_) => "reactionCount",
             Switch::ComposerGift => "gift",
-            Switch::StayAfterForward | Switch::ExpandRoles => "enabled",
+            Switch::StayAfterForward | Switch::ExpandRoles | Switch::RoundDown => "enabled",
             Switch::CallIdleDm => "dmCall",
             Switch::CallIdleAfk => "guildAfk",
             Switch::NoFriendCount => "hideFriendRequestsCount",
@@ -123,6 +130,13 @@ impl Switch {
     /// build. A switch of several patches gets all of them or none: one miss is a miss of the
     /// switch.
     pub fn patches(self, tweaks: &Tweaks) -> Result<Vec<Patch>, String> {
+        if self == Switch::RoundDown {
+            return tweaks
+                .round_down
+                .as_ref()
+                .map(|all| all.to_vec())
+                .map_err(|e| format!("locator missed: {e}"));
+        }
         let pair = match self {
             Switch::ExpandRoles => Some(&tweaks.expand_roles),
             Switch::CallIdleAfk => Some(&tweaks.call_idle_afk),
@@ -143,6 +157,9 @@ impl Switch {
         let found = match self {
             Switch::ExpandRoles | Switch::CallIdleAfk | Switch::NoMessageFade => {
                 return Err("a switch of two patches".into());
+            }
+            Switch::RoundDown => {
+                return Err("a switch of eight patches".into());
             }
             Switch::CallIdleDm => &tweaks.call_idle_dm,
             Switch::NoFriendCount => &tweaks.no_friend_count,
@@ -523,6 +540,22 @@ mod tests {
         // Phoenix's own count is nothing to write.
         let same = Switch::QuickReactions(3).patch(&t).unwrap();
         assert_eq!(check(&same, &[3, 0, 0, 0]), Ok(false));
+    }
+
+    #[test]
+    fn rounding_down_is_eight_patches_all_or_none() {
+        let mut t = Tweaks::missed("not found");
+        assert!(Switch::RoundDown.patches(&t).is_err());
+        let call = patch(&[0xe2, 0xbe, 0xee, 0x10], &[0xe2, 0x35, 0xee, 0x10]);
+        t.round_down = Ok([call; 8]);
+        assert_eq!(Switch::RoundDown.patches(&t), Ok(vec![call; 8]));
+        assert_eq!(
+            wanted(&config(
+                "[plugins.dont_round_my_timestamps]
+enabled = true"
+            )),
+            vec![Switch::RoundDown]
+        );
     }
 
     #[test]
