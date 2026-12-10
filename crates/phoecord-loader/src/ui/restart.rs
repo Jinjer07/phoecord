@@ -24,6 +24,7 @@ pub const AT_START: &[&str] = &[
     tweaks::PENDING_ID,
     tweaks::ANIMATIONS_ID,
     tweaks::REACTIONS_ID,
+    crate::oneko_window::ID,
     calls::ID,
     collapse_channels::ID,
     font::ID,

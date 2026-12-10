@@ -182,6 +182,35 @@ impl Neko {
     }
 }
 
+/// The picture at `cell` of an RGBA `sheet` (`width` pixels wide, 32 px cells) scaled to
+/// `side` by `side` pixels with the nearest pixel (the sheet is pixel art), as the
+/// premultiplied BGRA rows a layered window takes, top row first.
+pub fn frame_bgra(sheet: &[u8], width: u32, cell: Cell, side: u32) -> Vec<u8> {
+    let cell_px = SIZE as u32;
+    let mut out = vec![0u8; (side * side * 4) as usize];
+    if side == 0 {
+        return out;
+    }
+    for y in 0..side {
+        for x in 0..side {
+            let sx = u32::from(cell.0) * cell_px + x * cell_px / side;
+            let sy = u32::from(cell.1) * cell_px + y * cell_px / side;
+            let at = ((sy * width + sx) * 4) as usize;
+            let Some(px) = sheet.get(at..at + 4) else {
+                continue;
+            };
+            let a = u32::from(px[3]);
+            let premul = |c: u8| ((u32::from(c) * a + 127) / 255) as u8;
+            let o = ((y * side + x) * 4) as usize;
+            out[o] = premul(px[2]);
+            out[o + 1] = premul(px[1]);
+            out[o + 2] = premul(px[0]);
+            out[o + 3] = px[3];
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,5 +302,25 @@ mod tests {
                 assert!(c < COLUMNS && r < ROWS, "{name}");
             }
         }
+    }
+
+    #[test]
+    fn a_frame_is_cut_scaled_and_premultiplied() {
+        // A 256 by 128 sheet: cell (1, 0) red at half alpha, the rest clear.
+        let (w, h) = (256u32, 128u32);
+        let mut sheet = vec![0u8; (w * h * 4) as usize];
+        for y in 0..32 {
+            for x in 32..64 {
+                let at = ((y * w + x) * 4) as usize;
+                sheet[at..at + 4].copy_from_slice(&[255, 0, 0, 128]);
+            }
+        }
+        let one = frame_bgra(&sheet, w, (1, 0), 32);
+        assert_eq!(&one[..4], &[0, 0, 128, 128], "BGRA, premultiplied");
+        let double = frame_bgra(&sheet, w, (1, 0), 64);
+        assert_eq!(double.len(), 64 * 64 * 4);
+        assert_eq!(&double[(63 * 64 + 63) * 4..], &[0, 0, 128, 128]);
+        let clear = frame_bgra(&sheet, w, (0, 0), 32);
+        assert!(clear.iter().all(|&b| b == 0));
     }
 }
