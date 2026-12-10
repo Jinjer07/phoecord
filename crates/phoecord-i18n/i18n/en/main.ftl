@@ -228,6 +228,7 @@ plugin-desc-hide_composer_buttons = Hide the Nitro Gift button in the chat bar (
 plugin-desc-no_accidental_calls = Hide the DM header's call buttons; call from the "+" menu or a right-click instead (Phoenix)
 plugin-desc-collapse_channels = Keeps the channel column at a fixed, narrow width (Phoenix)
 plugin-desc-send_and_forget = Stay in the current channel after forwarding a message to one channel (Phoenix)
+plugin-desc-no_onboarding_delay = Skip the 3-second waits of a server's onboarding (Phoenix)
 plugin-desc-always_expand_roles = Draw every role in profile popouts, with no "View All Roles" button (Phoenix)
 plugin-desc-no_f1 = Stop F1 from opening Discord's help page (Phoenix)
 plugin-desc-no_pending_count = Hide the count of incoming friend requests (Phoenix)
