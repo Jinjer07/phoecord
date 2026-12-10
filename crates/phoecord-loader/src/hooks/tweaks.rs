@@ -12,6 +12,7 @@
 //! | DisableCallIdle | `dmCall` | the solo DM call's 3-minute disconnect timer ends its future at once |
 //! | DisableCallIdle | `guildAfk` | the server AFK move and disconnect timers end their futures at once (two patches) |
 //! | NoPendingCount | `hideFriendRequestsCount` | the friend requests count answers 0: the DM list's Friends row and badge, the inbox's Friends tab and the Home button's count and badge |
+//! | NoOnboardingDelay | (enabled) | the onboarding page's two 3-second waits are zero (two patches, written together) |
 //! | SendAndForget | (enabled) | after a forward to one channel or DM, the function that opens it returns at once |
 //!
 //! The rule is the AOB table's, "exactly one match or off": a switch whose locator missed is off,
@@ -43,6 +44,8 @@ pub const CALL_IDLE_ID: &str = "disable_call_idle";
 pub const PENDING_ID: &str = "no_pending_count";
 /// NoAnimations' table in `config.toml`.
 pub const ANIMATIONS_ID: &str = "no_animations";
+/// NoOnboardingDelay's table in `config.toml`.
+pub const ONBOARDING_ID: &str = "no_onboarding_delay";
 /// MoreQuickReactions' table in `config.toml`.
 pub const REACTIONS_ID: &str = "more_quick_reactions";
 /// How many quick reactions MoreQuickReactions shows when `reactionCount` is not set (Vencord's
@@ -72,13 +75,16 @@ pub enum Switch {
     NoFriendCount,
     /// NoAnimations `messageFade`: new and deleted messages show at once.
     NoMessageFade,
+    /// NoOnboardingDelay, which has no switch but `enabled`: no 3-second waits in a server's
+    /// onboarding.
+    NoOnboardingDelay,
     /// MoreQuickReactions `reactionCount`: how many quick reactions, 1 to [`REACTIONS_MOST`].
     QuickReactions(u8),
 }
 
 impl Switch {
     /// The plugins' boolean switches, in the order they are applied and logged.
-    pub const SWITCHES: [Switch; 9] = [
+    pub const SWITCHES: [Switch; 10] = [
         Switch::SpotifyAutoPause,
         Switch::SpotifyIdleActivity,
         Switch::StayAfterForward,
@@ -88,6 +94,7 @@ impl Switch {
         Switch::CallIdleAfk,
         Switch::NoFriendCount,
         Switch::NoMessageFade,
+        Switch::NoOnboardingDelay,
     ];
 
     /// The plugin's table in `config.toml`.
@@ -101,6 +108,7 @@ impl Switch {
             Switch::CallIdleDm | Switch::CallIdleAfk => CALL_IDLE_ID,
             Switch::NoFriendCount => PENDING_ID,
             Switch::NoMessageFade => ANIMATIONS_ID,
+            Switch::NoOnboardingDelay => ONBOARDING_ID,
         }
     }
 
@@ -111,7 +119,7 @@ impl Switch {
             Switch::SpotifyIdleActivity => "keepActivityWhenIdle",
             Switch::QuickReactions(_) => "reactionCount",
             Switch::ComposerGift => "gift",
-            Switch::StayAfterForward | Switch::ExpandRoles => "enabled",
+            Switch::StayAfterForward | Switch::ExpandRoles | Switch::NoOnboardingDelay => "enabled",
             Switch::CallIdleDm => "dmCall",
             Switch::CallIdleAfk => "guildAfk",
             Switch::NoFriendCount => "hideFriendRequestsCount",
@@ -127,6 +135,7 @@ impl Switch {
             Switch::ExpandRoles => Some(&tweaks.expand_roles),
             Switch::CallIdleAfk => Some(&tweaks.call_idle_afk),
             Switch::NoMessageFade => Some(&tweaks.no_message_fade),
+            Switch::NoOnboardingDelay => Some(&tweaks.onboarding_delay),
             _ => None,
         };
         if let Some(pair) = pair {
@@ -141,7 +150,10 @@ impl Switch {
     /// The patch of a one-patch switch, as the locators found it on this build.
     fn patch(self, tweaks: &Tweaks) -> Result<Patch, String> {
         let found = match self {
-            Switch::ExpandRoles | Switch::CallIdleAfk | Switch::NoMessageFade => {
+            Switch::ExpandRoles
+            | Switch::CallIdleAfk
+            | Switch::NoMessageFade
+            | Switch::NoOnboardingDelay => {
                 return Err("a switch of two patches".into());
             }
             Switch::CallIdleDm => &tweaks.call_idle_dm,
@@ -523,6 +535,22 @@ mod tests {
         // Phoenix's own count is nothing to write.
         let same = Switch::QuickReactions(3).patch(&t).unwrap();
         assert_eq!(check(&same, &[3, 0, 0, 0]), Ok(false));
+    }
+
+    #[test]
+    fn no_onboarding_delay_is_two_patches_all_or_none() {
+        let mut t = Tweaks::missed("not found");
+        assert!(Switch::NoOnboardingDelay.patches(&t).is_err());
+        let wait = patch(&[3], &[0]);
+        t.onboarding_delay = Ok([wait, wait]);
+        assert_eq!(Switch::NoOnboardingDelay.patches(&t), Ok(vec![wait, wait]));
+        assert_eq!(
+            wanted(&config(
+                "[plugins.no_onboarding_delay]
+enabled = true"
+            )),
+            vec![Switch::NoOnboardingDelay]
+        );
     }
 
     #[test]

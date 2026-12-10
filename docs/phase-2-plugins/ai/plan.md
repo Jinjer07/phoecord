@@ -254,9 +254,11 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 **Left:** everything. **Where:** rail, channel and member lists, roles, friends. **From:** 3.2.3.
 
-### P.63. NoOnboardingDelay (owner: not assigned; 1.x)
+### P.63. NoOnboardingDelay (owner: ken; 1.x)
 
-**Left:** everything. **Where:** rail, channel and member lists, roles, friends. **From:** 3.2.3.
+**Done:** `no_onboarding_delay`, Vencord's port: the onboarding page's two 3-second timer awaits (`nav/member/onboarding.rs`, async blocks that then update the page) made zero by two loader patches (`locate::onboarding`: `push 3; pop r8; xor r9d, r9d; call` → `push 0`, the timer helper answers ready for a zero duration); found on 0.1.0.2498 and 0.1.0.2208; stand-in tests.
+
+**Left:** the live run (2.5.1). **Where:** rail, channel and member lists, roles, friends. **From:** 3.2.3.
 
 ### P.64. NoSystemBadge (owner: not assigned; 1.x)
 

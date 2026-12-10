@@ -121,7 +121,7 @@ The 29 🎨 plugins of v1.0 (RoleColorEverywhere moved to 1.x, 3.2.3, ruling 202
 | NoMaskedUrlPaste | No masked link on paste over text | 🎨 UI | 1.x | 3.2.1 |
 | NoMiddleClickPaste | No middle-click paste on Linux | 🎨 UI | 1.x | 3.2.1 |
 | NoMosaic | Remove the image mosaic | 🖌️ Theme | v1.0 | done: 2.4.15: the loader detours the client's media mosaic (structural `mosaic`) and lays out each item alone, at its own size, one under another; on from the client's start (a restart applies the switch); run on 0.1.0.2498; `inlineVideo` (Vencord's key, default on) is kept but does nothing yet and the full-width choice is not ported: 2.5.1 |
-| NoOnboardingDelay | Skip the onboarding delay | 🎨 UI | 1.x | 3.2.3 |
+| NoOnboardingDelay | Skip the onboarding delay | 🎨 UI | 1.x | done (P.63): `no_onboarding_delay`, the onboarding page's two 3-second waits (`nav/member/onboarding.rs`) made zero by two loader patches; found on 0.1.0.2498 and 0.1.0.2208; needs a client restart; live run in 2.5.1 |
 | NoPendingCount | Hide pending request counts | 🎨 UI | 1.x | 2.4.27 (counts are computed on the client; hiding them on the wire would hide the requests too); friend requests count hidden (#338, merged, not run on Phoenix), message requests, premium offers and the Pending tab not yet |
 | NoAnimations | New and deleted messages show at once, with no fade (not a Vencord plugin) | 🎨 UI | 1.x | 2.4.27 (merged, not run on Phoenix) |
 | NotificationVolume | Play notification, call and other app sounds quieter (not a Vencord plugin) | 🎨 UI | 1.x | 2.4.27 (merged, not run on Phoenix); Sunbird's `notification-volume` hooks the same player; found statically on Stable 2.0.101321 |

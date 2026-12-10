@@ -86,6 +86,7 @@ pub mod no_animations;
 pub mod no_blocked_messages;
 pub mod no_f1;
 pub mod no_mosaic;
+pub mod no_onboarding_delay;
 pub mod no_pending_count;
 pub mod no_profile_themes;
 pub mod no_reply_mention;
@@ -1468,6 +1469,7 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(no_accidental_calls::NoAccidentalCalls::new()),
         Box::new(collapse_channels::CollapseChannels::new()),
         Box::new(send_and_forget::SendAndForget::new()),
+        Box::new(no_onboarding_delay::NoOnboardingDelay::new()),
         Box::new(always_expand_roles::AlwaysExpandRoles::new()),
         Box::new(no_f1::NoF1::new()),
         Box::new(disable_call_idle::DisableCallIdle::new()),
