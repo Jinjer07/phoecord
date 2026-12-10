@@ -192,6 +192,10 @@ static LAYER_ENTITY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64
 /// seconds at 60 frames a second.
 const WATCH_FRAMES: u64 = 120;
 
+/// How many frames a plugin's settings page waits for its window: the plugin may ask Discord
+/// first (fifteen seconds at 60 frames a second).
+const PAGE_FRAMES: u64 = 900;
+
 /// For [`crate::hooks::frames::set_poller`]: marks the root view dirty once a plugin opened or
 /// closed a modal ([`crate::ui::modal::take_redraw`]); `true` then.
 pub fn redraw_if_wanted(app: usize) -> bool {
@@ -204,6 +208,9 @@ pub fn redraw_if_wanted(app: usize) -> bool {
         // id is the one the root view's render was given.
         unsafe { crate::hooks::frames::notify(app, entity) };
     }
+    // The settings view renders its page only when asked: a plugin's page waits for this.
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    crate::hooks::settings_page::redraw(app);
     true
 }
 
@@ -213,13 +220,29 @@ pub fn redraw_if_wanted(app: usize) -> bool {
 /// # Safety
 /// On the client's UI thread, outside a draw; `window` is the client's own or `0`.
 pub unsafe fn watch(window: usize) {
+    // SAFETY: forwarded from the caller's contract.
+    unsafe { watch_frames(window, WATCH_FRAMES) };
+}
+
+/// [`watch`] for a click on a plugin's settings page or its sidebar row.
+///
+/// # Safety
+/// As [`watch`].
+pub unsafe fn watch_page(window: usize) {
+    // SAFETY: forwarded from the caller's contract.
+    unsafe { watch_frames(window, PAGE_FRAMES) };
+}
+
+/// # Safety
+/// As [`watch`].
+unsafe fn watch_frames(window: usize, frames: u64) {
     let window = match window {
         0 => LAYER_WINDOW.load(Ordering::Relaxed),
         w => w,
     };
     if window != 0 {
         // SAFETY: the caller's contract.
-        unsafe { crate::hooks::frames::poll(window, WATCH_FRAMES) };
+        unsafe { crate::hooks::frames::poll(window, frames) };
     }
 }
 
@@ -495,9 +518,15 @@ unsafe fn field(
         (Some(inputs), Some(key)) => {
             let mut said = None;
             let field = unsafe {
-                builders.text_input(mem, &mut *inputs.fields, inputs.at, key, typed, |text| {
-                    said = Some(text.to_string())
-                })
+                builders.text_input(
+                    mem,
+                    &mut *inputs.fields,
+                    inputs.at,
+                    key,
+                    typed,
+                    "",
+                    |text| said = Some(text.to_string()),
+                )
             };
             if let Some(text) = said {
                 inputs.typed.push((id.to_string(), text));
@@ -669,6 +698,38 @@ pub fn escape_down() -> bool {
         process == GetCurrentProcessId()
             && (GetAsyncKeyState(i32::from(VK_ESCAPE)) as u16) & 0x8000 != 0
     }
+}
+
+/// The height of the client's window in logical pixels (its client area over the DPI scale),
+/// while the window in front is this process's.
+#[cfg(windows)]
+pub fn client_height() -> Option<f32> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetClientRect, GetForegroundWindow, GetWindowThreadProcessId,
+    };
+    // SAFETY: plain queries; the out parameters are locals.
+    unsafe {
+        let window = GetForegroundWindow();
+        if window.is_null() {
+            return None;
+        }
+        let mut process = 0u32;
+        GetWindowThreadProcessId(window, &mut process);
+        let mut rect: RECT = std::mem::zeroed();
+        if process != GetCurrentProcessId() || GetClientRect(window, &mut rect) == 0 {
+            return None;
+        }
+        let dpi = GetDpiForWindow(window).max(96);
+        Some((rect.bottom - rect.top) as f32 * 96.0 / dpi as f32)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn client_height() -> Option<f32> {
+    None
 }
 
 #[cfg(not(windows))]

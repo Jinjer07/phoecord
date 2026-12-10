@@ -69,6 +69,8 @@ pub enum Surface {
     Plain,
     /// A tinted panel with a hairline border and 8 px corners.
     Card(Tone),
+    /// An opaque panel, for what stands over the client's own content.
+    Floating,
     /// A quote-like panel: a 2 px bar of the tone on its left, a faint tint.
     Quote(Tone),
     /// A small label with round ends.
@@ -77,6 +79,16 @@ pub enum Surface {
     Button(Tone),
     /// A link-like button: only text, of the tone.
     Link(Tone),
+    /// A button under Home in the server list: a pill [`CHIP_WIDTH`] px wide, its text centred.
+    Chip,
+    /// A button that is only an icon, as the chat input's own: a [`ICON_BUTTON`] px square.
+    IconButton,
+    /// [`Surface::IconButton`] filled with the tone: a switch that is on.
+    IconSwitch(Tone),
+    /// A round button of the server list, as wide as the list's own icons are tall.
+    RailIcon,
+    /// Layout: the children centred across a column.
+    Centered,
     /// A round dot, `size` px across.
     Dot { tone: Tone, size: f32 },
     /// A message row's wash: the whole width, a faint tint of the tone.
@@ -110,6 +122,11 @@ pub enum Hover {
     },
 }
 
+/// The width of a [`Surface::Chip`]: what fits the server list.
+pub const CHIP_WIDTH: f32 = 56.0;
+/// The side of a [`Surface::IconButton`].
+pub const ICON_BUTTON: f32 = 32.0;
+
 /// One thing to draw.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Node {
@@ -124,6 +141,14 @@ pub enum Node {
         url: String,
         width: f32,
         height: f32,
+    },
+    /// One of the client's bundled icons (`icons/Bell.svg`), `size` px square, in `color`
+    /// (`0xRRGGBB`); `text` is drawn instead where it cannot be built.
+    Icon {
+        path: &'static str,
+        size: f32,
+        color: u32,
+        text: String,
     },
     Box(Boxed),
 }
@@ -217,7 +242,7 @@ impl Node {
     pub fn boxed(&self) -> Option<&Boxed> {
         match self {
             Node::Box(b) => Some(b),
-            Node::Text { .. } | Node::Image { .. } => None,
+            Node::Text { .. } | Node::Image { .. } | Node::Icon { .. } => None,
         }
     }
 
@@ -266,7 +291,7 @@ impl Node {
         fn walk<'a>(node: &'a Node, out: &mut Vec<&'a str>) {
             match node {
                 Node::Text { text, .. } => out.push(text),
-                Node::Image { .. } => {}
+                Node::Image { .. } | Node::Icon { .. } => {}
                 Node::Box(b) => b.children.iter().for_each(|c| walk(c, out)),
             }
         }

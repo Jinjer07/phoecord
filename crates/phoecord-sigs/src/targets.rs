@@ -123,6 +123,14 @@ pub struct Targets {
     /// The message's media mosaic (`locate::mosaic::mosaic`), `func` and `child` as RVAs;
     /// NoMosaic (2.4.15) detours `func`. Kept apart from [`Targets::report`] like `tweaks`.
     pub mosaic: Found<Mosaic>,
+    /// The image element's `into_any_element` (`locate::image::image_into_any`, #438) as an RVA,
+    /// and the element's size: the loader's `element_image_into_any` in place of a per-build
+    /// signature, taken only when the size is the one the loader builds.
+    pub image_into_any: Found<(usize, usize)>,
+    /// Each view render of [`crate::locate::views::VIEW_TYPES`] by its loader name, as an RVA
+    /// (2.4.30): the loader's `*_render` targets in place of per-build signatures.
+    #[serde(default)]
+    pub view_renders: Vec<(String, Found<usize>)>,
 }
 
 /// The server list's entry function and render, with where its list state sits (RVAs and field
@@ -207,6 +215,9 @@ pub struct Tweaks {
     /// NoAnimations `messageFade`: the two calls to Mana's instant-motion check in the message
     /// arrival and deleted row renders, made to answer true, in that order.
     pub no_message_fade: Found<[Patch; 2]>,
+    /// The `Svg` element builders, as RVAs: what draws PhoeCord's icon buttons with the client's
+    /// bundled icons (`locate::svg`). Not a patch; here so a miss is no failed build check.
+    pub svg: Found<crate::locate::svg::SvgBuilders>,
 }
 
 /// The names [`Tweaks::report`] prints, in its order.
@@ -221,6 +232,7 @@ pub const TWEAK_NAMES: &[&str] = &[
     "call_idle_afk",
     "no_friend_count",
     "no_message_fade",
+    "svg",
 ];
 
 impl Tweaks {
@@ -237,6 +249,7 @@ impl Tweaks {
             call_idle_afk: Err(why.to_owned()),
             no_friend_count: Err(why.to_owned()),
             no_message_fade: Err(why.to_owned()),
+            svg: Err(why.to_owned()),
         }
     }
 
@@ -256,6 +269,12 @@ impl Tweaks {
             call_idle_afk: call_idle::guild_afk_patches(ix).map(|p| p.map(|p| Patch::of(p, rva))),
             no_friend_count: counts::friend_requests_patch(ix).map(|p| Patch::of(p, rva)),
             no_message_fade: message_fade::fade_patches(ix).map(|p| p.map(|p| Patch::of(p, rva))),
+            svg: crate::locate::svg::svg_builders(ix).map(|s| crate::locate::svg::SvgBuilders {
+                new: rva(s.new),
+                path: rva(s.path),
+                into_any: rva(s.into_any),
+                ..s
+            }),
         }
     }
 
@@ -306,6 +325,13 @@ impl Tweaks {
             ("call_idle_afk", pair(&self.call_idle_afk)),
             ("no_friend_count", patch(&self.no_friend_count)),
             ("no_message_fade", pair(&self.no_message_fade)),
+            (
+                "svg",
+                self.svg
+                    .as_ref()
+                    .map(|s| format!("{s:x?}"))
+                    .map_err(Clone::clone),
+            ),
         ]
     }
 }
@@ -338,6 +364,8 @@ impl Targets {
                     user_menu: Err(not_x86()),
                     rail: Err(not_x86()),
                     mosaic: Err(not_x86()),
+                    image_into_any: Err(not_x86()),
+                    view_renders: Vec::new(),
                 };
             }
         };
@@ -423,6 +451,9 @@ impl Targets {
                 child: rva(m.child),
                 ..m
             }),
+            image_into_any: crate::locate::image::image_into_any(ix)
+                .map(|(f, size)| (rva(f), size)),
+            view_renders: view_renders(ix, rva),
         }
     }
 
@@ -630,4 +661,20 @@ fn overlay_render(ix: &Index<'_>) -> Found<OverlayRender> {
         render: modal.overlay_render,
         args: modal.overlay_args,
     })
+}
+/// [`Targets::view_renders`]: every view of `VIEW_TYPES` found from its type name, given
+/// `Div::into_any_element` from the GPUI builders; nothing when the builders miss.
+fn view_renders(ix: &Index<'_>, rva: impl Fn(usize) -> usize) -> Vec<(String, Found<usize>)> {
+    let Ok(gpui) = crate::locate::gpui::gpui(ix) else {
+        return Vec::new();
+    };
+    crate::locate::views::VIEW_TYPES
+        .iter()
+        .map(|&(name, type_name)| {
+            let found =
+                crate::locate::views::view_render(ix, type_name.as_bytes(), gpui.div_into_any)
+                    .map(&rva);
+            (name.to_owned(), found)
+        })
+        .collect()
 }

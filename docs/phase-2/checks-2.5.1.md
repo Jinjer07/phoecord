@@ -57,7 +57,7 @@ Replaced `theme.toml` with `themes\high-contrast.toml`: `theme: "High Contrast" 
 |---|---|---|
 | Commands (`/phoecord`) | server channels PASS; DMs fixed, live check pending | In a server the picker lists the subcommands and `/phoecord plugins` answers. In a DM the client asks only `/users/@me/application-command-index`, which was not patched; patched now, with `contexts` and `integration_types`. |
 | ShowHiddenThings | PASS | "Show hidden things" in a channel's menu posted that server's flags as a message only you see. No timed-out member was there to list. |
-| FakeDeafen | fixed, live check pending | The channel menu entries show. A button pinned over the account panel reported success and drew nothing, so it moved to the chat bar. A voice call was not joined: the owner's account was in one on another client. Retest of the PR: the chat bar button clicks register but its notification showed a raw string key, and the menu had two entries; both fixed (own strings, one entry labelled by state), to be checked again. |
+| FakeDeafen | fixed, live check pending | The channel menu entries show. A button pinned over the account panel reported success and drew nothing, so it moved to the chat bar. A voice call was not joined: the owner's account was in one on another client. Retest of the PR: the chat bar button clicks register but its notification showed a raw string key, and the menu had two entries; both fixed (own strings, one entry labelled by state), to be checked again. Voice, on d9d1eb3c: joined muted, `voice state updated to fake deafen` then the normal one; the client did not deafen itself (PASS). An icon pinned over the account panel (73c7a683) covered the microphone and got no clicks (FAIL); it is now an icon in the chat bar, to be checked. |
 
 ## Not run (reason)
 - Install tab "Discord build" row with 2498 (2.4.22 b): the installer GUI is not an installed app, computer use cannot open it by name. Next time.
@@ -95,6 +95,10 @@ PhoeCord 0.9.7 built from `main` at `79fbb912`, the fresh loader copied over `ve
 - 6. `loader.log`: `client build: version 0.1.0.2498 .text sha256 150b5198… (detected in 430 ms)`, `using signature table 0.1.0.2498`; `launch.log`, same pid: `loader connected: build 0.1.0.2498, hash 150b5198…, UI layer on (loader 0.9.7, ...)`. Both say the UI layer is on: bug 2 does not reproduce with the table.
 - 10. `launched with transport proxy`, `network: through the proxy for this launch`, `ipc: reported to the proxy (attempt 1)`, loader 0.9.7. UI hooks still off: `view wrap: without the avatar and the text fields (layouts of build 0.1.0.2498 not adapted yet (2.5.1))`, and, from one missing locator `element_image_into_any` (no signature for 2498): `background: off (...)` and `typing rows: no avatars (...)`.
 
+## Member-list clicks on 0.1.0.2498 (2026-12-09) — the client's own
+
+A left or right click on a member-list row does nothing; clicks on message authors and DM rows work. Same with ForceOwnerCrown off, with `PHOECORD_SKIP` naming every part, and with `--gate-only` (the access gate is the only hook), so it is not PhoeCord's. Known issue in RUNBOOK 2a. Phoenix without the loader cannot be tried: the access screen blocks it.
+
 ## Found in batch 2
 5. `phoecord setup --channel phoenix --loader` reports `no app-x.y.z build` for Phoenix's flat layout, although Phoenix gets its loader injected by `phoecord launch` (#434).
 6. `settings_page`'s modal test read English text while the page follows the system language, so `check.ps1` failed on a Russian UI (#431).
@@ -112,3 +116,55 @@ Bug 2 is closed by check 15 (it came from the missing table). Still not run: che
 | rmcord | No button | The title bar button was never ported | "Delete My Messages" in the channel menu, with a confirmation; fixed, live check pending |
 
 A first recheck on 2026-12-09 at 22:06 saw "View Permissions", "Voice Tools" and "Delete My Messages" in a text channel's menu and the click reach the plugin; no window was drawn, because the loader did not register its modal surface behind a proxy (fixed in #425 afterwards). Not rechecked since.
+
+## Live checks pending: settings UI (2026-12-09, PR #433)
+
+Fixed in code and unit-tested; the two new signatures resolve on 0.1.0.2498 with `phoecord check`. Nothing below was seen on screen.
+
+| Item | Status |
+|---|---|
+| 1. No painted box behind a settings modal | fixed, live check pending |
+| 2. A tall modal fits the window, its body scrolls under the header | fixed, live check pending |
+| 3. Text settings are a plain field holding the value, with `(empty)` or the mask as placeholder | fixed, live check pending |
+| 4. Choice settings read as words, translated | fixed, live check pending |
+| 5. Filter dropdown, favourite stars | fixed, live check pending |
+| 6. Modal and filter list animations, hover | fixed, live check pending |
+| 7. Restart card instead of a modal, the page does not move; Filter by Tags | fixed, live check pending |
+
+## Owner's live findings, 2026-12-09: lists and voice (0.1.0.2498, proxy transport)
+
+| Plugin | Cause | State |
+|:---|:---|:---|
+| PinDMs | no `dm_list_ids` signature for 2498; the user menu gives no channel id and its anchor is added by another function; the pins reached the loader only at start; the 📌 read a moved offset | DM order and live re-pin **passed**; "Pin DM" in the menu and the 📌 fixed, **live check pending** |
+| BetterFolders | the rail hook has no signature on 2498, and `READY` held no folders (Phoenix tells the gateway which settings it has cached) | fixed (the proxy resets that version in `IDENTIFY`), **passed** live |
+| UserVoiceShow | did not show on 2498 | archived (owner), see #448 |
+| DisableCallIdle | not found: both patches apply and cover the only client timers (disassembly) | **not checked live**: needs 4 minutes alone in a DM call and a server AFK timeout |
+
+## Rail and chat bar, 2026-12-09 (0.1.0.2498, `phoecord launch`)
+
+The owner found these broken in a live test.
+
+| Plugin | Cause | State |
+|:---|:---|:---|
+| ReadAllNotificationsButton | full-width text button stretched over the rail; a failed ask over the loader pipe returned no buttons, so it blinked | round button seen; name on hover pending |
+| BetterSessions | no modal host on the proxy transport; the rail was not wrapped for this plugin alone | now a settings page, live check pending |
+| Experiments | the same | settings page seen working |
+| SilentMessageToggle | text pill; its state lives in the proxy and did not reach the loader | bell toggling seen; new position and tooltip pending |
+| HideComposerButtons `gift` | no fault found in the patch; a change applies after a restart | seen: no gift button in a DM |
+
+## Owner's live run, 2026-12-09: profile and server plugins (0.1.0.2498, proxy transport)
+
+| Plugin | Found | Cause | Fix | Checked live after the fix |
+|---|---|---|---|---|
+| ShowConnections | no icons on profiles | the loader had no profile data on the proxy transport; no image element on this build | `profile.get` from the loader; named buttons | passed (2026-12-10: an opaque panel under the popout card and at the bottom of the DM side panel; clicks on the accounts not tried) |
+| GlobalBadges | no badges on profiles | as above, and the client cannot draw another host's badge picture | badge names on the profile | the list loads (6363 users); no profile with badges seen yet, live check pending |
+| ViewIcons | nothing visible | the proxy's plugins had no window and no link opener | window with the link and "Open in Browser" | passed |
+| ServerInfo | nothing visible | the proxy's plugins had no window | the proxy's window relay; the owner's name also from their profile ("Server Owner: Loading…" stayed) | passed except the owner's name, live check pending |
+
+## Release 0.9.8: what passed live (2026-12-10, 0.1.0.2498, proxy transport)
+
+This supersedes the "live check pending" state of the rows above for the items listed; rows not named here keep theirs.
+
+- Settings: a modal closes by X, Escape or a click outside; the Vencord filters; the Restart card; Manage plugin UI elements; Experiments and Sessions as settings pages; one round Read All button.
+- Plugins: ForceOwnerCrown, CallTimer (panel and hover), PinDMs, BetterFolders, PermissionsViewer (member menu included), VoiceChatUtilities, CopyEmojiMarkdown, rmcord, ShowConnections (card), ServerInfo, ViewIcons, FakeDeafen (icon), SilentMessageToggle (icon), `/phoecord` in DMs, BlurNSFW pictures (P.15), MutualGroupDMs (P.2).
+- Still open: DisableCallIdle (4 minutes alone in a DM call, `disable_call_idle: the dmCall timer ran` in `loader.log`); member-list rows are dead on 0.1.0.2498 itself (RUNBOOK 2a).

@@ -33,6 +33,10 @@ pub type Sink = Arc<dyn Fn(String) + Send + Sync>;
 /// to run one. [`crate::Proxy`] is the real one; set it with [`set_ui`] before [`spawn`].
 pub trait UiHost: Send + Sync {
     fn menu_items(&self) -> Vec<ipc::MenuItem>;
+    /// The account the gateway's `READY` named.
+    fn account_id(&self) -> Option<u64> {
+        None
+    }
     fn menu_action(&self, plugin: &str, entry: &str, click: &ipc::Click) -> Result<(), String>;
     /// What the user did with a window of one of the proxy's plugins.
     fn modal_event(&self, _plugin: &str, _event: phoecord_core::UiEvent<'_>) -> Result<(), String> {
@@ -225,6 +229,12 @@ pub fn serve_connection<R: BufRead, W: Write>(
                 let shown: String = payload.chars().take(200).collect();
                 tracing::debug!("loader ui.event {name}: {shown}");
             }
+            Msg::AccountGet { id } => {
+                let user_id = UI.get().and_then(|ui| ui.account_id());
+                if let Err(e) = reply_to(&mut writer, &Msg::AccountValue { id, user_id }) {
+                    break format!("write failed: {e}");
+                }
+            }
             Msg::MenuGet { id } => {
                 let items = UI.get().map(|ui| ui.menu_items()).unwrap_or_default();
                 if let Err(e) = reply_to(&mut writer, &Msg::MenuItems { id, items }) {
@@ -252,10 +262,18 @@ pub fn serve_connection<R: BufRead, W: Write>(
                     break format!("write failed: {e}");
                 }
             }
+            Msg::ProfileGet { id, user } => {
+                let (url, body) = crate::profile_cache::get(user).unzip();
+                if let Err(e) = reply_to(&mut writer, &Msg::ProfileData { id, url, body }) {
+                    break format!("write failed: {e}");
+                }
+            }
             Msg::MenuItems { .. }
             | Msg::PluginsList { .. }
+            | Msg::AccountValue { .. }
             | Msg::ModalOp { .. }
-            | Msg::TimeoutValue { .. } => {
+            | Msg::TimeoutValue { .. }
+            | Msg::ProfileData { .. } => {
                 break "dropped: a reply sent to the proxy".to_string();
             }
             Msg::PluginsGet { id } => {
@@ -405,6 +423,7 @@ mod tests {
                 entry: "view_raw".into(),
                 label: "View Raw".into(),
                 menu: "message".into(),
+                on: None,
             }]
         }
         fn menu_action(&self, plugin: &str, entry: &str, c: &ipc::Click) -> Result<(), String> {

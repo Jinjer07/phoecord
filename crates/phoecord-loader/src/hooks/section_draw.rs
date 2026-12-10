@@ -17,12 +17,13 @@
 //! **Not run on Phoenix** (2.5.1): the 0.9.3 layout has not been seen painted.
 
 use super::abi::Memory;
-use super::element::{Block, Builders, Child, Click, intern};
+use super::element::{Block, Builders, Child, Click, Hover, intern};
 use super::input::{self, Fields};
 use super::style::{Align, Border, Direction, Edges, Hsla, Justify, Length, Style};
 use super::switch::Switches;
 use crate::ui::section::{
-    Button, ButtonTone, CardTone, FieldId, Modal, Node, PluginTile, Press, split_modal,
+    Button, ButtonTone, CardTone, FieldId, Modal, Node, PluginTile, Press, has_dropdown,
+    split_modal,
 };
 use std::collections::HashMap;
 
@@ -104,8 +105,47 @@ const BLUSH: u32 = 0xFF8FA3;
 const CELL_GAP: f32 = 12.0;
 /// The modal's panel width; narrower where the pane is.
 const MODAL_WIDTH: f32 = 560.0;
+/// What the window shows besides the panel: the title bar, the pane's header and the space
+/// above and below the panel.
+const MODAL_MARGIN: f32 = 160.0;
+/// What the modal grows from and how far below its place it starts, as it opens.
+const MODAL_SCALE: f32 = 0.96;
+const MODAL_RISE: f32 = 10.0;
+/// How opaque a clickable block and a plugin's card are until the pointer is over them.
+const RESTING: f32 = 0.86;
+const CARD_RESTING: f32 = 0.92;
+/// How far above its place the filter's list starts.
+const LIST_DROP: f32 = 8.0;
+/// The panel's most height when the window cannot be asked, and its least on a small one.
+const MODAL_HEIGHT: f32 = 520.0;
+const MODAL_LEAST: f32 = 260.0;
+
+/// The most height of the modal's panel in a window `viewport` logical pixels high: what does
+/// not fit scrolls in the body, so the header stays in sight.
+pub fn modal_max_height(viewport: Option<f32>) -> f32 {
+    viewport.map_or(MODAL_HEIGHT, |h| (h - MODAL_MARGIN).max(MODAL_LEAST))
+}
+/// The padding above and below the panel, inside the shade.
+const SHADE_PADDING: f32 = 24.0;
+
+/// The least height of the area that closes the modal on a click: about the window's. A share
+/// of the pane is not enough: where the pane gives no height it comes to nothing, the area ends
+/// with the panel, and a click below it reaches no element of PhoeCord's.
+pub fn shade_min_height(viewport: Option<f32>) -> f32 {
+    modal_max_height(viewport) + 2.0 * SHADE_PADDING
+}
 /// The element ids the page's and the modal body's scrolling keep their offset under.
 pub const PAGE_SCROLL: &str = "phoecord-page-scroll";
+/// The least a fading element shows.
+const LEAST_SHOWN: f32 = 0.4;
+
+/// The opacity of something `p` of the way in.
+fn faded(p: f32) -> f32 {
+    LEAST_SHOWN + (1.0 - LEAST_SHOWN) * p
+}
+/// The restart card's button and border, as Vencord's warm ones.
+const RESTART_BUTTON: u32 = 0xE8C39E;
+const RESTART_BORDER: u32 = 0xE0A458;
 const MODAL_BODY: &str = "phoecord-page-modal-body";
 /// The scrim's id: the X has the same key, so it needs another id.
 const SCRIM: &str = "phoecord-page-scrim";
@@ -221,6 +261,23 @@ pub struct Draw<'a> {
     pub presses: &'a mut Presses,
     /// `None` when the client's text fields are not located: a field is drawn as its text.
     pub input: Option<InputDraw<'a>>,
+    pub motion: Motion,
+}
+
+/// How far in the moving parts of a page are ([`crate::ui::transitions`]): 1 is at rest.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Motion {
+    pub modal: f32,
+    pub list: f32,
+}
+
+impl Default for Motion {
+    fn default() -> Motion {
+        Motion {
+            modal: 1.0,
+            list: 1.0,
+        }
+    }
 }
 
 impl Draw<'_> {
@@ -248,19 +305,49 @@ impl Draw<'_> {
         };
         // SAFETY: forwarded from the caller's contract.
         unsafe {
-            let children = self.nodes(nodes);
+            // What is above and with the dropdowns is painted after what is below them, so an
+            // open list lies over the page instead of under it.
+            let split = nodes.iter().rposition(|n| has_dropdown(n, false));
+            let children = match split {
+                Some(at) => {
+                    let (head, rest) = nodes.split_at(at + 1);
+                    let rest = self.nodes(rest);
+                    let rest = self.block(column(12.0), None, &rest);
+                    let head = self.nodes(head);
+                    let head = self.block(column(12.0), None, &head);
+                    let both: Vec<Child> = rest.into_iter().chain(head).collect();
+                    let style = Style {
+                        flex: Some(Direction::ColumnReverse),
+                        shrink: Some(0.0),
+                        ..column(12.0)
+                    };
+                    self.block(style, None, &both).into_iter().collect()
+                }
+                None => self.nodes(nodes),
+            };
             let list = self.named(list, PAGE_SCROLL, &children)?;
-            self.block(root, None, &[list])
+            // Over the page's top edge and out of the flow: nothing moves when it appears.
+            let card = nodes.iter().find_map(|node| match node {
+                Node::Restart {
+                    title,
+                    body,
+                    button,
+                } => self.restart(title, body, button),
+                _ => None,
+            });
+            let parts: Vec<Child> = [list].into_iter().chain(card).collect();
+            self.block(root, None, &parts)
         }
     }
 
-    /// The modal at the end of `nodes`, if there is one: a dimmed area as large as the page (a
-    /// click on it closes the modal) with the panel near its top: the title and the X, then the
-    /// body. The caller shows it in the page's place, so the pane scrolls back to it.
+    /// The modal at the end of `nodes`, if there is one: an unpainted area as large as it can
+    /// be (a click on it closes the modal) with the panel near its top: the title and the X,
+    /// then the body. The caller shows it in the page's place. The panel is at most as high as
+    /// a window `viewport` pixels high allows; its body scrolls.
     ///
     /// # Safety
     /// As [`Draw::page`].
-    pub unsafe fn modal(&mut self, nodes: &[Node]) -> Option<Child> {
+    pub unsafe fn modal(&mut self, nodes: &[Node], viewport: Option<f32>) -> Option<Child> {
         let (
             _,
             Some(Modal {
@@ -288,6 +375,7 @@ impl Draw<'_> {
                 close,
             );
             let header_style = Style {
+                shrink: Some(0.0),
                 flex: Some(Direction::Row),
                 align: Some(Align::Center),
                 justify: Some(Justify::SpaceBetween),
@@ -317,9 +405,19 @@ impl Draw<'_> {
                 ..column(12.0)
             };
             let body = self.named(body_style, MODAL_BODY, &body);
+            // Fades in, grows the last few percent and rises into place.
+            let p = self.motion.modal;
             let panel = Style {
-                width: Some(Length::Px(MODAL_WIDTH)),
+                opacity: (p < 1.0).then_some(faded(p)),
+                width: Some(Length::Px(
+                    MODAL_WIDTH * (MODAL_SCALE + (1.0 - MODAL_SCALE) * p),
+                )),
+                margin: (p < 1.0).then(|| Edges {
+                    top: MODAL_RISE * (1.0 - p),
+                    ..Edges::all(0.0)
+                }),
                 min_width: Some(Length::Px(0.0)),
+                max_height: Some(Length::Px(modal_max_height(viewport))),
                 shrink: Some(1.0),
                 padding: Some(Edges::all(20.0)),
                 background: Some(Hsla::rgb(PANEL_BACKGROUND, 0.94)),
@@ -339,9 +437,8 @@ impl Draw<'_> {
             // a dimmed pane and no panel).
             let shade = Style {
                 width: Some(Length::Fraction(1.0)),
-                min_height: Some(Length::Fraction(1.0)),
-                padding: Some(Edges::xy(16.0, 24.0)),
-                background: Some(Hsla::rgb(0x000000, 0.35)),
+                min_height: Some(Length::Px(shade_min_height(viewport))),
+                padding: Some(Edges::xy(16.0, SHADE_PADDING)),
                 align: Some(Align::Center),
                 justify: Some(Justify::Start),
                 blocks_hits: true,
@@ -355,6 +452,47 @@ impl Draw<'_> {
                 ..Block::default()
             };
             self.builders.block(&block).ok().map(|built| built.element)
+        }
+    }
+
+    /// Vencord's restart card: amber border, title, line, and a button as wide as the card.
+    ///
+    /// # Safety
+    /// As [`Draw::page`].
+    unsafe fn restart(&mut self, title: &str, body: &str, button: &Button) -> Option<Child> {
+        // SAFETY (every call below): forwarded from the caller's contract.
+        unsafe {
+            let title = self.text(title, text_style(Some(16.0), None));
+            let body = self.text(body, text_style(Some(13.0), None));
+            let go = self.button(
+                &button.label,
+                Style {
+                    width: Some(Length::Fraction(1.0)),
+                    padding: Some(Edges::xy(12.0, 6.0)),
+                    radius: Some(RADIUS),
+                    background: Some(Hsla::rgb(RESTART_BUTTON, 1.0)),
+                    text_color: Some(Hsla::rgb(WHITE, 1.0)),
+                    justify: Some(Justify::Center),
+                    align: Some(Align::Center),
+                    ..column(0.0)
+                },
+                &button.press,
+            );
+            let parts: Vec<Child> = title.into_iter().chain(body).chain(go).collect();
+            let style = Style {
+                inset: Some([Some(0.0), Some(0.0), None, Some(0.0)]),
+                padding: Some(Edges::all(14.0)),
+                background: Some(Hsla::rgb(PANEL_BACKGROUND, 1.0)),
+                border: Some(Border {
+                    width: 1.0,
+                    color: Hsla::rgb(RESTART_BORDER, 0.7),
+                }),
+                radius: Some(RADIUS),
+                text_color: Some(Hsla::rgb(PANEL_TEXT, 1.0)),
+                blocks_hits: true,
+                ..column(6.0)
+            };
+            self.block(style, None, &parts)
         }
     }
 
@@ -419,7 +557,16 @@ impl Draw<'_> {
                 gap: Some(6.0),
                 ..Style::default()
             };
-            let header: Vec<Child> = switch.into_iter().chain(icon).collect();
+            let star_style = Style {
+                text_color: Some(match tile.favorite {
+                    true => Hsla::rgb(AMBER, 1.0),
+                    false => Hsla::rgb(MUTED_TEXT, 1.0),
+                }),
+                ..icon_style
+            };
+            let star = if tile.favorite { "★" } else { "☆" };
+            let star = self.button(star, star_style, &tile.star);
+            let header: Vec<Child> = switch.into_iter().chain(star).chain(icon).collect();
             let header = self.block(header_style, None, &header);
             let description =
                 self.text(&tile.description, text_style(Some(13.0), Some(MUTED_TEXT)));
@@ -436,7 +583,17 @@ impl Draw<'_> {
                 ..card_style(CardTone::Plain)
             };
             let children: Vec<Child> = header.into_iter().chain(description).chain(alert).collect();
-            self.block(style, None, &children)
+            let key = self.presses.key(&tile.open);
+            let block = Block {
+                hover: Hover::Lift {
+                    group: intern(&format!("phoecord-card{key}"))?,
+                    until: CARD_RESTING,
+                },
+                style,
+                children: &children,
+                ..Block::default()
+            };
+            self.builders.block(&block).ok().map(|built| built.element)
         }
     }
 
@@ -598,6 +755,95 @@ impl Draw<'_> {
         }
     }
 
+    /// Vencord's filter: a bar with the picked option and an arrow, and under it, when open,
+    /// every option, the picked one ticked.
+    ///
+    /// # Safety
+    /// As [`Draw::page`].
+    unsafe fn dropdown(
+        &mut self,
+        label: &str,
+        open: bool,
+        toggle: &Press,
+        options: &[Button],
+    ) -> Option<Child> {
+        // SAFETY (every call below): forwarded from the caller's contract.
+        unsafe {
+            let row = Style {
+                flex: Some(Direction::Row),
+                align: Some(Align::Center),
+                justify: Some(Justify::SpaceBetween),
+                padding: Some(Edges::xy(12.0, 8.0)),
+                text_size: Some(14.0),
+                radius: Some(10.0),
+                pointer: true,
+                ..Style::default()
+            };
+            let bar = Style {
+                background: Some(Hsla::rgb(GREY, 0.12)),
+                border: Some(Border {
+                    width: 1.0,
+                    color: Hsla::rgb(if open { BLURPLE } else { GREY }, 0.5),
+                }),
+                ..row
+            };
+            let name = self.text(label, Style::default());
+            let arrow = self.text(
+                if open { "▴" } else { "▾" },
+                text_style(None, Some(MUTED_TEXT)),
+            );
+            let bar_children: Vec<Child> = name.into_iter().chain(arrow).collect();
+            let bar = self.block(bar, Some(toggle), &bar_children);
+            let list = if open {
+                let mut items = Vec::with_capacity(options.len());
+                for option in options {
+                    let picked = option.tone == ButtonTone::Selected;
+                    let name = self.text(&option.label, Style::default());
+                    let tick = self.text(if picked { "✓" } else { " " }, Style::default());
+                    let children: Vec<Child> = name.into_iter().chain(tick).collect();
+                    let style = Style {
+                        background: picked.then(|| Hsla::rgb(GREY, 0.14)),
+                        ..row
+                    };
+                    items.extend(self.block(style, Some(&option.press), &children));
+                }
+                let p = self.motion.list;
+                let list = Style {
+                    // Out of the flow, under the bar: it covers what is below and moves nothing.
+                    inset: Some([Some(0.0), Some(0.0), None, Some(0.0)]),
+                    // Never wholly clear: a fade that gets no frames still shows its options.
+                    opacity: (p < 1.0).then_some(faded(p)),
+                    margin: (p < 1.0).then(|| Edges {
+                        bottom: LIST_DROP * (1.0 - p),
+                        top: -LIST_DROP * (1.0 - p),
+                        ..Edges::all(0.0)
+                    }),
+                    padding: Some(Edges::all(4.0)),
+                    background: Some(Hsla::rgb(PANEL_BACKGROUND, 1.0)),
+                    border: Some(Border {
+                        width: 1.0,
+                        color: Hsla::rgb(GREY, 0.18),
+                    }),
+                    radius: Some(RADIUS),
+                    text_color: Some(Hsla::rgb(PANEL_TEXT, 1.0)),
+                    blocks_hits: true,
+                    ..column(2.0)
+                };
+                let list = self.block(list, None, &items);
+                // A place of no height under the bar, for the list to hang from.
+                let anchor = Style {
+                    height: Some(Length::Px(0.0)),
+                    ..column(0.0)
+                };
+                list.and_then(|list| self.block(anchor, None, &[list]))
+            } else {
+                None
+            };
+            let children: Vec<Child> = bar.into_iter().chain(list).collect();
+            self.block(column(4.0), None, &children)
+        }
+    }
+
     /// An author: a round badge with the first letter of the name, in a colour of its own, and
     /// the name.
     ///
@@ -677,6 +923,10 @@ impl Draw<'_> {
             None => None,
         };
         let block = Block {
+            hover: click.map_or(Hover::None, |click| Hover::Lift {
+                group: click.id,
+                until: RESTING,
+            }),
             style,
             click,
             children,
@@ -707,7 +957,9 @@ impl Draw<'_> {
     ///
     /// # Safety
     /// As [`Draw::page`].
-    unsafe fn input_field(&mut self, id: &FieldId, value: &str) -> Option<Child> {
+    unsafe fn input_field(&mut self, id: &FieldId, value: &str, shown: &str) -> Option<Child> {
+        // What the field says while it is empty: that there is no value, or that it is hidden.
+        let placeholder = if value.is_empty() { shown } else { "" };
         let key = self.presses.field_key(id);
         let input = self.input.as_mut()?;
         let mut said = None;
@@ -719,6 +971,7 @@ impl Draw<'_> {
                 input.at,
                 key,
                 value,
+                placeholder,
                 |text| said = Some(text.to_string()),
             )
         };
@@ -777,8 +1030,11 @@ impl Draw<'_> {
             Node::Muted(t) => unsafe { self.text(t, text_style(Some(13.0), Some(MUTED_TEXT))) },
             Node::Alert(t) => unsafe { self.text(t, text_style(None, Some(ALERT_TEXT))) },
             Node::Field { id, value, shown } => {
-                if let Some(field) = unsafe { self.input_field(id, value) } {
-                    // A new field starts empty: what it holds is said above it.
+                if let Some(field) = unsafe { self.input_field(id, value, shown) } {
+                    if self.builders.fields_hold_values() {
+                        return Some(field);
+                    }
+                    // The search bar starts empty: what it holds is said above it.
                     let now = unsafe { self.text(shown, text_style(Some(13.0), Some(MUTED_TEXT))) };
                     let children: Vec<Child> = now.into_iter().chain([field]).collect();
                     return unsafe { self.block(column(4.0), None, &children) };
@@ -797,7 +1053,8 @@ impl Draw<'_> {
             Node::NoInput(_) => None,
             Node::Switch { label, on, press } => unsafe { self.switch(label, *on, press) },
             Node::Plugin(tile) => unsafe { self.plugin(tile) },
-            // Drawn over the page by `modal`, never in it.
+            // Drawn over the page by `page` and `modal`, never in it.
+            Node::Restart { .. } => None,
             Node::Modal(_) => None,
             Node::Tiles(tiles) => {
                 // One size for all, as Vencord's: a third of the row each, one height (the row
@@ -833,6 +1090,12 @@ impl Draw<'_> {
                 body,
                 buttons,
             } => unsafe { self.banner(title, body, buttons) },
+            Node::Dropdown {
+                label,
+                open,
+                toggle,
+                options,
+            } => unsafe { self.dropdown(label, *open, toggle, options) },
             Node::Chips(chips) => {
                 let mut children = Vec::with_capacity(chips.len());
                 for chip in chips {
@@ -956,6 +1219,7 @@ mod tests {
             switches: &switches::SWITCHES,
             presses: &mut presses,
             input: None,
+            motion: Motion::default(),
         };
         // SAFETY: the stand-ins.
         unsafe { draw.page(&field(FieldId::Upstream, "http://x", "http://x")) };
@@ -977,6 +1241,7 @@ mod tests {
                 fields: &mut fields,
                 typed: Vec::new(),
             }),
+            motion: Motion::default(),
         };
         elements::take();
         // SAFETY: the stand-ins.
@@ -1020,6 +1285,8 @@ mod tests {
                 name: name.into(),
                 on: false,
                 enable: Press::Enable(id.into()),
+                favorite: false,
+                star: Press::Favorite(id.into()),
                 icon: CardIcon::Settings,
                 open: Press::Cog(id.into()),
                 description: "Removes tracking".into(),
@@ -1049,6 +1316,7 @@ mod tests {
             switches: &switches::SWITCHES,
             presses: &mut presses,
             input: None,
+            motion: Motion::default(),
         };
         // SAFETY: the builders and switches are the stand-ins.
         let page = unsafe { draw.page(&nodes) };
@@ -1056,7 +1324,15 @@ mod tests {
         let page_texts = texts(&elements::take());
         assert_eq!(
             page_texts,
-            ["Plugins", "⚙", "Removes tracking", "⚙", "Removes tracking"]
+            [
+                "Plugins",
+                "⚙",
+                "☆",
+                "Removes tracking",
+                "⚙",
+                "☆",
+                "Removes tracking"
+            ]
         );
         let rows = switches::take();
         assert_eq!((rows.len(), rows[0].label.as_str()), (2, "ClearURLs"));
@@ -1075,7 +1351,7 @@ mod tests {
             "a card with a fixed height cuts its text off"
         );
         // SAFETY: as above.
-        let modal = unsafe { draw.modal(&nodes) };
+        let modal = unsafe { draw.modal(&nodes, Some(900.0)) };
         assert!(modal.is_some());
         assert_eq!(
             texts(&elements::take()),
@@ -1089,9 +1365,52 @@ mod tests {
             switches: &switches::SWITCHES,
             presses: &mut presses,
             input: None,
+            motion: Motion::default(),
         };
         // SAFETY: as above.
-        assert!(unsafe { draw.modal(&nodes[..2]) }.is_none());
+        assert!(unsafe { draw.modal(&nodes[..2], None) }.is_none());
+    }
+
+    #[test]
+    fn the_modals_panel_fits_the_window() {
+        assert_eq!(modal_max_height(Some(900.0)), 900.0 - MODAL_MARGIN);
+        assert_eq!(modal_max_height(Some(300.0)), MODAL_LEAST);
+        assert_eq!(modal_max_height(None), MODAL_HEIGHT);
+        // The area that closes on a click reaches past the tallest panel, in any window.
+        for viewport in [None, Some(300.0), Some(900.0)] {
+            assert!(shade_min_height(viewport) > modal_max_height(viewport));
+        }
+    }
+
+    #[test]
+    fn an_open_dropdown_is_drawn_after_what_is_below_it() {
+        let nodes = vec![
+            Node::Columns(vec![Node::Dropdown {
+                label: "Show All".into(),
+                open: true,
+                toggle: Press::FilterMenu,
+                options: vec![button(
+                    "Show Enabled",
+                    Press::Filter(crate::ui::plugins_page::Filter::On),
+                )],
+            }]),
+            Node::Text("a card".into()),
+        ];
+        let builders = elements::BUILDERS;
+        let mut presses = Presses::default();
+        elements::take();
+        let mut draw = Draw {
+            builders: &builders,
+            switches: &switches::SWITCHES,
+            presses: &mut presses,
+            input: None,
+            motion: Motion::default(),
+        };
+        // SAFETY: the stand-ins.
+        unsafe { draw.page(&nodes) };
+        let drawn = texts(&elements::take());
+        let at = |text: &str| drawn.iter().position(|t| t == text).expect(text);
+        assert!(at("a card") < at("Show Enabled"), "{drawn:?}");
     }
 
     #[test]
@@ -1140,6 +1459,7 @@ mod tests {
             switches: &switches::SWITCHES,
             presses: &mut presses,
             input: None,
+            motion: Motion::default(),
         };
         // SAFETY: the builders and switches are the stand-ins.
         let page = unsafe { draw.page(&nodes) };

@@ -34,16 +34,18 @@
 
 use super::abi::Memory;
 use super::detour::ProcessMemory;
+use super::dismiss::Dismiss;
 use super::element::{ANY_ELEMENT_WORDS, Builders, Child, ElementError, holds_element};
 use super::frames::{self, Frames};
 use super::guard::{Breaker, LogFn};
 use super::input;
-use super::section_draw::{Draw, InputDraw};
+use super::section_draw::{Draw, InputDraw, Motion};
 use super::settings_host::Host;
 use super::settings_sidebar::{PhoeCordPage, SELECTION, Selection};
 use super::switch::Switches;
 use crate::hook::{HookError, HookSet};
-use crate::ui::section::SectionPage;
+use crate::ui::section::{Node, SectionPage, has_dropdown, split_modal};
+use crate::ui::transitions::Transitions;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
@@ -65,6 +67,25 @@ pub fn redraw(app: usize) {
         // draw; the id is one the client gave the settings render.
         unsafe { frames::notify(app, entity) };
     }
+}
+
+/// The dismiss stack's closure: Escape with a modal of the page on top.
+///
+/// # Safety
+/// Called by the client alone, on its UI thread, with its own `&mut App`.
+pub unsafe extern "C-unwind" fn on_dismiss(_closure: usize, _window: usize, app: usize) {
+    let Some(state) = STATE.get() else { return };
+    state.breaker.guard(
+        &state.log,
+        || (),
+        || {
+            // An entry lives until the next frame, so this may find no modal open.
+            if state.page.host.close_modal() {
+                (state.log)("settings page: Escape closed the modal");
+                redraw(app);
+            }
+        },
+    );
 }
 
 /// What the page's modal remembers between renders.
@@ -95,6 +116,13 @@ fn closes_modal(
         .replace((now, open))
         .is_some_and(|(last, was_open)| was_open && now.saturating_duration_since(last) > GONE);
     open && (pressed || (asks_frames && gone))
+}
+
+/// Whether an open modal is rendered every frame: only to poll Escape, so not with the dismiss
+/// stack. A modal that was redrawn all the time got no click (the live run of 2026-12-09: the X
+/// and a click outside did nothing, while the page's own clicks arrived).
+fn polls_modal(frames: bool, dismiss: bool) -> bool {
+    frames && !dismiss
 }
 
 /// Where the section's view keeps the client's page byte: `+0x61f` on 0.1.0.2208, `+0x5bc` on
@@ -138,6 +166,13 @@ pub struct Page {
     pub frames: Option<Frames>,
     /// Whether Escape is down in the client's window now.
     pub escape: fn() -> bool,
+    /// The client's dismiss stack: an open modal joins it, and Escape closes the modal alone.
+    /// Without it [`Page::escape`] is watched, and the client's own Escape acts as well.
+    pub dismiss: Option<Dismiss>,
+    /// The client window's height in logical pixels now.
+    pub viewport: fn() -> Option<f32>,
+    /// The modal's and the filter list's transitions; they run only with [`Page::frames`].
+    pub transitions: Mutex<Transitions>,
 }
 
 /// # Safety
@@ -258,12 +293,12 @@ fn after_render(state: &State, sret: usize, this: usize, window: usize, cx: usiz
         let page = &state.page;
         let mut watch = state.watch.lock().unwrap_or_else(PoisonError::into_inner);
         let open = page.host.modal_open();
-        let escape = open && (page.escape)();
+        let escape = open && page.dismiss.is_none() && (page.escape)();
         if closes_modal(
             &mut watch,
             open,
             escape,
-            page.frames.is_some(),
+            polls_modal(page.frames.is_some(), page.dismiss.is_some()),
             Instant::now(),
         ) {
             page.host.close_modal();
@@ -278,9 +313,25 @@ fn after_render(state: &State, sret: usize, this: usize, window: usize, cx: usiz
             if !LOGGED.swap(true, Ordering::Relaxed) {
                 (state.log)("settings page: PhoeCord's page drawn");
             }
-            // While a modal is open: the next frame, so Escape is seen and a gap means the page
-            // was gone.
             if state.page.host.modal_open()
+                && let (Some(dismiss), Some(at)) = (&state.page.dismiss, at)
+                // SAFETY: this render is running on the client's UI thread with its own
+                // window and app.
+                && !unsafe { dismiss.register(at.window, at.app) }
+                && super::dismiss::FAILED.set(()).is_ok()
+            {
+                (state.log)("settings page: the modal did not join the dismiss stack");
+            }
+            // While something moves or the page waits for an answer: the next frame. While a modal is open and Escape has to
+            // be polled: every frame, so it is seen and a gap means the page was gone.
+            let moving = state
+                .page
+                .transitions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .moving();
+            let polls = polls_modal(true, state.page.dismiss.is_some());
+            if (moving || state.page.host.stale() || (polls && state.page.host.modal_open()))
                 && let Some(frames) = &state.page.frames
             {
                 // SAFETY: this render is running on the client's UI thread with its own window
@@ -309,11 +360,40 @@ pub unsafe fn draw_phoecord_page(
         PhoeCordPage::Plugins => SectionPage::Plugins,
         PhoeCordPage::Themes => SectionPage::Themes,
         PhoeCordPage::Backup => SectionPage::Backup,
+        PhoeCordPage::Experiments => SectionPage::Experiments,
+        PhoeCordPage::Sessions => SectionPage::Sessions,
     });
+    let section = match which {
+        PhoeCordPage::Main => SectionPage::PhoeCord,
+        PhoeCordPage::Plugins => SectionPage::Plugins,
+        PhoeCordPage::Themes => SectionPage::Themes,
+        PhoeCordPage::Backup => SectionPage::Backup,
+        PhoeCordPage::Experiments => SectionPage::Experiments,
+        PhoeCordPage::Sessions => SectionPage::Sessions,
+    };
+    let list_open = nodes.iter().any(|n| has_dropdown(n, true));
+    let frame = page
+        .transitions
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .frame(section, split_modal(&nodes).1, list_open, Instant::now());
+    let mut motion = Motion {
+        list: frame.list,
+        ..Motion::default()
+    };
+    // The modal to draw: the open one, or the one still leaving.
+    let shown: Vec<Node> = match frame.modal {
+        Some((modal, p)) => {
+            motion.modal = p;
+            vec![Node::Modal(modal)]
+        }
+        None => Vec::new(),
+    };
     let (children, modal, typed) = {
         let mut presses = page.host.presses();
         let mut fields = page.fields.lock().unwrap_or_else(PoisonError::into_inner);
         let mut draw = Draw {
+            motion,
             builders: &page.builders,
             switches: &page.switches,
             presses: &mut presses,
@@ -329,7 +409,7 @@ pub unsafe fn draw_phoecord_page(
         // The modal is shown alone (`show`): with one open the page is not built, since an
         // element built and never shown would never be dropped.
         // SAFETY: forwarded from the caller's contract.
-        let modal = unsafe { draw.modal(&nodes) };
+        let modal = unsafe { draw.modal(&shown, (page.viewport)()) };
         let children: Vec<Child> = match modal {
             Some(_) => Vec::new(),
             // SAFETY: as above.
@@ -444,7 +524,7 @@ mod tests {
     use crate::hooks::settings_host::Plugins;
     use crate::hooks::settings_sidebar::CARRIER;
     use crate::hooks::switch::stand_in::SWITCHES;
-    use crate::ui::section::{Node, Press, presses};
+    use crate::ui::section::{Press, presses};
     use phoecord_transport::config::Paths;
 
     /// A view as a block of bytes at address `0x4000`.
@@ -456,6 +536,13 @@ mod tests {
                 .map(|bytes| buf.copy_from_slice(bytes))
                 .is_some()
         }
+    }
+
+    #[test]
+    fn only_a_modal_that_polls_escape_is_redrawn_all_the_time() {
+        assert!(polls_modal(true, false));
+        assert!(!polls_modal(true, true));
+        assert!(!polls_modal(false, false));
     }
 
     #[test]
@@ -496,6 +583,9 @@ mod tests {
             host: Host::new(Plugins::Proxy("no-such-pipe".into()), paths, log),
             frames: None,
             escape: || false,
+            dismiss: None,
+            viewport: || None,
+            transitions: Mutex::default(),
         }
     }
 
@@ -573,6 +663,22 @@ mod tests {
     fn click(host: &Arc<Host>, press: &Press) {
         let key = host.presses().key(press);
         host.section_press(key, true);
+    }
+
+    #[test]
+    fn the_page_is_stale_until_what_it_waits_for_is_drawn() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = host_in(dir.path());
+        host.section(SectionPage::PhoeCord);
+        // The proxy is not there, so its thread ends without an answer.
+        let until = Instant::now() + Duration::from_secs(20);
+        while host.stale() {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        click(&host, &Press::Language(Some("ru".into())));
+        // The click drops the page: the next draw builds it again.
+        assert!(host.stale());
     }
 
     #[test]

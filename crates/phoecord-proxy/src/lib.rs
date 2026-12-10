@@ -5,6 +5,7 @@
 //! the account state and the plugin [`phoecord_plugin_runtime::Chain`]. [`server`] accepts
 //! `CONNECT`, [`rest`] and [`gateway`] run Discord's traffic through the engine.
 
+pub mod blur;
 pub mod ca;
 pub mod codec;
 pub mod dev;
@@ -16,6 +17,7 @@ pub mod live;
 pub mod modal_relay;
 pub mod multipart;
 pub mod process;
+pub mod profile_cache;
 pub mod record;
 pub mod rest;
 pub mod server;
@@ -367,12 +369,31 @@ impl Proxy {
     }
 }
 
+/// Whether a chat bar switch is on: its plugin runs here, so the loader can only be told.
+fn switch_state(plugin: &str, entry: &str) -> Option<bool> {
+    use phoecord_plugins::{
+        fake_deafen as deafen, silent_message_toggle as silent, spoiler_mode as spoiler,
+    };
+    let armed = match (plugin, entry) {
+        ("silent_message_toggle", silent::BUTTON) => silent::shared_armed(),
+        ("spoiler_mode", spoiler::BUTTON) => spoiler::shared_armed(),
+        ("fake_deafen", deafen::BUTTON) => deafen::shared_on(),
+        _ => return None,
+    };
+    Some(armed.load(std::sync::atomic::Ordering::Relaxed))
+}
+
 impl ipc::UiHost for Proxy {
+    fn account_id(&self) -> Option<u64> {
+        self.engine.shared.account.lock().ok()?.user_id
+    }
+
     fn menu_items(&self) -> Vec<phoecord_loader::ipc::MenuItem> {
         self.engine
             .menu_items()
             .into_iter()
             .map(|m| phoecord_loader::ipc::MenuItem {
+                on: switch_state(&m.plugin, &m.entry),
                 plugin: m.plugin,
                 entry: m.entry,
                 label: m.label,
@@ -424,6 +445,18 @@ impl ipc::UiHost for Proxy {
                             default: s.default.to_json(),
                             options: s.options.iter().map(|o| o.to_json()).collect(),
                             label: self.engine.plugin_text(&m.id, &s.label),
+                            option_labels: s
+                                .options
+                                .iter()
+                                .map(|o| {
+                                    let t = |key: &str| self.engine.plugin_text(&m.id, key);
+                                    let value = match o {
+                                        phoecord_core::Val::Str(v) => v.clone(),
+                                        other => other.to_json().to_string(),
+                                    };
+                                    phoecord_loader::ipc::option_text(&t, &s.label, &value)
+                                })
+                                .collect(),
                         })
                         .collect(),
                     package,
@@ -475,6 +508,7 @@ pub fn menu_click(
         },
         "chat_bar" => MenuClick::ChatBar,
         "server_list" => MenuClick::ServerList,
+        "settings_page" => MenuClick::SettingsPage,
         "shortcut" => MenuClick::Shortcut {
             channel_id: c.channel_id,
         },

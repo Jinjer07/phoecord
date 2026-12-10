@@ -36,6 +36,7 @@ use super::guard::{Breaker, LogFn};
 use crate::hook::{HookError, HookSet};
 use crate::ui::context_menu::{self as layout, ClosureIds, ITEM_MAX};
 use phoecord_core::MenuKind;
+use phoecord_plugins::pin_dms;
 use phoecord_transport::menu::MenuClick;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -94,6 +95,8 @@ struct Menu {
     helper: usize,
     after_anchor: usize,
     closure: Option<ClosureIds>,
+    /// The push helper PhoeCord's records are appended with.
+    append: usize,
 }
 
 struct State {
@@ -234,10 +237,17 @@ pub unsafe fn prepare(
     let mut user_builder = None;
     let mut hide = None;
     for t in targets {
-        let index = match helpers.iter().position(|h| *h == t.push) {
+        // The detour goes on the function the anchor's call enters. 2498's user menu adds its
+        // anchor item ("Block") with a `Vec::extend` of the same `(vec, _)` shape, not with the
+        // push helper, so the helper's detour would never see that return address.
+        let watched = match t.kind {
+            MenuKind::User => called_before(&ProcessMemory, t.after_anchor).unwrap_or(t.push),
+            _ => t.push,
+        };
+        let index = match helpers.iter().position(|h| *h == watched) {
             Some(i) => i,
             None if helpers.len() < MAX_HELPERS => {
-                helpers.push(t.push);
+                helpers.push(watched);
                 helpers.len() - 1
             }
             None => {
@@ -264,6 +274,7 @@ pub unsafe fn prepare(
             kind: t.kind,
             helper: index,
             after_anchor: t.after_anchor,
+            append: t.push,
             closure,
         });
     }
@@ -444,7 +455,7 @@ extern "C" fn on_user(user: u64, guild: u64) {
 /// Keeps the ids of the user menu being built; one that is not a snowflake (a DM has no server,
 /// a pointer is not an id) is stored as none.
 fn remember_user(user: u64, guild: u64) {
-    let ok = layout::plausible_snowflake;
+    let ok = layout::plausible_user_id;
     USER.store(if ok(user) { user } else { 0 }, Ordering::Relaxed);
     USER_GUILD.store(if ok(guild) { guild } else { 0 }, Ordering::Relaxed);
 }
@@ -473,6 +484,16 @@ extern "C" fn on_build(ctx: usize, pair: usize) {
             crate::hooks::message_command::shared().offer_pair(&ProcessMemory, pair);
         },
     );
+}
+
+/// The target of the `call rel32` that returns to `ret`, if that is what precedes it.
+fn called_before(mem: &dyn Memory, ret: usize) -> Option<usize> {
+    let mut b = [0u8; 5];
+    if !mem.read(ret.checked_sub(5)?, &mut b) || b[0] != 0xE8 {
+        return None;
+    }
+    let rel = i32::from_le_bytes([b[1], b[2], b[3], b[4]]);
+    ret.checked_add_signed(rel as isize)
 }
 
 /// After helper copy `helper` appended a record to `vec`, called from `ret`.
@@ -600,6 +621,42 @@ fn click_of(menu: &Menu, template: &[u8]) -> Option<MenuClick> {
     }
 }
 
+/// Whether `slot` belongs in the menu of `click`: PinDMs shows "Pin DM" or "Unpin DM".
+fn offered(slot: &Slot, click: &MenuClick) -> bool {
+    match click {
+        MenuClick::User {
+            user_id,
+            guild_id,
+            channel_id,
+        } if slot.plugin == pin_dms::PLUGIN_ID => {
+            pin_dms::shared_pins().shows(&slot.entry, *user_id, *guild_id, *channel_id)
+        }
+        _ => true,
+    }
+}
+
+/// Says what PinDMs' entry in the user menu went by, once for each change (a menu is built on
+/// every frame).
+fn log_pin_menu(state: &State, click: &MenuClick) {
+    static SAID: Mutex<Option<(u64, Option<u64>, bool)>> = Mutex::new(None);
+    let MenuClick::User {
+        user_id,
+        guild_id: None,
+        channel_id,
+    } = *click
+    else {
+        return;
+    };
+    let (channel, pinned) = pin_dms::shared_pins().menu_state(user_id, channel_id);
+    let now = Some((user_id, channel, pinned));
+    let Ok(mut said) = SAID.lock() else { return };
+    if *said != now {
+        *said = now;
+        let channel = channel.map_or_else(|| "an unknown DM".to_string(), |c| c.to_string());
+        (state.log)(&format!("pin_dms: menu for {channel}: pinned={pinned}"));
+    }
+}
+
 fn append(state: &State, menu: &Menu, vec: usize) {
     // A frame never waits for `refresh`: with the list being replaced, this frame shows none.
     let Ok(shown) = state.shown.try_read() else {
@@ -636,21 +693,34 @@ fn append(state: &State, menu: &Menu, vec: usize) {
     if let Ok(mut current) = state.current.lock() {
         current[kind_index(menu.kind)] = Some(click);
     }
-    let Some((_, original)) = helper(menu.helper) else {
-        return;
+    // SAFETY: `menu.append` is the append helper `push(vec: &mut Vec<Item>, item: *const Item)`,
+    // which copies `item_size` bytes from `item` (growing the Vec through the client's allocator
+    // first when it is full); when it is detoured, a call from here matches no anchor and passes
+    // through. `vec` is the Vec the anchor's call was just entered with, on this thread.
+    let push: unsafe extern "C" fn(usize, *const u8) = unsafe { std::mem::transmute(menu.append) };
+    // The ids come from the anchor's record; the look from a plain entry, where there is one.
+    let mut plain = [0u8; ITEM_MAX];
+    let plain = &mut plain[..size];
+    let look: &[u8] = if menu.kind == MenuKind::User
+        && (0..len.min(64)).any(|i| {
+            mem.read(ptr + i * size, plain)
+                && layout::record_id(plain)
+                    .is_some_and(|id| layout::PLAIN_USER_ENTRIES.contains(&id))
+        }) {
+        plain
+    } else {
+        template
     };
-    let original = original.load(Ordering::Acquire);
-    if original == 0 {
-        return;
+    if shown.iter().any(|s| s.plugin == pin_dms::PLUGIN_ID) {
+        log_pin_menu(state, &click);
     }
-    // SAFETY: `original` is the relocated append helper `push(vec: &mut Vec<Item>, item: *const
-    // Item)`, which copies `item_size` bytes from `item` (growing the Vec through the client's
-    // allocator first when it is full). `vec` is the Vec it was just called with, on this thread.
-    let push: unsafe extern "C" fn(usize, *const u8) = unsafe { std::mem::transmute(original) };
     let mut n = 0;
-    for slot in shown.iter().filter(|s| s.menu == menu.kind) {
+    for slot in shown
+        .iter()
+        .filter(|s| s.menu == menu.kind && offered(s, &click))
+    {
         let record = layout::build_record(
-            template,
+            look,
             slot.rc,
             state.vtable,
             slot.label.as_ptr() as usize,
@@ -722,6 +792,18 @@ extern "C" fn on_click(value: *const u64, _event: usize, window: usize, _app: us
                     "context menu: a click without the menu's ids; not sent".into()
                 });
             };
+            // PinDMs: the pin applies to PhoeCord's own pins here, so the client's next draw of
+            // the DM list has it; the plugin (in the proxy) writes the store a moment later.
+            // Nothing of the client's is touched from this handler (it crashed, 2026-12-10).
+            if let MenuClick::User {
+                user_id,
+                guild_id,
+                channel_id,
+            } = click
+                && slot.plugin == pin_dms::PLUGIN_ID
+            {
+                pin_dms::shared_pins().click_now(&slot.entry, user_id, guild_id, channel_id);
+            }
             let sink = state.sink.clone();
             let _ = std::thread::Builder::new()
                 .name("phoecord-menu-click".into())
@@ -739,20 +821,20 @@ extern "C" fn on_click(value: *const u64, _event: usize, window: usize, _app: us
 ///
 /// # Safety
 /// `site` must be a `call rel32` instruction in the client's code.
-unsafe fn redirect_call(site: usize, to: usize) -> Result<usize, HookError> {
+pub(crate) unsafe fn redirect_call(site: usize, to: usize) -> Result<usize, HookError> {
     use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
     use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, VirtualProtect};
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
     let mut code = [0u8; 5];
     if !ProcessMemory.read(site, &mut code) || code[0] != 0xE8 {
         return Err(HookError::Detour(format!(
-            "message_menu_build_call is not a call rel32 ({code:02x?})"
+            "the call to redirect is not a call rel32 ({code:02x?})"
         )));
     }
     let rel = i32::from_le_bytes([code[1], code[2], code[3], code[4]]);
     let old = (site as i64 + 5 + rel as i64) as usize;
     let stub = alloc_near(site)
-        .ok_or_else(|| HookError::Detour("no memory within reach of the build call".into()))?;
+        .ok_or_else(|| HookError::Detour("no memory within reach of the call".into()))?;
     // `jmp qword ptr [rip + 0]` followed by the absolute address.
     let mut bytes = [0u8; 14];
     bytes[..6].copy_from_slice(&[0xFF, 0x25, 0, 0, 0, 0]);
@@ -785,7 +867,7 @@ unsafe fn redirect_call(site: usize, to: usize) -> Result<usize, HookError> {
     })?;
     if !patched {
         return Err(HookError::Detour(
-            "the build call could not be made writable".into(),
+            "the call could not be made writable".into(),
         ));
     }
     Ok(old)
@@ -830,8 +912,22 @@ mod tests {
             kind: MenuKind::User,
             helper: 0,
             after_anchor: 0,
+            append: 0,
             closure: None,
         }
+    }
+
+    #[test]
+    fn the_anchor_call_gives_the_function_to_watch() {
+        // `call +0x10` then the anchor.
+        let code = [0xE8u8, 0x10, 0, 0, 0, 0x90];
+        let ret = code.as_ptr() as usize + 5;
+        assert_eq!(called_before(&ProcessMemory, ret), Some(ret + 0x10));
+        let other = [0x90u8; 8];
+        assert_eq!(
+            called_before(&ProcessMemory, other.as_ptr() as usize + 5),
+            None
+        );
     }
 
     /// The user menu on 0.1.0.2498 has no closure to read: its builder's `rdx` and `r9` hold the
@@ -859,5 +955,17 @@ mod tests {
         );
         remember_user(0x1234, guild);
         assert_eq!(click_of(&user_menu(), &[]), None, "a pointer is not an id");
+        // Accounts and servers made in 2017 and 2018: the check for message ids (2020 on) would
+        // refuse them, and the member's menu then gets no entry.
+        let (old_user, old_guild) = (63_072_000_000_u64 << 22, 94_608_000_000_u64 << 22);
+        remember_user(old_user, old_guild);
+        assert_eq!(
+            click_of(&user_menu(), &[]),
+            Some(MenuClick::User {
+                user_id: old_user,
+                guild_id: Some(old_guild),
+                channel_id: None
+            })
+        );
     }
 }

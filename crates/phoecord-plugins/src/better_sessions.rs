@@ -22,8 +22,8 @@
 //! session then; a burst of alerts on first start is not useful here).
 //!
 //! The sessions window (P.23). The devices page of the client's settings is not located yet, so
-//! the list Vencord draws there is a window of its own, opened by a "Sessions" button under Home
-//! in the server list (`MenuKind::ServerList`, entry [`BUTTON`]). It lists every session with a
+//! the list Vencord draws there is a window of its own, opened by a "Sessions" page of PhoeCord's
+//! settings section (`MenuKind::SettingsPage`, entry [`BUTTON`]). It lists every session with a
 //! platform mark (a desktop, phone or browser glyph), the custom name or `os · platform`, the
 //! location and the exact last-used time; a session first seen since the window was last closed
 //! carries the `NEW` badge (Vencord clears its badge when the settings page closes, the same
@@ -50,7 +50,7 @@ const KV_KNOWN: &str = "known_sessions";
 const KV_UNSEEN: &str = "unseen_sessions";
 /// Custom session names, `{id_hash: name}`.
 const KV_NAMES: &str = "session_names";
-/// The button under Home in the server list.
+/// The entry of the Sessions page in the settings sidebar.
 const BUTTON: &str = "sessions";
 /// The sessions window.
 const WINDOW: &str = "sessions";
@@ -94,7 +94,8 @@ impl BetterSessions {
                 m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("BetterSessions".into());
                 m.menu = vec![
-                    MenuEntry::new(BUTTON, "server-list-sessions").in_menu(MenuKind::ServerList),
+                    MenuEntry::new(BUTTON, "settings-page-sessions")
+                        .in_menu(MenuKind::SettingsPage),
                 ];
                 m
             },
@@ -436,13 +437,13 @@ impl BetterSessions {
             Ok(r) => r,
             Err(e) => {
                 let body = host.t("sessions-error", &[("error", &e)]);
-                host.notify("BetterSessions", &body);
+                self.say(host, body);
                 return;
             }
         };
         if report.sessions.is_empty() {
             let body = host.t("sessions-none", &[]);
-            host.notify("BetterSessions", &body);
+            self.say(host, body);
             return;
         }
         let w = Window {
@@ -454,6 +455,17 @@ impl BetterSessions {
             *self.window() = Some(w);
         } else {
             let body = render(host, &report);
+            host.notify("BetterSessions", &body);
+        }
+    }
+
+    /// Why there is no list: on the page itself, or as a notification where the host draws no
+    /// windows.
+    fn say(&self, host: &mut dyn Host, body: String) {
+        *self.window() = None;
+        let page = Modal::new(WINDOW, host.t("settings-page-sessions", &[]))
+            .with(ModalItem::Alert(body.clone()));
+        if host.open_modal(page).is_err() {
             host.notify("BetterSessions", &body);
         }
     }
@@ -509,7 +521,7 @@ impl Plugin for BetterSessions {
             EventKind::Dispatch { name } => matches!(*name, "READY" | "MESSAGE_CREATE"),
             EventKind::Ui { name } => matches!(
                 *name,
-                "server_list_action" | "modal_field" | "modal_action" | "modal_closed"
+                "settings_page_action" | "modal_field" | "modal_action" | "modal_closed"
             ),
             _ => false,
         }
@@ -522,7 +534,7 @@ impl Plugin for BetterSessions {
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
         if let Event::Ui(ui) = event {
             match ui {
-                UiEvent::ServerListAction { entry: BUTTON } => self.open(host),
+                UiEvent::SettingsPageAction { entry: BUTTON } => self.open(host),
                 UiEvent::ModalField {
                     modal: WINDOW,
                     field: FIELD_NAME,
@@ -718,7 +730,7 @@ mod tests {
         if let Some(kv) = kv {
             h.kv = kv;
         }
-        ui(&p, &mut h, UiEvent::ServerListAction { entry: BUTTON });
+        ui(&p, &mut h, UiEvent::SettingsPageAction { entry: BUTTON });
         (p, h)
     }
 
@@ -729,10 +741,10 @@ mod tests {
             p.manifest()
                 .menu
                 .iter()
-                .any(|e| e.id == BUTTON && e.menu == MenuKind::ServerList)
+                .any(|e| e.id == BUTTON && e.menu == MenuKind::SettingsPage)
         );
         assert!(p.wants(&EventKind::Ui {
-            name: "server_list_action"
+            name: "settings_page_action"
         }));
     }
 
@@ -796,7 +808,7 @@ mod tests {
         );
         assert!(load_set(&h, KV_UNSEEN).unwrap().is_empty());
         h.modals.clear();
-        ui(&p, &mut h, UiEvent::ServerListAction { entry: BUTTON });
+        ui(&p, &mut h, UiEvent::SettingsPageAction { entry: BUTTON });
         assert!(
             !h.modals[0]
                 .body
@@ -874,13 +886,15 @@ mod tests {
     fn no_window_host_and_failures_notify() {
         let p = BetterSessions::new();
         let mut h = Rec::default().answer("GET", "/auth/sessions", 200, TWO);
-        ui(&p, &mut h, UiEvent::ServerListAction { entry: BUTTON });
+        ui(&p, &mut h, UiEvent::SettingsPageAction { entry: BUTTON });
         assert!(h.modals.is_empty());
         assert!(h.notes[0].1.contains("2 sessions"));
         let mut h = Rec::default().answer("GET", "/auth/sessions", 500, "{}");
         h.draws_modals = true;
-        ui(&p, &mut h, UiEvent::ServerListAction { entry: BUTTON });
-        assert!(h.notes[0].1.contains("500"));
+        ui(&p, &mut h, UiEvent::SettingsPageAction { entry: BUTTON });
+        assert!(h.notes.is_empty(), "the page says why");
+        assert!(texts(&h.modals[0])[0].contains("500"));
+        h.modals.clear();
         // Clicks with no window open do nothing.
         ui(
             &p,
@@ -902,7 +916,7 @@ mod tests {
         let p = BetterSessions::new();
         let mut h = Rec::default().answer("GET", "/auth/sessions", 200, &body);
         h.draws_modals = true;
-        ui(&p, &mut h, UiEvent::ServerListAction { entry: BUTTON });
+        ui(&p, &mut h, UiEvent::SettingsPageAction { entry: BUTTON });
         let t = texts(&h.modals[0]);
         assert!(t.contains(&"Showing 1–10 of 13".to_string()));
         assert!(t[0].contains("\u{1f310}"));
@@ -925,7 +939,7 @@ mod tests {
         let mut h = Rec::default().answer("GET", "/auth/sessions", 200, TWO);
         h.draws_modals = true;
         h.lang = "ru";
-        ui(&p, &mut h, UiEvent::ServerListAction { entry: BUTTON });
+        ui(&p, &mut h, UiEvent::SettingsPageAction { entry: BUTTON });
         assert_eq!(h.modals[0].title, "Ваши сеансы (2)");
     }
 }

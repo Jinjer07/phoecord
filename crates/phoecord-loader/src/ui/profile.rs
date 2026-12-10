@@ -56,6 +56,17 @@ pub struct Connection {
     pub verified: bool,
 }
 
+/// A badge GlobalBadges put into the profile answer: its name and its picture's address (the
+/// client cannot draw another host's picture, so the name is what shows).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Badge {
+    pub name: String,
+    pub link: String,
+}
+
+/// The start of the ids GlobalBadges gives its badges.
+const BADGE_ID_PREFIX: &str = "phoecord_global_";
+
 /// A group DM you share with the user (MutualGroupDMs).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Group {
@@ -93,6 +104,8 @@ pub struct Facts {
     /// The server the profile was opened in; `None` outside one.
     pub guild: Option<u64>,
     pub connections: Vec<Connection>,
+    /// Other client mods' badges (GlobalBadges).
+    pub badges: Vec<Badge>,
     /// ShowConnections' `iconSize` and `iconSpacing`; the defaults until [`Models::fill`] reads
     /// them for a user with linked accounts.
     pub connection_options: ConnectionOptions,
@@ -148,6 +161,7 @@ pub const PLUGINS: &[&str] = &[
     "view_icons",
     "permissions_viewer",
     "show_hidden_things",
+    "global_badges",
 ];
 
 /// A string of PhoeCord's bundle with its `{ $name }` values.
@@ -185,6 +199,7 @@ pub const KEYS: &[&str] = &[
     "phoenix-profile-mod-bypasses",
     "phoenix-profile-mod-quarantined",
     "phoenix-profile-mod-unusual-dms",
+    "phoenix-profile-badges",
 ];
 
 impl Facts {
@@ -204,8 +219,25 @@ impl Facts {
                 })
             })
             .collect();
+        let badges = body
+            .get("badges")
+            .map(Val::as_list)
+            .unwrap_or_default()
+            .iter()
+            .filter(|b| {
+                b.str_at(&["id"])
+                    .is_some_and(|id| id.starts_with(BADGE_ID_PREFIX))
+            })
+            .filter_map(|b| {
+                Some(Badge {
+                    name: b.str_at(&["description"])?.to_string(),
+                    link: b.str_at(&["link"]).unwrap_or_default().to_string(),
+                })
+            })
+            .collect();
         Facts {
             connections,
+            badges,
             ..Facts::default()
         }
     }
@@ -416,6 +448,11 @@ pub fn sections(facts: &Facts, ui: Ui<'_>, enabled: &dyn Fn(&str) -> bool) -> Ve
     let reviews = facts.reviews.as_ref().map(|r| review_rows(r, ui));
     [
         (
+            "global_badges",
+            "phoenix-profile-badges",
+            badge_rows(&facts.badges),
+        ),
+        (
             "show_connections",
             "phoenix-profile-connections",
             connection_rows(&facts.connections, ui),
@@ -483,7 +520,7 @@ pub fn lines(sections: &[Section]) -> Vec<String> {
             .iter()
             .filter(|row| {
                 !matches!(row.action, Some(Action::OpenUrl(_)))
-                    || section.plugin == "show_connections"
+                    || matches!(section.plugin, "show_connections" | "global_badges")
             })
             .map(|row| match &row.detail {
                 Some(detail) => format!("{} · {detail}", row.text),
@@ -504,6 +541,17 @@ fn plain_row(text: String, detail: Option<String>) -> Row {
         detail,
         action: None,
     }
+}
+
+fn badge_rows(badges: &[Badge]) -> Vec<Row> {
+    badges
+        .iter()
+        .map(|b| Row {
+            text: b.name.clone(),
+            detail: None,
+            action: (!b.link.is_empty()).then(|| Action::OpenUrl(b.link.clone())),
+        })
+        .collect()
 }
 
 fn connection_rows(connections: &[Connection], ui: Ui<'_>) -> Vec<Row> {
@@ -680,6 +728,7 @@ mod tests {
 
     fn everything() -> Facts {
         Facts {
+            badges: Vec::new(),
             guild: Some(3),
             owner: false,
             permissions: vec![Permission {

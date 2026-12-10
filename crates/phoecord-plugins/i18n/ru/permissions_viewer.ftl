@@ -1,4 +1,6 @@
-setting-permissions-sort-order = Какую роль называть для права: 0 — высшую, 1 — низшую
+setting-permissions-sort-order = Какую роль называть для права
+setting-permissions-sort-order-option-0 = Высшую
+setting-permissions-sort-order-option-1 = Низшую
 
 # Windows (2.4.10)
 menu-user-permissions = Права
@@ -19,3 +21,6 @@ perm-no-window = Окну прав нужен PhoeCord внутри Phoenix.
 # Кнопка ролей и значки ролей (2.4.16)
 window-role-details = Подробно о ролях
 window-member-roles = Права: { $name }
+# Переключатель порядка (P.1)
+window-sort-highest = Порядок: старшая роль
+window-sort-lowest = Порядок: младшая роль
