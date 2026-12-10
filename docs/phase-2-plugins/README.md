@@ -102,7 +102,7 @@ Every task here is independent: no task waits on another task, on another develo
 | **P.67** | PlainFolderIcon | everything | rail, channel and member lists, roles, friends | — | 1.x | 3.2.3 | ⏳ |
 | **P.68** | SortFriendRequests | everything | rail, channel and member lists, roles, friends | ctyzc | 1.x | 3.2.3 | ✅ |
 | **P.69** | AccountPanelServerProfile | everything | account panel, profiles | — | 1.x | 3.2.4 | ⏳ |
-| **P.70** | BetterActivities | everything | account panel, profiles | — | 1.x | 3.2.4 | ⏳ |
+| **P.70** | BetterActivities | a live check (2.5.1): activity icons in the member list and the profile's activities; left out: `removeGameActivityStatus`, tooltips, the carousel | account panel, profiles | ken | 1.x | 3.2.4 | ✅ |
 | **P.71** | SecretRingToneEnabler | everything | voice, calls, sounds | — | 1.x | 3.2.5 | ⏳ |
 | **P.72** | SoundboardToVoice | everything | voice, calls, sounds | — | 1.x | 3.2.5 | ⏳ |
 | **P.73** | StreamerModeOnStream | everything | voice, calls, sounds | — | 1.x | 3.2.5 | ⏳ |

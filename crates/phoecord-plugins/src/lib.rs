@@ -12,6 +12,7 @@ pub mod always_expand_roles;
 pub mod anonymise_file_names;
 pub mod anti_rickroll;
 pub mod auto_dnd_while_playing;
+pub mod better_activities;
 pub mod better_folders;
 pub mod better_gif_alt_text;
 pub mod better_role_context;
@@ -694,6 +695,16 @@ pub const I18N: &[(&str, &str, &str)] = &[
         include_str!("../i18n/ru/anti_rickroll.ftl"),
     ),
     (
+        "better_activities",
+        "en",
+        include_str!("../i18n/en/better_activities.ftl"),
+    ),
+    (
+        "better_activities",
+        "ru",
+        include_str!("../i18n/ru/better_activities.ftl"),
+    ),
+    (
         "auto_dnd_while_playing",
         "en",
         include_str!("../i18n/en/auto_dnd_while_playing.ftl"),
@@ -1219,6 +1230,10 @@ pub fn register_strings(strings: &phoecord_i18n::PluginStrings) {
 /// - `show_hidden_things`: members' timeouts and moderator view fields (the timeout mark in the
 ///   member list, the profile's moderator view, P.3).
 ///
+/// - `better_activities`: each member's activities (the member list's activity icons and the
+///   profile's activities, P.70); its application icon lookups need the network, which the
+///   observer has not, so there they get the default icon.
+///
 /// Left out on purpose:
 /// - `message_logger`: the proxy rewrites `MESSAGE_DELETE` into a marked `MESSAGE_UPDATE`, so a
 ///   second copy in the loader would read that update as an edit and corrupt its history.
@@ -1244,6 +1259,7 @@ pub const OBSERVER_PLUGINS: &[&str] = &[
     "pin_dms",
     "mutual_group_dms",
     "show_hidden_things",
+    "better_activities",
 ];
 
 pub fn builtin() -> Vec<Box<dyn Plugin>> {
@@ -1472,6 +1488,7 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(send_and_forget::SendAndForget::new()),
         Box::new(no_onboarding_delay::NoOnboardingDelay::new()),
         Box::new(dont_round_my_timestamps::DontRoundMyTimestamps::new()),
+        Box::new(better_activities::BetterActivities::new()),
         Box::new(always_expand_roles::AlwaysExpandRoles::new()),
         Box::new(no_f1::NoF1::new()),
         Box::new(disable_call_idle::DisableCallIdle::new()),

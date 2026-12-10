@@ -749,15 +749,22 @@ impl<M: Memory + Send + Sync + 'static> ProfileClient for PhoenixProfile<M> {
     }
 
     fn enabled(&self, plugin: &str) -> bool {
+        // The setting a plugin's profile section also needs, on by default.
+        let gate = match plugin {
+            "user_voice_show" => Some("showInUserProfileModal"),
+            // BetterActivities' `userPopout` (P.70).
+            "better_activities" => Some("userPopout"),
+            _ => None,
+        };
         self.config.is_enabled(plugin)
-            && (plugin != "user_voice_show"
-                || self
-                    .config
+            && gate.is_none_or(|key| {
+                self.config
                     .plugins
                     .get(plugin)
-                    .and_then(|t| t.get("showInUserProfileModal"))
+                    .and_then(|t| t.get(key))
                     .and_then(|v| v.as_bool())
-                    .unwrap_or(true))
+                    .unwrap_or(true)
+            })
     }
 
     fn append_facts(&self, call: &RenderCall, facts: &Facts, sections: &[Section]) {

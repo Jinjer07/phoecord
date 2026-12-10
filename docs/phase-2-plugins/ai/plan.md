@@ -286,9 +286,11 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 **Left:** everything. **Where:** account panel, profiles. **From:** 3.2.4.
 
-### P.70. BetterActivities (owner: not assigned; 1.x)
+### P.70. BetterActivities (owner: ken; 1.x)
 
-**Left:** everything. **Where:** account panel, profiles. **From:** 3.2.4.
+**Done:** `better_activities`, the userplugin's port (Equicord `betterActivities`): a shared `Activities` model from the presences (as PlatformIndicators collects them; your own from your sessions), in the loader's observer; the member list's marks row (`hooks/name_icons.rs`) starts with an icon per activity (the userplugin's picture rules, the client's image element, `iconSize` 10 to 20 px, Twitch and default glyphs); the profile's "Activities" section lists every activity but the custom status (`userPopout`); application icons for games without assets through `GET /applications/{id}/rpc` on a timer, two at a time, only where the host has network (in-process).
+
+**Left:** the live run (2.5.1); `removeGameActivityStatus` (hook on the client's own activity line), tooltips on the icons, the carousel style.
 
 ### P.71. SecretRingToneEnabler (owner: not assigned; 1.x)
 
