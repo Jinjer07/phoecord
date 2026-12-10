@@ -25,6 +25,7 @@ pub const KNOWN: &[&str] = &[
     "anonymise_file_names",
     "anti_rickroll",
     "auto_dnd_while_playing",
+    "better_activities",
     "better_sessions",
     "clear_urls",
     "custom_idle",
@@ -142,6 +143,44 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 SettingKind::Text,
                 Val::Str("".into()),
                 "setting-custom-video-ids",
+            ),
+        ],
+        "better_activities" => vec![
+            SettingSpec::new(
+                "memberList",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-ba-member-list",
+            ),
+            SettingSpec::new(
+                "iconSize",
+                SettingKind::Number,
+                Val::Int(15),
+                "setting-ba-icon-size",
+            ),
+            SettingSpec::new(
+                "specialFirst",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-ba-special-first",
+            ),
+            SettingSpec::new(
+                "renderGifs",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-ba-render-gifs",
+            ),
+            SettingSpec::new(
+                "userPopout",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-ba-user-popout",
+            ),
+            SettingSpec::choice(
+                "allActivitiesStyle",
+                vec![Val::Str("carousel".into()), Val::Str("list".into())],
+                Val::Str("carousel".into()),
+                "setting-ba-style",
             ),
         ],
         "auto_dnd_while_playing" => vec![SettingSpec::choice(
