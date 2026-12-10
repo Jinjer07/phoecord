@@ -62,6 +62,7 @@ mod history;
 pub mod i_love_spam;
 pub mod ignore_activities;
 pub mod image_filename;
+pub mod image_link;
 pub mod image_zoom;
 pub mod implicit_relationships;
 pub mod jump_to_top;
@@ -1440,6 +1441,7 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(hide_composer_buttons::HideComposerButtons::new()),
         Box::new(client_theme::ClientTheme::new()),
         Box::new(fix_codeblock_gap::FixCodeblockGap::new()),
+        Box::new(image_link::ImageLink::new()),
         Box::new(no_mosaic::NoMosaic::new()),
         Box::new(no_accidental_calls::NoAccidentalCalls::new()),
         Box::new(collapse_channels::CollapseChannels::new()),

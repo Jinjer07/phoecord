@@ -220,6 +220,7 @@ plugin-desc-fix_embeds = Rewrite X, Instagram and TikTok links you send for work
 plugin-desc-block_keywords = Hide messages that contain words or patterns you choose
 plugin-desc-client_theme = One colour for the whole client: its grey shades take its hue (Phoenix)
 plugin-desc-fix_codeblock_gap = Removes the gap between code blocks and the text below them
+plugin-desc-image_link = Never hides links to pictures in messages, even when the link is all the message says
 plugin-desc-no_mosaic = A message's pictures one under another instead of the grid (Phoenix, needs a restart)
 plugin-desc-hide_composer_buttons = Hide the Nitro Gift button in the chat bar (Phoenix)
 plugin-desc-no_accidental_calls = Hide the DM header's call buttons; call from the "+" menu or a right-click instead (Phoenix)
