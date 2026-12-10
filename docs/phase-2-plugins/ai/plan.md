@@ -316,9 +316,11 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 **Left:** everything. **Where:** search, settings, the rest. **From:** 3.2.6.
 
-### P.79. oneko (owner: not assigned; 1.x)
+### P.79. oneko (owner: ken; 1.x)
 
-**Left:** everything. **Where:** search, settings, the rest. **From:** 3.2.6.
+**Done:** `oneko`, Vencord's port: `oneko.js`'s steps as plain data (`ui/oneko.rs`: 10 px a step, 48 px reach, alert, idle sleeping and scratching, the sprite table), drawn by the loader in a layered, click-through popup owned by the client's main window (`oneko_window.rs`; no GPUI element, no signature, no client redraws): every 100 ms toward the cursor as last seen over the client, in logical pixels, scaled by the window's DPI; Vencord's sprite sheet fetched once per run and decoded with `image`; stand-in tests of the steps and the frame cut, loader clippy for Windows (gnu) clean.
+
+**Left:** the live run (2.5.1).
 
 ### P.80. TypingIndicator (owner: buslan; v1.0)
 
