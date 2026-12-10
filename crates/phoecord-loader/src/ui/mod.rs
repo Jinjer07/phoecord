@@ -60,6 +60,8 @@ pub mod modal;
 pub mod motion;
 #[cfg(feature = "dll")]
 pub mod name;
+/// oneko's cat as plain data (P.79).
+pub mod oneko;
 #[cfg(feature = "dll")]
 pub mod overlay;
 #[cfg(feature = "dll")]

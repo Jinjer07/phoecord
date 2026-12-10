@@ -38,6 +38,8 @@ pub mod inject;
 pub mod ipc;
 pub mod locators;
 pub mod log;
+/// oneko's cat window (P.79).
+pub mod oneko_window;
 pub mod pe;
 pub mod plan;
 pub mod signatures;

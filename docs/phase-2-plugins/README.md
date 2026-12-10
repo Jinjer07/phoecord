@@ -111,6 +111,6 @@ Every task here is independent: no task waits on another task, on another develo
 | **P.76** | BetterSettings | everything | search, settings, the rest | — | 1.x | 3.2.6 | ⏳ |
 | **P.77** | FullSearchContext | everything | search, settings, the rest | — | 1.x | 3.2.6 | ⏳ |
 | **P.78** | LoadingQuotes | everything | search, settings, the rest | — | 1.x | 3.2.6 | ⏳ |
-| **P.79** | oneko | everything | search, settings, the rest | — | 1.x | 3.2.6 | ⏳ |
+| **P.79** | oneko | a live check (2.5.1): the cat follows the cursor over the client, sleeps when it catches it, hides with the window | search, settings, the rest | ken | 1.x | 3.2.6 | ✅ |
 
 Details and "done when" in [`ai/plan.md`](ai/plan.md). Rules in [`AGENTS.md`](AGENTS.md).

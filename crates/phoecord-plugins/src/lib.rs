@@ -95,6 +95,7 @@ pub mod no_reply_mention;
 pub mod no_track;
 pub mod notification_volume;
 pub mod one_ping_per_dm;
+pub mod oneko;
 pub mod open_in_app;
 pub mod outside;
 pub mod override_forum_defaults;
@@ -1489,6 +1490,7 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(no_onboarding_delay::NoOnboardingDelay::new()),
         Box::new(dont_round_my_timestamps::DontRoundMyTimestamps::new()),
         Box::new(better_activities::BetterActivities::new()),
+        Box::new(oneko::Oneko::new()),
         Box::new(always_expand_roles::AlwaysExpandRoles::new()),
         Box::new(no_f1::NoF1::new()),
         Box::new(disable_call_idle::DisableCallIdle::new()),

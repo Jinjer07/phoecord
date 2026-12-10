@@ -3864,6 +3864,7 @@ dependencies = [
 name = "phoecord-loader"
 version = "0.9.8"
 dependencies = [
+ "image",
  "memchr",
  "phoecord-catalog",
  "phoecord-core",
