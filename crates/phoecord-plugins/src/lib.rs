@@ -37,6 +37,7 @@ pub mod dearrow;
 pub mod decor;
 pub mod direct_file_download;
 pub mod disable_call_idle;
+pub mod dont_round_my_timestamps;
 pub mod experiment_data;
 pub mod experiments;
 pub mod expression_manager;
@@ -1470,6 +1471,7 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(collapse_channels::CollapseChannels::new()),
         Box::new(send_and_forget::SendAndForget::new()),
         Box::new(no_onboarding_delay::NoOnboardingDelay::new()),
+        Box::new(dont_round_my_timestamps::DontRoundMyTimestamps::new()),
         Box::new(always_expand_roles::AlwaysExpandRoles::new()),
         Box::new(no_f1::NoF1::new()),
         Box::new(disable_call_idle::DisableCallIdle::new()),

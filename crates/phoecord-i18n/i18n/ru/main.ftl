@@ -234,6 +234,7 @@ plugin-desc-no_accidental_calls = Скрывает кнопки звонка в 
 plugin-desc-collapse_channels = Держит колонку каналов узкой, фиксированной ширины (Phoenix)
 plugin-desc-send_and_forget = Остаётесь в текущем канале после пересылки сообщения в один канал (Phoenix)
 plugin-desc-no_onboarding_delay = Убирает 3-секундные ожидания в онбординге сервера (Phoenix)
+plugin-desc-dont_round_my_timestamps = Округляет относительное время вниз: 7,6 года показывается как 7 (Phoenix)
 plugin-desc-always_expand_roles = Показывать все роли во всплывающем профиле, без кнопки «Показать все роли» (Phoenix)
 plugin-desc-no_f1 = F1 больше не открывает справку Discord (Phoenix)
 plugin-desc-no_pending_count = Скрывать число входящих заявок в друзья (Phoenix)

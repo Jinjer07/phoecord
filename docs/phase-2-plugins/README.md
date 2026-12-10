@@ -64,7 +64,7 @@ Every task here is independent: no task waits on another task, on another develo
 | **P.29** | CharacterCounter | everything | chat input, message rows, reactions, pickers | — | 1.x | 3.2.1 | ⏳ |
 | **P.30** | CopyEmojiMarkdown | everything | chat input, message rows, reactions, pickers | ctyzc | 1.x | 3.2.1 | ✅ |
 | **P.31** | CopyFileContents | everything | chat input, message rows, reactions, pickers | ctyzc | 1.x | 3.2.1 | ✅ |
-| **P.32** | DontRoundMyTimestamps | everything | chat input, message rows, reactions, pickers | — | 1.x | 3.2.1 | ⏳ |
+| **P.32** | DontRoundMyTimestamps | a live check (2.5.1): a `<t:…:R>` timestamp 7.6 years back reads "7 years ago" | chat input, message rows, reactions, pickers | ken | 1.x | 3.2.1 | ✅ |
 | **P.33** | GifPaste | everything | chat input, message rows, reactions, pickers | — | 1.x | 3.2.1 | ⏳ |
 | **P.34** | GreetStickerPicker | everything | chat input, message rows, reactions, pickers | — | 1.x | 3.2.1 | ⏳ |
 | **P.35** | IrcColors | everything | chat input, message rows, reactions, pickers | — | 1.x | 3.2.1 | ⏳ |

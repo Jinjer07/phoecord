@@ -236,6 +236,10 @@ pub struct Tweaks {
     /// NoOnboardingDelay: the two 3-second waits of a server's onboarding page, made zero
     /// (`locate::onboarding`), in address order.
     pub onboarding_delay: Found<[Patch; 2]>,
+    /// DontRoundMyTimestamps: relative timestamps rounded down (`locate::relative_time`), the
+    /// six rounds of `relativeTime` and the next-change one made `floor`, then its `0.5` read at
+    /// a `1.0`, in that order.
+    pub round_down: Found<[Patch; 8]>,
     /// The `Svg` element builders, as RVAs: what draws PhoeCord's icon buttons with the client's
     /// bundled icons (`locate::svg`). Not a patch; here so a miss is no failed build check.
     pub svg: Found<crate::locate::svg::SvgBuilders>,
@@ -254,6 +258,7 @@ pub const TWEAK_NAMES: &[&str] = &[
     "no_friend_count",
     "no_message_fade",
     "onboarding_delay",
+    "round_down",
     "svg",
 ];
 
@@ -272,6 +277,7 @@ impl Tweaks {
             no_friend_count: Err(why.to_owned()),
             no_message_fade: Err(why.to_owned()),
             onboarding_delay: Err(why.to_owned()),
+            round_down: Err(why.to_owned()),
             svg: Err(why.to_owned()),
         }
     }
@@ -280,7 +286,7 @@ impl Tweaks {
     fn locate(ix: &Index<'_>, rva: impl Fn(usize) -> usize + Copy) -> Tweaks {
         use crate::locate::{
             call_idle, composer, counts, forward, message_fade, onboarding, profile_roles,
-            reactions, spotify,
+            reactions, relative_time, spotify,
         };
         Tweaks {
             spotify_auto_pause: spotify::auto_pause(ix).map(|p| Patch::of(p, rva)),
@@ -294,6 +300,7 @@ impl Tweaks {
             no_friend_count: counts::friend_requests_patch(ix).map(|p| Patch::of(p, rva)),
             no_message_fade: message_fade::fade_patches(ix).map(|p| p.map(|p| Patch::of(p, rva))),
             onboarding_delay: onboarding::delay_patches(ix).map(|p| p.map(|p| Patch::of(p, rva))),
+            round_down: relative_time::floor_patches(ix).map(|p| p.map(|p| Patch::of(p, rva))),
             svg: crate::locate::svg::svg_builders(ix).map(|s| crate::locate::svg::SvgBuilders {
                 new: rva(s.new),
                 path: rva(s.path),
@@ -351,6 +358,25 @@ impl Tweaks {
             ("no_friend_count", patch(&self.no_friend_count)),
             ("no_message_fade", pair(&self.no_message_fade)),
             ("onboarding_delay", pair(&self.onboarding_delay)),
+            (
+                "round_down",
+                self.round_down
+                    .as_ref()
+                    .map(|all| {
+                        all.iter()
+                            .map(|p| {
+                                format!(
+                                    "{:#010x} {:02x?} -> {:02x?}",
+                                    p.site,
+                                    p.shipped(),
+                                    p.patched()
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    })
+                    .map_err(Clone::clone),
+            ),
             (
                 "svg",
                 self.svg

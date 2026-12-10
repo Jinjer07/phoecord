@@ -128,9 +128,11 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 **Left:** everything. **Where:** chat input, message rows, reactions, pickers. **From:** 3.2.1.
 
-### P.32. DontRoundMyTimestamps (owner: not assigned; 1.x)
+### P.32. DontRoundMyTimestamps (owner: ken; 1.x)
 
-**Left:** everything. **Where:** chat input, message rows, reactions, pickers. **From:** 3.2.1.
+**Done:** `dont_round_my_timestamps`, Vencord's port (moment's `relativeTimeRounding(Math.floor)`): Phoenix's `relativeTime` (`intl/src/relative.rs`) rounds seconds to years with six calls to the runtime's `round`, pointed at its `floor`; the next-change function's `round(x) + 0.5` becomes `floor(x) + 1.0` (`locate::relative_time`, eight patches, all or none); found on 0.1.0.2498 and 0.1.0.2208; stand-in tests.
+
+**Left:** the live run (2.5.1).
 
 ### P.33. GifPaste (owner: not assigned; 1.x)
 

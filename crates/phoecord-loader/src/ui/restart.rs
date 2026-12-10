@@ -24,6 +24,7 @@ pub const AT_START: &[&str] = &[
     tweaks::PENDING_ID,
     tweaks::ANIMATIONS_ID,
     tweaks::ONBOARDING_ID,
+    tweaks::ROUND_DOWN_ID,
     tweaks::REACTIONS_ID,
     calls::ID,
     collapse_channels::ID,
