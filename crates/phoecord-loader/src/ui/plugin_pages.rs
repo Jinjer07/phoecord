@@ -1,5 +1,6 @@
 //! The windows of the plugins whose window is a page of PhoeCord's settings section instead
-//! (Experiments and BetterSessions, as Vencord keeps both in Discord's settings): the plugin
+//! (Experiments and BetterSessions, as Vencord keeps both in Discord's settings, and
+//! ImplicitRelationships, whose Friends tab has no hook on Phoenix 0.1.0.2498): the plugin
 //! still builds a [`Modal`]; it is kept here and `ui::section` lays it out as the page. Opening
 //! the page's row asks the plugin for it, and a button of the page answers as the modal's would.
 
@@ -13,8 +14,14 @@ use std::time::{Duration, Instant};
 pub const EXPERIMENTS: &str = "experiments";
 /// BetterSessions' plugin id.
 pub const SESSIONS: &str = "better_sessions";
+/// ImplicitRelationships' plugin id.
+pub const IMPLICIT: &str = "implicit_relationships";
 /// Each page's plugin and its `MenuKind::SettingsPage` entry.
-const PAGES: [(&str, &str); 2] = [(EXPERIMENTS, "experiments"), (SESSIONS, "sessions")];
+const PAGES: [(&str, &str); 3] = [
+    (EXPERIMENTS, "experiments"),
+    (SESSIONS, "sessions"),
+    (IMPLICIT, "implicit"),
+];
 
 /// How long a page waits for its plugin's window before it says there is no answer: longer than
 /// the 15 s a Discord request may take.

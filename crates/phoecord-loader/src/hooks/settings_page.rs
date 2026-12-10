@@ -368,6 +368,7 @@ pub unsafe fn draw_phoecord_page(
         PhoeCordPage::Backup => SectionPage::Backup,
         PhoeCordPage::Experiments => SectionPage::Experiments,
         PhoeCordPage::Sessions => SectionPage::Sessions,
+        PhoeCordPage::Implicit => SectionPage::Implicit,
     });
     let section = match which {
         PhoeCordPage::Main => SectionPage::PhoeCord,
@@ -376,6 +377,7 @@ pub unsafe fn draw_phoecord_page(
         PhoeCordPage::Backup => SectionPage::Backup,
         PhoeCordPage::Experiments => SectionPage::Experiments,
         PhoeCordPage::Sessions => SectionPage::Sessions,
+        PhoeCordPage::Implicit => SectionPage::Implicit,
     };
     let list_open = nodes.iter().any(|n| has_dropdown(n, true));
     let frame = page

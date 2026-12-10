@@ -916,6 +916,7 @@ phoenix-sidebar-themes = Themes
 phoenix-sidebar-backup = Backup & Restore
 phoenix-sidebar-experiments = Experiments
 phoenix-sidebar-sessions = Sessions
+phoenix-sidebar-implicit = Implicit Friends
 
 # Phoenix: what plugins add to a profile (task 2.3.14)
 phoenix-profile-connections = Connections

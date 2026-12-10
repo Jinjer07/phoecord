@@ -254,7 +254,10 @@ impl Host {
     pub fn section(self: &Arc<Host>, which: SectionPage) -> Arc<Vec<Node>> {
         self.ask_the_proxy();
         // A plugin's window arrives from its own thread: its page is never taken from the cache.
-        let window = matches!(which, SectionPage::Experiments | SectionPage::Sessions);
+        let window = matches!(
+            which,
+            SectionPage::Experiments | SectionPage::Sessions | SectionPage::Implicit
+        );
         if !window
             && let Some((at, page, nodes)) = &lock(&self.cache).section
             && *page == which
@@ -337,8 +340,9 @@ impl Host {
                 section::themes(&state, model, &ui)
             }
             SectionPage::Backup => section::backup(&state, &ui),
-            SectionPage::Experiments => window_page(&state, plugin_pages::EXPERIMENTS, &ui),
-            SectionPage::Sessions => window_page(&state, plugin_pages::SESSIONS, &ui),
+            SectionPage::Experiments => window_page(&state, PhoeCordPage::Experiments, &ui),
+            SectionPage::Sessions => window_page(&state, PhoeCordPage::Sessions, &ui),
+            SectionPage::Implicit => window_page(&state, PhoeCordPage::Implicit, &ui),
         }
     }
 
@@ -867,17 +871,15 @@ mod dialogs {
     }
 }
 
-/// The page that shows `plugin`'s window.
-fn window_page(state: &State, plugin: &str, ui: crate::ui::packages::Ui<'_>) -> Vec<Node> {
-    let name = if plugin == plugin_pages::EXPERIMENTS {
-        "phoenix-sidebar-experiments"
-    } else {
-        "phoenix-sidebar-sessions"
+/// The page `page` that shows its plugin's window.
+fn window_page(state: &State, page: PhoeCordPage, ui: crate::ui::packages::Ui<'_>) -> Vec<Node> {
+    let Some(plugin) = page.plugin() else {
+        return Vec::new();
     };
     section::plugin_window(
         state,
         plugin,
-        name,
+        page.title_key(),
         plugin_pages::window(plugin).as_ref(),
         plugin_pages::gave_up(plugin),
         ui,
