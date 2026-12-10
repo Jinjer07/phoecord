@@ -6,6 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- StreamerModeOnStream (built-in plugin `streamer_mode_on_stream`, off by default, P.73): your own stream starting or ending (the gateway's `STREAM_CREATE` / `STREAM_DELETE`) asks the host to switch streamer mode on or off, through the new additive `Host::set_streamer_mode`. No host can switch it yet: Phoenix 0.1.0.2498's streamer mode toggle is not located, so for now the plugin only writes once per run to the log that nothing was switched.
 - Questify (built-in plugin `questify`, off by default, from Sunbird): a notification when a quest shows up or is ready to claim (`notify`), and claimed or all quests left off the quests page (`hide`).
 - BiggerStreamPreview also sees streams started in servers that are not open (passive and batch voice events).
 - GifPaste (built-in plugin `gif_paste`, off by default, Windows x64, needs a client restart): a GIF chosen in the picker is pasted into the message box instead of being sent. The link stays on the clipboard.
