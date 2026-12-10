@@ -6,6 +6,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- Discord Phoenix Stable 2.0.101321 and Canary 2.0.101329 (#461, #462, #463): the transport's structural locators (http transport and layouts, host allocator, `gateway_send`, `frame_schedule`, `app_notify`, access enforced, build expiry) find their targets on both, from the newer upstream locator code merged into `phoecord-sigs`; and the loader's own typed locators `colour_builder` (theme `[remap]`), `gateway_registry` and `settings_page` get a second route for 2.0.x (`phoecord check` finds all three on both builds). Not run live yet (2.5.1).
+
+### Added
+
 - Questify (built-in plugin `questify`, off by default, from Sunbird): a notification when a quest shows up or is ready to claim (`notify`), and claimed or all quests left off the quests page (`hide`).
 - BiggerStreamPreview also sees streams started in servers that are not open (passive and batch voice events).
 - GifPaste (built-in plugin `gif_paste`, off by default, Windows x64, needs a client restart): a GIF chosen in the picker is pasted into the message box instead of being sent. The link stays on the clipboard.
@@ -39,6 +43,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 - CallTimer: the time was drawn over the video button of the voice panel. It is now on the "Voice Connected" line, after that text, and the other account-panel cards no longer leave an empty row for it. A live run showed it a little above that line, and it is 9 pixels lower now; that last step is not yet checked live.
 - ValidUser: mentions in bot embeds stayed "@unknown-user": `GET /users/{id}` answers user accounts with 403, and a user seen in a member event was assumed known to the client. Users are now looked up by their profile (as Sunbird's `valid-user` does) and added from what already passed by; your own id is never added. Not yet checked live.
+- ValidUser: users who left the server are now looked up too, and mentions in search results are fixed without opening the channel first. Tested on stand-ins; not yet checked live.
 
 ## [0.9.8] - 2026-12-10
 
