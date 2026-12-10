@@ -3964,7 +3964,28 @@ fn name_icons_surface(
         // ShowHiddenThings' timeout mark (P.3).
         show_hidden_things: config.is_enabled("show_hidden_things"),
     };
-    if !on.force_owner_crown && !on.show_hidden_things {
+    // BetterActivities' activity icons (P.70), with `memberList` on.
+    let table = config.plugins.get("better_activities");
+    let flag = |key: &str| {
+        table
+            .and_then(|t| t.get(key))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true)
+    };
+    let activities = (config.is_enabled("better_activities") && flag("memberList")).then(|| {
+        let size = table
+            .and_then(|t| t.get("iconSize"))
+            .and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)));
+        name_icons::ActivityRow {
+            model: phoecord_plugins::better_activities::shared_activities(),
+            options: phoecord_plugins::better_activities::IconOptions {
+                special_first: flag("specialFirst"),
+                render_gifs: flag("renderGifs"),
+            },
+            size: name_icons::icon_size(size),
+        }
+    });
+    if !on.force_owner_crown && !on.show_hidden_things && activities.is_none() {
         return;
     }
     let found = match scan.element_builders() {
@@ -3984,7 +4005,7 @@ fn name_icons_surface(
     };
     // SAFETY: each address is the unique match of that function's locator in this image, and the
     // style's layout was located in it.
-    let builders = unsafe {
+    let mut builders = unsafe {
         crate::hooks::element::Builders::at(
             base + found.rva as usize,
             base + found.target.push_child_rva as usize,
@@ -3999,9 +4020,18 @@ fn name_icons_surface(
         ))
         .with_layout()
     };
+    if activities.is_some() {
+        // BetterActivities' pictures are the client's image element.
+        match located_images(scan, base) {
+            Ok(images) => builders = builders.with_images(images),
+            Err(e) => log.log(&format!("names: activity pictures off, glyphs only ({e})")),
+        }
+    }
     log.log(&format!(
-        "names: member list marks on (crown: {}, timeouts: {})",
-        on.force_owner_crown, on.show_hidden_things
+        "names: member list marks on (crown: {}, timeouts: {}, activities: {})",
+        on.force_owner_crown,
+        on.show_hidden_things,
+        activities.is_some()
     ));
     // SAFETY: the builders are the client's own, and `add` puts the hook on `MemberRowView`'s
     // render only.
@@ -4013,6 +4043,7 @@ fn name_icons_surface(
             phoecord_plugins::names::shared_names(),
             phoecord_plugins::show_hidden_things::shared_hidden(),
             on,
+            activities,
         );
     }
 }
