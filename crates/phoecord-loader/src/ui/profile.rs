@@ -3,8 +3,9 @@
 //! [`sections`] turns what is known about one user ([`Facts`]) into the sections and rows the
 //! enabled plugins put on the profile, as plain data. The sections are those of the v1.0 plugins
 //! that show something there: ShowConnections, UserVoiceShow, PlatformIndicators,
-//! MutualGroupDMs, ReviewDB (reading only) and ViewIcons (what they show follows Vencord's
-//! plugins of the same names, GPL-3.0-or-later, by Vendicated and contributors).
+//! MutualGroupDMs, ReviewDB (reading only), ViewIcons and ShowHiddenThings' moderator view (what
+//! they show follows Vencord's plugins of the same names, GPL-3.0-or-later, by Vendicated and
+//! contributors).
 //! PermissionsViewer's permissions are here too (task 2.4.9).
 //!
 //! # The hook, and what is still missing
@@ -35,6 +36,7 @@ use phoecord_plugins::review_db::{Reviews, shared_reviews};
 use phoecord_plugins::show_connections::{
     Model as ConnectionModel, profile_url, service, shared_options,
 };
+use phoecord_plugins::show_hidden_things::{Hidden, MemberFlag, ModView, shared_hidden};
 use phoecord_plugins::user_voice_show::{Voice as VoiceModel, shared_voice};
 use phoecord_plugins::view_icons::{Icons, shared_icons};
 use std::collections::{HashMap, VecDeque};
@@ -118,6 +120,8 @@ pub struct Facts {
     pub mutual_groups: Vec<Group>,
     /// `None`: not fetched. An empty list: fetched, and there are none.
     pub reviews: Option<Vec<Review>>,
+    /// The member's moderator view in `guild` (ShowHiddenThings); `None` outside a server.
+    pub mod_view: Option<ModView>,
 }
 
 pub use phoecord_plugins::show_connections::Options as ConnectionOptions;
@@ -156,6 +160,7 @@ pub const PLUGINS: &[&str] = &[
     "review_db",
     "view_icons",
     "permissions_viewer",
+    "show_hidden_things",
     "global_badges",
 ];
 
@@ -186,6 +191,14 @@ pub const KEYS: &[&str] = &[
     "phoenix-profile-permissions",
     "phoenix-profile-owner",
     "phoenix-profile-granted-by",
+    "phoenix-profile-mod-view",
+    "phoenix-profile-mod-timeout",
+    "phoenix-profile-mod-joined",
+    "phoenix-profile-mod-rejoined",
+    "phoenix-profile-mod-onboarded",
+    "phoenix-profile-mod-bypasses",
+    "phoenix-profile-mod-quarantined",
+    "phoenix-profile-mod-unusual-dms",
     "phoenix-profile-badges",
 ];
 
@@ -242,6 +255,8 @@ pub struct Models {
     pub voice: VoiceModel,
     /// Your group DMs (MutualGroupDMs, P.2).
     pub groups: Arc<Groups>,
+    /// Timeouts and moderator view fields (ShowHiddenThings, P.3).
+    pub hidden: Arc<Hidden>,
 }
 
 impl Models {
@@ -255,6 +270,7 @@ impl Models {
             connections: shared_options(),
             voice: shared_voice(),
             groups: shared_groups(),
+            hidden: shared_hidden(),
         }
     }
 
@@ -279,6 +295,9 @@ impl Models {
                 members: g.members,
             })
             .collect();
+        facts.mod_view = facts
+            .guild
+            .and_then(|guild| self.hidden.mod_view(guild, user));
         if !facts.connections.is_empty() {
             facts.connection_options = self.connections.options();
         }
@@ -428,15 +447,16 @@ pub fn register(hooks: &mut ViewHooks, client: impl ProfileClient) {
 pub fn sections(facts: &Facts, ui: Ui<'_>, enabled: &dyn Fn(&str) -> bool) -> Vec<Section> {
     let reviews = facts.reviews.as_ref().map(|r| review_rows(r, ui));
     [
-        (
-            "global_badges",
-            "phoenix-profile-badges",
-            badge_rows(&facts.badges),
-        ),
+        // First: right under the profile's own content, where Vencord puts the icons.
         (
             "show_connections",
             "phoenix-profile-connections",
             connection_rows(&facts.connections, ui),
+        ),
+        (
+            "global_badges",
+            "phoenix-profile-badges",
+            badge_rows(&facts.badges),
         ),
         (
             "user_voice_show",
@@ -462,6 +482,11 @@ pub fn sections(facts: &Facts, ui: Ui<'_>, enabled: &dyn Fn(&str) -> bool) -> Ve
             "view_icons",
             "phoenix-profile-pictures",
             picture_rows(&facts.pictures, ui),
+        ),
+        (
+            "show_hidden_things",
+            "phoenix-profile-mod-view",
+            mod_view_rows(facts.mod_view.as_ref(), ui),
         ),
         // Last: it can be long.
         (
@@ -560,7 +585,7 @@ fn voice_rows(voice: Option<&Voice>, ui: Ui<'_>) -> Vec<Row> {
         .map(|v| Row {
             text: format!(
                 "{} {}",
-                crate::hooks::voice_row::ICON,
+                phoecord_plugins::user_voice_show::icon(None).0,
                 if v.label.is_empty() {
                     ui("phoenix-profile-voice-call", &[])
                 } else {
@@ -618,6 +643,58 @@ fn picture_rows(pictures: &[(Kind, String)], ui: Ui<'_>) -> Vec<Row> {
             action: Some(Action::OpenUrl(url.clone())),
         })
         .collect()
+}
+
+/// `2024-05-06T07:08:09.000000+00:00` as `2024-05-06 07:08 UTC`; anything else as it is.
+fn utc_minute(iso: &str) -> String {
+    match (iso.get(..10), iso.get(11..16)) {
+        (Some(day), Some(time)) if iso.as_bytes().get(10) == Some(&b'T') => {
+            format!("{day} {time} UTC")
+        }
+        _ => iso.to_string(),
+    }
+}
+
+/// ShowHiddenThings' moderator view: what Discord's mod view shows that reaches every member.
+fn mod_view_rows(view: Option<&ModView>, ui: Ui<'_>) -> Vec<Row> {
+    let Some(view) = view else {
+        return Vec::new();
+    };
+    let mut rows = Vec::new();
+    if let Some(until) = &view.timeout_until {
+        let time = utc_minute(until);
+        rows.push(plain_row(
+            format!(
+                "⏱ {}",
+                ui("phoenix-profile-mod-timeout", &[("time", &time)])
+            ),
+            None,
+        ));
+    }
+    if let Some(joined) = &view.joined_at {
+        let time = utc_minute(joined);
+        rows.push(plain_row(
+            ui("phoenix-profile-mod-joined", &[("time", &time)]),
+            None,
+        ));
+    }
+    for flag in &view.flags {
+        let key = match flag {
+            MemberFlag::DidRejoin => "phoenix-profile-mod-rejoined",
+            MemberFlag::CompletedOnboarding => "phoenix-profile-mod-onboarded",
+            MemberFlag::BypassesVerification => "phoenix-profile-mod-bypasses",
+            MemberFlag::QuarantinedName => "phoenix-profile-mod-quarantined",
+        };
+        rows.push(plain_row(ui(key, &[]), None));
+    }
+    if let Some(until) = &view.unusual_dm_until {
+        let time = utc_minute(until);
+        rows.push(plain_row(
+            ui("phoenix-profile-mod-unusual-dms", &[("time", &time)]),
+            None,
+        ));
+    }
+    rows
 }
 
 fn permission_rows(facts: &Facts, ui: Ui<'_>) -> Vec<Row> {
@@ -684,6 +761,12 @@ mod tests {
                 author: "ann".into(),
                 text: "nice".into(),
             }]),
+            mod_view: Some(ModView {
+                timeout_until: Some("2999-02-02T10:00:00+00:00".into()),
+                joined_at: Some("2024-05-06T07:08:09.000000+00:00".into()),
+                flags: vec![MemberFlag::DidRejoin],
+                unusual_dm_until: None,
+            }),
         }
     }
 
@@ -863,6 +946,37 @@ mod tests {
     }
 
     #[test]
+    fn the_hidden_model_fills_the_mod_view_in_a_server_only() {
+        use phoecord_plugin_runtime::Chain;
+        use phoecord_plugins::show_hidden_things::ShowHiddenThings;
+        let models = Models::default();
+        let chain = Chain::new(vec![Box::new(ShowHiddenThings::with_model(
+            models.hidden.clone(),
+        ))]);
+        let mut host = phoecord_plugin_runtime::NullHost::default();
+        // A whole gateway frame: the plugin reads its `d`.
+        let mut d = val(r#"{"d":{"guild_id":"3","user":{"id":"7"},"flags":4,
+                "joined_at":"2024-05-06T07:08:09.000000+00:00"}}"#);
+        chain.dispatch(&mut host, "GUILD_MEMBER_ADD", &mut d, &mut Vec::new());
+        let mut facts = Facts::default();
+        models.fill(&mut facts, 7);
+        assert_eq!(facts.mod_view, None, "outside a server");
+        facts.guild = Some(3);
+        models.fill(&mut facts, 7);
+        let view = facts.mod_view.clone().unwrap();
+        assert_eq!(view.flags, [MemberFlag::BypassesVerification]);
+        let rows = mod_view_rows(Some(&view), &keys);
+        assert_eq!(
+            rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+            [
+                "phoenix-profile-mod-joined time=2024-05-06 07:08 UTC",
+                "phoenix-profile-mod-bypasses",
+            ]
+        );
+        assert_eq!(utc_minute("not a time"), "not a time");
+    }
+
+    #[test]
     fn the_group_model_fills_the_mutual_groups_under_a_counted_heading() {
         use phoecord_plugin_runtime::Chain;
         use phoecord_plugins::mutual_group_dms::MutualGroupDms;
@@ -975,6 +1089,7 @@ mod tests {
                 ("mutual_group_dms", "phoenix-profile-groups count=1"),
                 ("review_db", "phoenix-profile-reviews"),
                 ("view_icons", "phoenix-profile-pictures"),
+                ("show_hidden_things", "phoenix-profile-mod-view"),
                 ("permissions_viewer", "phoenix-profile-permissions"),
             ]
         );
@@ -1010,6 +1125,19 @@ mod tests {
                         "https://cdn.discordapp.com/avatars/1/ab.png?size=4096".into()
                     ))
                 )],
+                vec![
+                    row(
+                        "⏱ phoenix-profile-mod-timeout time=2999-02-02 10:00 UTC",
+                        None,
+                        None
+                    ),
+                    row(
+                        "phoenix-profile-mod-joined time=2024-05-06 07:08 UTC",
+                        None,
+                        None
+                    ),
+                    row("phoenix-profile-mod-rejoined", None, None),
+                ],
                 vec![row(
                     "phoenix-permission-view-channel bit=10",
                     Some("phoenix-profile-granted-by role=Mod"),

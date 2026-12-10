@@ -37,6 +37,7 @@ pub mod dearrow;
 pub mod decor;
 pub mod direct_file_download;
 pub mod disable_call_idle;
+pub mod experiment_data;
 pub mod experiments;
 pub mod expression_manager;
 pub mod fake_deafen;
@@ -54,14 +55,17 @@ pub mod force_owner_crown;
 pub mod friend_invites;
 pub mod game_activity_toggle;
 pub mod gif_names;
+pub mod gif_paste;
 pub mod gif_provider_switcher;
 pub mod global_badges;
+pub mod header_marks;
 pub mod hide_composer_buttons;
 pub mod hide_media;
 mod history;
 pub mod i_love_spam;
 pub mod ignore_activities;
 pub mod image_filename;
+pub mod image_link;
 pub mod image_zoom;
 pub mod implicit_relationships;
 pub mod jump_to_top;
@@ -101,6 +105,7 @@ pub mod platform_indicators;
 pub mod presence;
 pub mod preview_message;
 pub mod quest_master;
+pub mod questify;
 pub mod quick_delete;
 pub mod quick_reply;
 pub mod read_all_notifications;
@@ -282,6 +287,8 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "ru",
         include_str!("../i18n/ru/quest_master.ftl"),
     ),
+    ("questify", "en", include_str!("../i18n/en/questify.ftl")),
+    ("questify", "ru", include_str!("../i18n/ru/questify.ftl")),
     (
         "relationship_notifier",
         "en",
@@ -859,6 +866,16 @@ pub const I18N: &[(&str, &str, &str)] = &[
         include_str!("../i18n/ru/local_dev_badges.ftl"),
     ),
     (
+        "user_voice_show",
+        "en",
+        include_str!("../i18n/en/user_voice_show.ftl"),
+    ),
+    (
+        "user_voice_show",
+        "ru",
+        include_str!("../i18n/ru/user_voice_show.ftl"),
+    ),
+    (
         "message_latency",
         "en",
         include_str!("../i18n/en/message_latency.ftl"),
@@ -1197,6 +1214,8 @@ pub fn register_strings(strings: &phoecord_i18n::PluginStrings) {
 ///   recovers the real nickname from each such line and rewrites nothing.
 /// - `pin_dms`: the pinned direct messages, read once from `kv.json` on `READY` (the list order).
 /// - `mutual_group_dms`: your group DMs and their members (the profile's mutual groups, P.2).
+/// - `show_hidden_things`: members' timeouts and moderator view fields (the timeout mark in the
+///   member list, the profile's moderator view, P.3).
 ///
 /// Left out on purpose:
 /// - `message_logger`: the proxy rewrites `MESSAGE_DELETE` into a marked `MESSAGE_UPDATE`, so a
@@ -1222,6 +1241,7 @@ pub const OBSERVER_PLUGINS: &[&str] = &[
     "user_messages_pronouns",
     "pin_dms",
     "mutual_group_dms",
+    "show_hidden_things",
 ];
 
 pub fn builtin() -> Vec<Box<dyn Plugin>> {
@@ -1274,9 +1294,10 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
     let mutual_group_dms_command = mutual_group_dms.command();
     let who_reacted = who_reacted::WhoReacted::new();
     let who_reacted_command = who_reacted.command();
-    let message_latency = message_latency::MessageLatency::new();
+    let message_latency = message_latency::MessageLatency::builtin();
     let message_latency_command = message_latency.command();
-    let show_hidden_things = show_hidden_things::ShowHiddenThings::new();
+    let show_hidden_things =
+        show_hidden_things::ShowHiddenThings::with_model(show_hidden_things::shared_hidden());
     let show_hidden_things_command = show_hidden_things.command();
     let experiments = experiments::Experiments::new();
     let experiments_command = experiments.command();
@@ -1354,6 +1375,8 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(auto_dnd_while_playing),
         Box::new(game_activity_toggle::GameActivityToggle::new()),
         Box::new(relationship_notifier::RelationshipNotifier::new()),
+        Box::new(questify::Questify::new()),
+        Box::new(gif_paste::GifPaste::new()),
         Box::new(fake_nitro::FakeNitro::with_view(
             fake_nitro_view::shared_view(),
         )),
@@ -1440,6 +1463,7 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(hide_composer_buttons::HideComposerButtons::new()),
         Box::new(client_theme::ClientTheme::new()),
         Box::new(fix_codeblock_gap::FixCodeblockGap::new()),
+        Box::new(image_link::ImageLink::new()),
         Box::new(no_mosaic::NoMosaic::new()),
         Box::new(no_accidental_calls::NoAccidentalCalls::new()),
         Box::new(collapse_channels::CollapseChannels::new()),

@@ -10,6 +10,7 @@ use phoecord_core::{SettingKind, SettingSpec, Val};
 /// The plugins [`specs`] describes.
 pub const KNOWN: &[&str] = &[
     "view_raw",
+    "user_voice_show",
     "view_icons",
     "show_connections",
     "expression_manager",
@@ -50,6 +51,7 @@ pub const KNOWN: &[&str] = &[
     "no_reply_mention",
     "override_forum_defaults",
     "quest_master",
+    "questify",
     "read_all_notifications_button",
     "relationship_notifier",
     "review_db",
@@ -73,6 +75,7 @@ pub const KNOWN: &[&str] = &[
     "call_timer",
     "message_click_actions",
     "shiki_codeblocks",
+    "show_hidden_things",
     "show_timeout_duration",
     "user_messages_pronouns",
     "show_me_your_name",
@@ -546,6 +549,40 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-active-developer",
             ),
         ],
+        "questify" => vec![
+            SettingSpec::new(
+                "notify",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-notify",
+            ),
+            SettingSpec::new(
+                "hide",
+                SettingKind::Text,
+                Val::Str("none".into()),
+                "setting-hide",
+            ),
+        ],
+        "user_voice_show" => vec![
+            SettingSpec::new(
+                "showInUserProfileModal",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-show-in-user-profile-modal",
+            ),
+            SettingSpec::new(
+                "showInMemberList",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-show-in-member-list",
+            ),
+            SettingSpec::new(
+                "showInMessages",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-show-in-messages",
+            ),
+        ],
         "message_latency" => vec![
             SettingSpec::new(
                 "latency",
@@ -574,7 +611,7 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             SettingSpec::new(
                 "markSlow",
                 SettingKind::Bool,
-                Val::Bool(true),
+                Val::Bool(false),
                 "setting-mark-slow",
             ),
         ],
@@ -894,6 +931,20 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 SettingKind::Number,
                 Val::Int(100),
                 "setting-shiki-bg-opacity",
+            ),
+        ],
+        "show_hidden_things" => vec![
+            SettingSpec::new(
+                "showTimeouts",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-show-timeouts",
+            ),
+            SettingSpec::new(
+                "showModView",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-show-mod-view",
             ),
         ],
         "show_timeout_duration" => vec![SettingSpec::choice(
@@ -1441,7 +1492,7 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             SettingSpec::new(
                 "iconSize",
                 SettingKind::Number,
-                Val::Int(32),
+                Val::Int(i64::from(crate::show_connections::DEFAULT_SIZE)),
                 "setting-icon-size",
             ),
             SettingSpec::choice(

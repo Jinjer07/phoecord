@@ -353,6 +353,7 @@ mod tests {
                 poll: 0x2000,
                 request: phoecord_sigs::locate::http::RequestLayout {
                     body: 0x78,
+                    empty_tag: 2,
                     url: 0xb0,
                     method: 0xf8,
                     size: 0x168,
@@ -372,6 +373,7 @@ mod tests {
             calls: miss(),
             collapse_channels: miss(),
             sound_play: miss(),
+            gif_send: miss(),
             resolve_font: miss(),
             pane_commands: miss(),
             user_menu: miss(),

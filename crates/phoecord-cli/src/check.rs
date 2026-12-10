@@ -253,6 +253,7 @@ mod tests {
                 poll: 0x421be0,
                 request: phoecord_sigs::locate::http::RequestLayout {
                     body: 0x78,
+                    empty_tag: 2,
                     url: 0xb0,
                     method: 0xf8,
                     size: 0x168,
@@ -272,6 +273,7 @@ mod tests {
             calls: Err("x".into()),
             collapse_channels: Err("x".into()),
             sound_play: Err("x".into()),
+            gif_send: Err("x".into()),
             resolve_font: Err("x".into()),
             pane_commands: Err("x".into()),
             user_menu: Err("x".into()),

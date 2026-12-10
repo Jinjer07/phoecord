@@ -1,6 +1,6 @@
 //! The marks after a name in the member list (task 2.3.13), on the view-render wrap of 2.3.10:
 //! after `MemberRowView`'s render, the icons [`crate::ui::name::style`] gives for the row's user
-//! (ForceOwnerCrown's crown) are pinned over the row.
+//! (ForceOwnerCrown's crown, ShowHiddenThings' timeout mark) are pinned over the row.
 //!
 //! The row gives the user ([`member_user`]) and its element (`member_element`,
 //! `+0x40`), both from 2.4.9's member row, which pins PlatformIndicators' pills the same way
@@ -17,8 +17,9 @@ use crate::hooks::kit_draw::KitDraw;
 use crate::hooks::member_row::member_user;
 use crate::hooks::view_wrap::{RenderCall, ViewHook, ViewHooks};
 use crate::ui::kit::{Axis, Node, Size, Tone};
-use crate::ui::name::{Icon, On, style};
+use crate::ui::name::{Icon, Models, On, style};
 use phoecord_plugins::names::{Names, Place};
+use phoecord_plugins::show_hidden_things::Hidden;
 use std::sync::Arc;
 
 /// At the row's bottom-right: the pills are at its top-right.
@@ -43,6 +44,7 @@ pub struct NameIconsHook<M> {
     memory: M,
     builders: Builders,
     names: Arc<Names>,
+    hidden: Arc<Hidden>,
     on: On,
 }
 
@@ -51,11 +53,18 @@ impl<M: Memory + Send + Sync + 'static> NameIconsHook<M> {
     /// `builders` must be the client's own functions (or stand-ins with their effects), and the
     /// hook's `after` may run only right after `MemberRowView`'s render, on the thread that drew
     /// it, with the [`RenderCall`] of that render.
-    pub unsafe fn new(memory: M, builders: Builders, names: Arc<Names>, on: On) -> Self {
+    pub unsafe fn new(
+        memory: M,
+        builders: Builders,
+        names: Arc<Names>,
+        hidden: Arc<Hidden>,
+        on: On,
+    ) -> Self {
         NameIconsHook {
             memory,
             builders,
             names,
+            hidden,
             on,
         }
     }
@@ -67,7 +76,11 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for NameIconsHook<M> {
             return;
         };
         let guild = self.names.member_list_guild();
-        let marks = style(&self.names, self.on, Place::MemberList, guild, user).icons;
+        let models = Models {
+            names: &self.names,
+            hidden: &self.hidden,
+        };
+        let marks = style(models, self.on, Place::MemberList, guild, user).icons;
         if marks.is_empty() {
             return;
         }
@@ -105,10 +118,11 @@ pub unsafe fn add<M: Memory + Send + Sync + 'static>(
     memory: M,
     builders: Builders,
     names: Arc<Names>,
+    hidden: Arc<Hidden>,
     on: On,
 ) {
     // SAFETY: forwarded from the caller's contract.
-    let hook = unsafe { NameIconsHook::new(memory, builders, names, on) };
+    let hook = unsafe { NameIconsHook::new(memory, builders, names, hidden, on) };
     hooks.add(View::MemberRow, hook);
 }
 
@@ -157,7 +171,35 @@ mod tests {
     const CROWN: On = On {
         show_me_your_name: false,
         force_owner_crown: true,
+        show_hidden_things: false,
     };
+
+    const TIMEOUTS: On = On {
+        show_me_your_name: false,
+        force_owner_crown: false,
+        show_hidden_things: true,
+    };
+
+    /// OTHER is timed out in G until 2999.
+    fn hidden() -> Arc<Hidden> {
+        use phoecord_core::{Event, Plugin};
+        use phoecord_plugins::show_hidden_things::ShowHiddenThings;
+        let model = Arc::new(Hidden::default());
+        let json = format!(
+            r#"{{"d":{{"guild_id":"{G}","user":{{"id":"{OTHER}"}},
+               "communication_disabled_until":"2999-01-01T00:00:00+00:00"}}}}"#
+        );
+        let mut payload = Val::from_json(serde_json::from_str(&json).unwrap());
+        ShowHiddenThings::with_model(model.clone()).on_event(
+            &mut phoecord_plugin_runtime::NullHost::default(),
+            Event::Dispatch {
+                name: "GUILD_MEMBER_UPDATE",
+                payload: &mut payload,
+                extra: &mut Vec::new(),
+            },
+        );
+        model
+    }
 
     fn run(names: Arc<Names>, on: On, user: u64) -> ([u64; 4], Vec<String>) {
         let mut out = [0u64; WORDS + 4];
@@ -170,7 +212,7 @@ mod tests {
         }
         stand_in::take();
         // SAFETY: the stand-in builders over buffers of this test.
-        let hook = unsafe { NameIconsHook::new(words, stand_in::BUILDERS, names, on) };
+        let hook = unsafe { NameIconsHook::new(words, stand_in::BUILDERS, names, hidden(), on) };
         hook.after(&RenderCall {
             view: View::MemberRow,
             out: at,
@@ -203,6 +245,7 @@ mod tests {
                 Words::default(),
                 stand_in::BUILDERS,
                 names(true),
+                hidden(),
                 CROWN,
             )
         };
@@ -214,6 +257,18 @@ mod tests {
         let (out, glyphs) = run(names(true), CROWN, OWNER);
         assert_ne!(out, ORIGINAL, "the row was composed");
         assert_eq!(glyphs, ["👑"]);
+    }
+
+    #[test]
+    fn a_timed_out_member_of_the_listed_server_gets_the_timeout_mark() {
+        let (out, glyphs) = run(names(true), TIMEOUTS, OTHER);
+        assert_ne!(out, ORIGINAL, "the row was composed");
+        assert_eq!(glyphs, ["⏱"]);
+        let (out, glyphs) = run(names(true), TIMEOUTS, OWNER);
+        assert_eq!(out, ORIGINAL, "not timed out");
+        assert!(glyphs.is_empty());
+        let (out, _) = run(names(false), TIMEOUTS, OTHER);
+        assert_eq!(out, ORIGINAL, "no member list asked for: no server");
     }
 
     #[test]

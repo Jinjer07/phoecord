@@ -48,6 +48,7 @@ pub const KEYS: &[&str] = &[
     "phoenix-section-empty",
     "phoenix-section-loading",
     "phoenix-section-loading-page",
+    "phoenix-section-no-answer",
     "phoenix-section-more",
     "phoenix-section-restart-title",
     "phoenix-section-restart-body",
@@ -617,19 +618,23 @@ impl State {
 }
 
 /// `plugin`'s window as a page: its title, texts, fields and buttons. A window's Close button
-/// has no place on a page. Without a window yet, that it is loading.
+/// has no place on a page. Without a window yet, that it is loading, or after `gave_up` that no
+/// answer came.
 pub fn plugin_window(
     state: &State,
     plugin: &str,
     name: &str,
     window: Option<&Modal_>,
+    gave_up: bool,
     ui: Ui<'_>,
 ) -> Vec<Node> {
     let Some(window) = window else {
-        return vec![
-            Node::Title(ui(name, &[])),
-            Node::Muted(ui("phoenix-section-loading-page", &[])),
-        ];
+        let said = if gave_up {
+            Node::Alert(ui("phoenix-section-no-answer", &[]))
+        } else {
+            Node::Muted(ui("phoenix-section-loading-page", &[]))
+        };
+        return vec![Node::Title(ui(name, &[])), said];
     };
     let mut out = vec![Node::Title(window.title.clone())];
     for item in &window.body {
@@ -653,6 +658,59 @@ pub fn plugin_window(
                     value,
                 });
             }
+            ModalItem::Row {
+                action,
+                title,
+                detail,
+                tag,
+            } => {
+                let mut children = vec![Node::Text(if tag.is_empty() {
+                    title.clone()
+                } else {
+                    format!("{title}  \u{b7}  {tag}")
+                })];
+                if !detail.is_empty() {
+                    children.push(Node::Muted(detail.clone()));
+                }
+                out.push(Node::Card {
+                    tone: CardTone::Plain,
+                    press: Some(Press::Window {
+                        plugin: plugin.to_string(),
+                        action: action.clone(),
+                    }),
+                    children,
+                });
+            }
+            ModalItem::Choice {
+                action,
+                label,
+                open,
+                options,
+                picked,
+            } => out.push(Node::Dropdown {
+                label: label.clone(),
+                open: *open,
+                toggle: Press::Window {
+                    plugin: plugin.to_string(),
+                    action: action.clone(),
+                },
+                options: options
+                    .iter()
+                    .enumerate()
+                    .map(|(i, option)| Button {
+                        label: option.clone(),
+                        tone: if *picked == Some(i) {
+                            ButtonTone::Selected
+                        } else {
+                            ButtonTone::Plain
+                        },
+                        press: Press::Window {
+                            plugin: plugin.to_string(),
+                            action: format!("{action}:{i}"),
+                        },
+                    })
+                    .collect(),
+            }),
             // Neither page's window has pictures.
             _ => {}
         }

@@ -231,7 +231,9 @@ impl Host {
     /// frame while this holds.
     pub fn stale(&self) -> bool {
         // In this order: a thread drops the page before it counts itself out.
-        self.working.load(Ordering::Acquire) != 0 || lock(&self.cache).section.is_none()
+        self.working.load(Ordering::Acquire) != 0
+            || plugin_pages::loading()
+            || lock(&self.cache).section.is_none()
     }
 
     /// The next [`Host::items`] and [`Host::section`] build their pages again, and the proxy is
@@ -879,6 +881,7 @@ fn window_page(state: &State, page: PhoeCordPage, ui: crate::ui::packages::Ui<'_
         plugin,
         page.title_key(),
         plugin_pages::window(plugin).as_ref(),
+        plugin_pages::gave_up(plugin),
         ui,
     )
 }

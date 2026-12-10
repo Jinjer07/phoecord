@@ -14,7 +14,7 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 ### P.3. ShowHiddenThings (owner: ken; v1.0)
 
-**Left:** the icons and the moderator view (the data is done). **Where:** profile, member list. **From:** PLUGINS.md.
+**Left:** a live check (2.5.1); the icon in the chat's message header, the invite dialog's banner (not located), Discord's own mod view panel and the discovery filters left out. Done: the timeout mark in the member list and the "Moderator view" profile section, from the plugin's shared model. **Where:** profile, member list. **From:** PLUGINS.md.
 
 ### P.4. ImplicitRelationships (owner: ken; v1.0)
 

@@ -371,6 +371,19 @@ pub enum WireItem {
         width: u32,
         height: u32,
     },
+    Row {
+        action: String,
+        title: String,
+        detail: String,
+        tag: String,
+    },
+    Choice {
+        action: String,
+        label: String,
+        open: bool,
+        options: Vec<String>,
+        picked: Option<usize>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -406,6 +419,30 @@ impl From<&Modal> for WireModal {
                             width: *width,
                             height: *height,
                         },
+                        ModalItem::Row {
+                            action,
+                            title,
+                            detail,
+                            tag,
+                        } => WireItem::Row {
+                            action: action.clone(),
+                            title: title.clone(),
+                            detail: detail.clone(),
+                            tag: tag.clone(),
+                        },
+                        ModalItem::Choice {
+                            action,
+                            label,
+                            open,
+                            options,
+                            picked,
+                        } => WireItem::Choice {
+                            action: action.clone(),
+                            label: label.clone(),
+                            open: *open,
+                            options: options.clone(),
+                            picked: *picked,
+                        },
                         _ => return None,
                     })
                 })
@@ -439,6 +476,30 @@ impl From<WireModal> for Modal {
                 WireItem::Alert { text } => ModalItem::Alert(text),
                 WireItem::Field { id, label } => ModalItem::Field { id, label },
                 WireItem::Image { url, width, height } => ModalItem::Image { url, width, height },
+                WireItem::Row {
+                    action,
+                    title,
+                    detail,
+                    tag,
+                } => ModalItem::Row {
+                    action,
+                    title,
+                    detail,
+                    tag,
+                },
+                WireItem::Choice {
+                    action,
+                    label,
+                    open,
+                    options,
+                    picked,
+                } => ModalItem::Choice {
+                    action,
+                    label,
+                    open,
+                    options,
+                    picked,
+                },
             });
         }
         for b in w.buttons {
@@ -637,6 +698,28 @@ pub fn describe_connection(hello: &Msg, status: Option<&Msg>) -> Option<String> 
 #[cfg(test)]
 mod tests {
     use phoecord_core::{ButtonTone, CloseReason, Modal, ModalButton, UiEvent};
+
+    #[test]
+    fn rows_and_dropdowns_cross_the_pipe() {
+        let modal = phoecord_core::Modal::new("w", "t")
+            .with(phoecord_core::ModalItem::Row {
+                action: "row:1".into(),
+                title: "a".into(),
+                detail: "b".into(),
+                tag: "c".into(),
+            })
+            .with(phoecord_core::ModalItem::Choice {
+                action: "var:1".into(),
+                label: "l".into(),
+                open: true,
+                options: vec!["x".into()],
+                picked: Some(0),
+            });
+        let wire = super::WireModal::from(&modal);
+        let text = serde_json::to_string(&wire).unwrap();
+        let back: super::WireModal = serde_json::from_str(&text).unwrap();
+        assert_eq!(phoecord_core::Modal::from(back), modal);
+    }
 
     #[test]
     fn a_window_and_what_is_done_with_it_survive_the_wire() {

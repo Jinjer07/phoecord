@@ -427,6 +427,7 @@ fn analyze(log: &Logger) -> Option<Report> {
             patched |= install_no_accidental_calls(log);
             patched |= install_collapse_channels(log);
             patched |= install_sound_volume(log);
+            patched |= install_gif_paste(log);
             patched |= install_font_changer(log);
             patched |= install_frame_scripts(log);
             patched |= install_no_mosaic(log);
@@ -1547,6 +1548,61 @@ fn install_frame_scripts(log: &Logger) -> bool {
     }
 }
 
+/// GifPaste, if the user switched it on, from the structural `gif_send` target. Returns whether it
+/// is in place.
+fn install_gif_paste(log: &Logger) -> bool {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        use crate::hooks::gif_paste;
+        use phoecord_transport::config::{Config, Paths};
+        let id = gif_paste::ID;
+        let Ok(cfg) = Config::load(&Paths::resolve().config) else {
+            return false;
+        };
+        if !cfg.is_enabled(id) {
+            return false;
+        }
+        let send = match structural().map(|s| &s.targets.gif_send) {
+            Some(Ok(v)) => *v,
+            Some(Err(e)) => {
+                log.log(&format!("{id}: off ({e})"));
+                return false;
+            }
+            None => {
+                log.log(&format!("{id}: off (no structural locators on this build)"));
+                return false;
+            }
+        };
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let installed = match crate::hook::global().lock() {
+            // SAFETY: the target is the unique match of its locator in this image.
+            Ok(mut set) => unsafe { gif_paste::prepare(&mut set, base + send) }
+                .and_then(|()| set.install_all()),
+            Err(_) => {
+                log.log(&format!("{id}: off (hook set poisoned)"));
+                return false;
+            }
+        };
+        match installed {
+            Ok(()) => {
+                log.log(&format!("{id}: the picker's GIFs go to the message box"));
+                true
+            }
+            Err(e) => {
+                log.log(&format!("{id}: not installed ({e})"));
+                false
+            }
+        }
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        let _ = log;
+        false
+    }
+}
+
 /// NotificationVolume (2.4.27), if the user switched it on, from the structural `sounds::play`
 /// target. Returns whether it is in place.
 fn install_sound_volume(log: &Logger) -> bool {
@@ -2598,6 +2654,11 @@ fn profile_kit(
             found.target.callbacks,
         )
     });
+    // ShowConnections' icons are the client's image element.
+    match located_images(scan, base) {
+        Ok(images) => builders = builders.with_images(images),
+        Err(e) => log.log(&format!("profile surface: no pictures ({e})")),
+    }
     let shared = crate::hooks::profile::KitShared::new(frames.is_some());
     if builders.clicks.is_some() && !shared.route() {
         log.log("profile surface: clicks not routed");
@@ -3259,8 +3320,6 @@ fn call_timer_surface(
     let Some(format) = crate::ui::call_timer::wanted(&config) else {
         return;
     };
-    // The quick toggles' card leaves room for the row, whether or not the row can be drawn.
-    crate::hooks::account::reserve_for_timer();
     let found = scan
         .element_builders()
         .and_then(|b| Ok((b, scan.element_text()?, scan.element_styling()?)))
@@ -3730,7 +3789,13 @@ fn message_row_surface(
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
     let veil = config.is_enabled("blur_nsfw");
     let timeouts = config.is_enabled("show_timeout_duration");
-    if !config.is_enabled("message_logger") && !config.is_enabled("translate") && !veil && !timeouts
+    let marks = header_marks_on(&config);
+    if !config.is_enabled("message_logger")
+        && !config.is_enabled("translate")
+        && !veil
+        && !timeouts
+        && !marks.0
+        && !marks.1
     {
         return;
     }
@@ -3877,9 +3942,10 @@ fn member_row_surface(
     }
 }
 
-/// The marks after a name in the member list (2.3.13): ForceOwnerCrown's crown. Registered only
-/// when `force_owner_crown` is on at start and the element functions (with their layout, to pin)
-/// are found. After PlatformIndicators' pills, which it keeps clear of.
+/// The marks after a name in the member list (2.3.13): ForceOwnerCrown's crown and
+/// ShowHiddenThings' timeout mark (P.3). Registered only when one of them is on at start (the
+/// crown only where the client's own crown hook is not found) and the element functions (with
+/// their layout, to pin) are found. After PlatformIndicators' pills, which it keeps clear of.
 #[cfg(target_arch = "x86_64")]
 fn name_icons_surface(
     hooks: &mut crate::hooks::view_wrap::ViewHooks,
@@ -3890,13 +3956,15 @@ fn name_icons_surface(
     use crate::hooks::name_icons;
     use phoecord_transport::config::{Config, Paths};
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    // Where the row builder is found, the client draws its own crown and none is pinned.
+    let crown = config.is_enabled("force_owner_crown") && !owner_crown_hook(scan, base, log);
     let on = crate::ui::name::On {
         show_me_your_name: config.is_enabled("show_me_your_name"),
-        force_owner_crown: config.is_enabled("force_owner_crown"),
+        force_owner_crown: crown,
+        // ShowHiddenThings' timeout mark (P.3).
+        show_hidden_things: config.is_enabled("show_hidden_things"),
     };
-    // The crown is the only mark drawn there yet. Where the row builder is found, the client
-    // draws its own crown and nothing is pinned.
-    if !on.force_owner_crown || owner_crown_hook(scan, base, log) {
+    if !on.force_owner_crown && !on.show_hidden_things {
         return;
     }
     let found = match scan.element_builders() {
@@ -3931,7 +3999,10 @@ fn name_icons_surface(
         ))
         .with_layout()
     };
-    log.log("names: owner's crown in the member list on");
+    log.log(&format!(
+        "names: member list marks on (crown: {}, timeouts: {})",
+        on.force_owner_crown, on.show_hidden_things
+    ));
     // SAFETY: the builders are the client's own, and `add` puts the hook on `MemberRowView`'s
     // render only.
     unsafe {
@@ -3940,6 +4011,7 @@ fn name_icons_surface(
             crate::hooks::detour::ProcessMemory,
             builders,
             phoecord_plugins::names::shared_names(),
+            phoecord_plugins::show_hidden_things::shared_hidden(),
             on,
         );
     }
@@ -3956,7 +4028,9 @@ fn voice_row_surface(
     use crate::hooks::voice_row;
     use phoecord_transport::config::{Config, Paths};
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
-    if !config.is_enabled("user_voice_show") {
+    if !config.is_enabled("user_voice_show")
+        || !plugin_flag(&config, "user_voice_show", "showInMemberList", true)
+    {
         return;
     }
     let found = match scan.element_builders() {
@@ -4001,7 +4075,7 @@ fn voice_row_surface(
             builders,
             Box::new({
                 let voice = phoecord_plugins::user_voice_show::shared_voice();
-                move |user| voice.channel_of(user).is_some()
+                move |user| voice.icon_of(user)
             }),
         );
     }
@@ -4015,7 +4089,7 @@ fn voice_row_surface(
             builders,
             Box::new({
                 let voice = phoecord_plugins::user_voice_show::shared_voice();
-                move |channel| voice.dm_in_voice(channel)
+                move |channel| voice.dm_icon(channel)
             }),
         );
     }
@@ -4796,6 +4870,31 @@ fn row_settings(config: &phoecord_transport::config::Config) -> crate::ui::row_u
     }
 }
 
+/// Whether the header marks are on at start: (UserVoiceShow's speaker, MessageLatency's clock).
+#[cfg(target_arch = "x86_64")]
+fn header_marks_on(config: &phoecord_transport::config::Config) -> (bool, bool) {
+    (
+        config.is_enabled("user_voice_show")
+            && plugin_flag(config, "user_voice_show", "showInMessages", true),
+        config.is_enabled("message_latency"),
+    )
+}
+
+#[cfg(target_arch = "x86_64")]
+fn plugin_flag(
+    config: &phoecord_transport::config::Config,
+    plugin: &str,
+    key: &str,
+    default: bool,
+) -> bool {
+    config
+        .plugins
+        .get(plugin)
+        .and_then(|t| t.get(key))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(default)
+}
+
 /// The 2.4.9 message row ([`crate::hooks::row_ui`]): the UI kit's accessories, its clicks when
 /// the click functions are found, and motion when the frame functions are.
 #[cfg(target_arch = "x86_64")]
@@ -4914,7 +5013,10 @@ fn row_ui_surface(
             frames,
             phoecord_i18n::Localizer::new(lang),
             row_settings(config),
-            row_ui::Plugins,
+            row_ui::Plugins {
+                voice: header_marks_on(config).0,
+                latency: header_marks_on(config).1,
+            },
             shared,
         );
         // Last, so the veil covers what the row put into it.
