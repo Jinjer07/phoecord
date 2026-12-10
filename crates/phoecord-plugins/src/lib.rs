@@ -139,6 +139,7 @@ pub mod spotify_controls;
 pub mod spotify_share_commands;
 pub mod spotify_tweaks;
 pub mod state;
+pub mod streamer_mode_on_stream;
 pub mod text_replace;
 pub mod translate;
 pub mod typing_indicator;
@@ -1241,6 +1242,8 @@ pub fn register_strings(strings: &phoecord_i18n::PluginStrings) {
 /// - Everything whose loader UI acts through a click (the in-process transport only):
 ///   `quick_reply`, `message_click_actions`, `spoiler_mode`, `silent_message_toggle`,
 ///   `permissions_viewer`, `view_icons`, `show_connections`, `spotify_controls`.
+/// - `streamer_mode_on_stream`: it records nothing and acts through `Host::set_streamer_mode`,
+///   which no host offers yet (P.73); it joins here once the loader's host flips the switch.
 /// - Everything that needs the network (`translate`, `usrbg`, `decor`, ...) and every plugin that
 ///   rewrites, drops or sends.
 pub const OBSERVER_PLUGINS: &[&str] = &[
@@ -1494,6 +1497,7 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(always_expand_roles::AlwaysExpandRoles::new()),
         Box::new(no_f1::NoF1::new()),
         Box::new(disable_call_idle::DisableCallIdle::new()),
+        Box::new(streamer_mode_on_stream::StreamerModeOnStream::new()),
         Box::new(no_animations::NoAnimations::new()),
         Box::new(font_changer::FontChanger::new()),
         Box::new(notification_volume::NotificationVolume::new()),

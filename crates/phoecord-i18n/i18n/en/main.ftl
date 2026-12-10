@@ -241,6 +241,7 @@ plugin-desc-fix_spotify_embeds = Set the volume of Spotify embeds, which play ve
 plugin-desc-better_youtube_embeds = Block ads in YouTube embeds and bypass blocks on them (Phoenix)
 plugin-desc-font_changer = Swap Discord's fonts for installed ones (Phoenix)
 plugin-desc-disable_call_idle = Stop Discord leaving a DM call after 3 minutes alone and moving or disconnecting idle members for server AFK (Phoenix)
+plugin-desc-streamer_mode_on_stream = Turn on streamer mode while you stream (Phoenix: the switch is not located yet)
 plugin-desc-more_quick_reactions = More of your most used emojis in the message hover bar (Phoenix)
 plugin-desc-spotify_tweaks = Keep Spotify playing while you talk in voice and its activity while you are idle (Phoenix)
 plugin-desc-spotify_controls = Shows the Spotify track you are playing above the account panel (Phoenix)

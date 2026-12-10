@@ -300,9 +300,11 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 **Left:** everything. **Where:** voice, calls, sounds. **From:** 3.2.5.
 
-### P.73. StreamerModeOnStream (owner: not assigned; 1.x)
+### P.73. StreamerModeOnStream (owner: ken; 1.x)
 
-**Left:** everything. **Where:** voice, calls, sounds. **From:** 3.2.5.
+**Done:** `streamer_mode_on_stream`, Vencord's port: the gateway's `STREAM_CREATE` / `STREAM_DELETE` whose `stream_key` ends in your id call the additive `Host::set_streamer_mode(on)` (default `Err`, not in the frozen WIT); a refusal is logged once per run; stand-in tests.
+
+**Left:** the switch: find Phoenix 0.1.0.2498's streamer mode toggle in RE (the toggle in the client's settings and the state it writes), implement `Host::set_streamer_mode` in the loader's host, then add the plugin to `OBSERVER_PLUGINS` so the loader's copy switches it behind the proxy; live run in 2.5.1. **Where:** voice, calls, sounds. **From:** 3.2.5.
 
 ### P.74. VoiceChatDoubleClick (owner: not assigned; 1.x)
 

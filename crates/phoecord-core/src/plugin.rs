@@ -934,6 +934,14 @@ pub trait Host {
         let _ = (key, value);
         Err("Host::set_setting is not supported by this host".into())
     }
+    /// Turn the client's own streamer mode on or off, as its switch in Discord's settings would
+    /// (StreamerModeOnStream). Only a host inside the client can do it; no host does yet: the
+    /// switch is not located on Phoenix 0.1.0.2498 (to find in RE: the streamer mode toggle in
+    /// the client's settings and the state it writes). Not in the frozen WIT.
+    fn set_streamer_mode(&mut self, on: bool) -> Result<(), String> {
+        let _ = on;
+        Err("Host::set_streamer_mode is not supported by this host".into())
+    }
     /// Append one line to `data/plugins/<id>/<file>` (JSON lines logs). `file` is a bare file name.
     fn append_data(&mut self, file: &str, line: &str) -> Result<(), String> {
         let _ = (file, line);
@@ -1401,6 +1409,7 @@ mod tests {
         assert_eq!(h.rest("GET", "/x", None).map(|_| ()), msg("rest"));
         assert_eq!(h.append_data("f", "l"), msg("append_data"));
         assert_eq!(h.set_plugin_enabled("p", true), msg("set_plugin_enabled"));
+        assert_eq!(h.set_streamer_mode(true), msg("set_streamer_mode"));
         assert_eq!(
             h.message_command(MessageCommand::Edit, 1),
             msg("message_command")
