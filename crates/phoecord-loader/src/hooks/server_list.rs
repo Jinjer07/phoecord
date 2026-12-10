@@ -22,11 +22,13 @@
 #![cfg_attr(not(all(windows, target_arch = "x86_64")), allow(dead_code))]
 
 use crate::hooks::abi::Memory;
-use crate::hooks::element::{Builders, Composed};
+use crate::hooks::element::{Block, Builders, Child, Composed};
 use crate::hooks::frames::Frames;
-use crate::hooks::kit_draw::KitDraw;
+use crate::hooks::hover_card::{self, Tip};
+use crate::hooks::kit_draw::{KitDraw, surface_style};
 use crate::hooks::menu_sink::{Item, MenuSink};
-use crate::ui::kit::{Node, Press, Tone};
+use crate::hooks::style::{Length, Style};
+use crate::ui::kit::{Axis, Node, Press, Size, Surface, Tone};
 use phoecord_core::MenuKind;
 use phoecord_transport::menu::MenuClick;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -76,16 +78,39 @@ pub fn buttons_of(items: Vec<Item>) -> Vec<Button> {
 /// refresh thread, never the UI thread.
 pub type Texts = Box<dyn Fn(&str, &str) -> Option<String> + Send + Sync>;
 
-/// The `index`th button as a kit node.
-pub fn node(index: usize, b: &Button) -> Node {
-    Node::button(
-        b.label.clone(),
-        Tone::Muted,
-        Press {
-            id: format!("server-list-{}-{}", b.plugin, b.entry),
-            key: index,
-        },
-    )
+/// ReadAllNotificationsButton: a round icon button, as Vencord's sits among the servers.
+const READ_ALL: &str = "read_all_notifications_button";
+
+/// The hover group of Read All's tooltip.
+const TIP_GROUP: &str = "phoecord-rail-tip";
+/// The tooltip's width: within the server list's.
+const TIP_WIDTH: f32 = 64.0;
+
+/// The `index`th button as a kit node, and the name its tooltip shows: Read All as a round icon
+/// (named over it while the pointer is on it), any other as a small pill that fits the list's
+/// width.
+pub fn node(index: usize, b: &Button) -> (Node, Option<String>) {
+    let press = Press {
+        id: format!("server-list-{}-{}", b.plugin, b.entry),
+        key: index,
+    };
+    if b.plugin != READ_ALL {
+        let text = Node::text(b.label.clone(), Tone::Text, Size::Caption);
+        let pill = Node::stack(Axis::Row, 0.0, vec![text])
+            .surface(Surface::Chip)
+            .press(press);
+        return (pill, None);
+    }
+    let icon = Node::Icon {
+        path: "icons/DoubleCheckmark.svg",
+        size: 18.0,
+        color: 0x00b5_bac1,
+        text: "\u{2713}\u{2713}".into(),
+    };
+    let button = Node::stack(Axis::Row, 0.0, vec![icon])
+        .surface(Surface::RailIcon)
+        .press(press);
+    (button, Some(b.label.clone()))
 }
 
 /// What the buttons read and do.
@@ -117,7 +142,11 @@ impl RailButtons {
     /// Asks the sink for the buttons. May block (IPC): never on the UI thread.
     pub fn refresh(&self) {
         let Some(sink) = &self.sink else { return };
-        let mut now = buttons_of(sink.items());
+        // A failed ask keeps what is shown, so the buttons do not blink.
+        let Some(items) = sink.try_items() else {
+            return;
+        };
+        let mut now = buttons_of(items);
         for b in &mut now {
             if let Some(text) = (self.texts)(&b.plugin, &b.entry).filter(|t| !t.is_empty()) {
                 b.label = text;
@@ -149,11 +178,15 @@ impl RailButtons {
     }
 
     /// The buttons now; a frame never waits for a refresh.
-    pub fn now(&self) -> Vec<Node> {
-        match self.buttons.try_read() {
-            Ok(list) => list.iter().enumerate().map(|(i, b)| node(i, b)).collect(),
-            Err(_) => Vec::new(),
-        }
+    pub fn now(&self) -> Vec<(Node, Option<String>)> {
+        // The writer only swaps the list in, so a frame's wait is nothing.
+        self.buttons
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .enumerate()
+            .map(|(i, b)| node(i, b))
+            .collect()
     }
 
     /// Whether the list has to measure its entries anew; clears the flag.
@@ -241,13 +274,45 @@ pub unsafe fn decorate(
         builders,
         key_base: RAIL_KEYS,
     };
-    let mut children = Vec::with_capacity(nodes.len());
-    for n in &nodes {
+    let mut drawn = Vec::with_capacity(nodes.len());
+    for (node, name) in &nodes {
         // SAFETY: forwarded from the caller's contract.
-        if let Some(child) = unsafe { kit.draw(n) } {
-            children.push(child);
-        }
+        let Some(element) = (unsafe { kit.draw(node) }) else {
+            continue;
+        };
+        drawn.push(match name {
+            // Over the button, on what is painted before it: what follows would cover a tooltip
+            // under it, and room kept for one would move the servers.
+            // SAFETY: as above; the element is used once.
+            Some(text) => unsafe {
+                hover_card::tipped(
+                    builders,
+                    memory,
+                    element,
+                    &Tip {
+                        group: TIP_GROUP,
+                        text,
+                        width: TIP_WIDTH,
+                        top: -26.0,
+                    },
+                )
+            },
+            None => element,
+        });
     }
+    let column = Block {
+        style: Style {
+            width: Some(Length::Fraction(1.0)),
+            ..surface_style(Surface::Centered, Axis::Column, 4.0)
+        },
+        children: &drawn,
+        ..Block::default()
+    };
+    // SAFETY: as above.
+    let children: Vec<Child> = unsafe { builders.block(&column) }
+        .map(|built| built.element)
+        .into_iter()
+        .collect();
     let composed = Composed {
         below: &children,
         ..Composed::default()

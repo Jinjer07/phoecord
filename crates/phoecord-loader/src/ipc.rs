@@ -20,9 +20,13 @@
 //! | `menu.items` | proxy → loader | `id`, `items` ([`MenuItem`]: `plugin`, `entry`, `label`) |
 //! | `plugins.get` | loader → proxy | `id` |
 //! | `modal.poll` | loader → proxy | `id`; the proxy answers when it has something, or after a while |
+//! | `profile.get` | loader → proxy | `id`, `user` |
+//! | `profile.data` | proxy → loader | `id`, `url?`, `body?` (JSON text) |
 //! | `modal.op` | proxy → loader | `id`, `op?` ([`ModalOp`]: a plugin's window opened or closed) |
 //! | `timeout.get` | loader → proxy | `id`, `message` |
 //! | `timeout.value` | proxy → loader | `id`, `until_ms?`, `hover_only` |
+//! | `account.get` | loader → proxy | `id` |
+//! | `account.value` | proxy → loader | `id`, `user_id?` |
 //! | `plugins.list` | proxy → loader | `id`, `plugins` ([`PluginInfo`]), `more` (another `plugins.list` with this `id` follows) |
 //!
 //! A line longer than [`MAX_LINE`] bytes, invalid JSON, an unknown `type` or another `v` is an
@@ -111,6 +115,30 @@ pub enum Msg {
         #[serde(default)]
         hover_only: bool,
     },
+    /// Ask whose account this is: the observer can miss the `READY` that says so.
+    #[serde(rename = "account.get")]
+    AccountGet { id: u64 },
+    /// The proxy's answer to `account.get`; no `user_id` before it has seen the `READY`.
+    #[serde(rename = "account.value")]
+    AccountValue {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        user_id: Option<u64>,
+    },
+    /// Ask for the profile answer of a user the client got: on the proxy transport only the
+    /// proxy sees it, and the loader's profile sections are made from it.
+    #[serde(rename = "profile.get")]
+    ProfileGet { id: u64, user: u64 },
+    /// The proxy's answer to `profile.get`: the request's URL and the parts of the answer the
+    /// sections use (as the plugins left them); absent when no answer is kept for that user.
+    #[serde(rename = "profile.data")]
+    ProfileData {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<String>,
+    },
     /// Ask for every plugin the settings tab lists (2.3.3, on the proxy transport, where the
     /// loader has no engine of its own).
     #[serde(rename = "plugins.get")]
@@ -158,6 +186,43 @@ pub struct SettingInfo {
     pub options: Vec<Value>,
     /// The label, translated.
     pub label: String,
+    /// A choice's options as they read, translated, one for each of `options`; empty from an
+    /// older proxy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub option_labels: Vec<String>,
+}
+
+/// The string key naming option `value` of the setting labelled `label`: `<label>-option-<value>`,
+/// with a link cut to its file's name and what a Fluent identifier cannot hold turned into `-`.
+pub fn option_key(label: &str, value: &str) -> String {
+    let value: String = short_value(value)
+        .chars()
+        .map(|c| match c {
+            c if c.is_ascii_alphanumeric() || c == '_' => c,
+            _ => '-',
+        })
+        .collect();
+    format!("{label}-option-{value}")
+}
+
+/// An option as it reads without a label: a link's file name without `.json`, else the value.
+fn short_value(value: &str) -> &str {
+    match value.rsplit_once('/') {
+        Some((_, name)) if value.starts_with("https://") => name.trim_end_matches(".json"),
+        _ => value,
+    }
+}
+
+/// The text of one option of the setting labelled `label`: the plugin's own string
+/// ([`option_key`]) as `t` gives it (the key itself when it has none), else the value.
+pub fn option_text(t: &dyn Fn(&str) -> String, label: &str, value: &str) -> String {
+    let key = option_key(label, value);
+    let text = t(&key);
+    if text == key {
+        short_value(value).to_string()
+    } else {
+        text
+    }
 }
 
 /// `plugins` as `plugins.list` replies to request `id`, each line at most [`MAX_LINE`] bytes. A
@@ -208,6 +273,9 @@ pub struct MenuItem {
     /// `chat_bar` (a chat bar button, no ids).
     #[serde(default = "message_menu")]
     pub menu: String,
+    /// A switch's button: whether it is on (absent for other entries).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<bool>,
 }
 
 fn message_menu() -> String {
@@ -635,6 +703,7 @@ mod tests {
             crashed: false,
             rights: vec![],
             settings: vec![SettingInfo {
+                option_labels: Vec::new(),
                 key: "on".into(),
                 kind: "bool".into(),
                 default: Value::Bool(true),
@@ -642,6 +711,15 @@ mod tests {
                 label: "On".into(),
             }],
         }
+    }
+
+    #[test]
+    fn an_option_without_a_label_reads_as_its_value_and_a_link_as_its_file() {
+        let none = |key: &str| key.to_string();
+        let link = "https://cdn.example/themes/dark-plus.json";
+        assert_eq!(option_text(&none, "setting-shiki-theme", link), "dark-plus");
+        assert_eq!(option_text(&none, "s", "fxtwitter.com"), "fxtwitter.com");
+        assert_eq!(option_key("s", "fxtwitter.com"), "s-option-fxtwitter-com");
     }
 
     #[test]
@@ -740,6 +818,7 @@ mod tests {
                     entry: "view_raw".into(),
                     label: "Исходник".into(),
                     menu: "message".into(),
+                    on: None,
                 }],
             },
         ]

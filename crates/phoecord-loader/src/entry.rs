@@ -44,10 +44,15 @@ pub unsafe extern "system" fn DllMain(module: HMODULE, reason: u32, reserved: *m
                 if is_child() {
                     return TRUE;
                 }
+                // Gate-only (2.4.30): the access gate's hook and nothing else, for a build
+                // PhoeCord was not checked on (`choice::ENV_GATE_ONLY`).
+                let gate_only = crate::choice::gate_only_from_env();
                 // `full_ready` (2.2.7): `IDENTIFY` leaves before the worker could hook it, so this
                 // one hook goes in now, before the client's code runs (no logging here).
                 #[cfg(target_arch = "x86_64")]
-                crate::hooks::client_state::early_install();
+                if !gate_only {
+                    crate::hooks::client_state::early_install();
+                }
                 // `access_gate` (2.4.26): searches live (no signature table entry involved,
                 // `hooks::access_gate`'s module doc); installed early so it is in before the
                 // client's own sign-in path runs, the same reasoning as `client_state` above.
@@ -55,11 +60,15 @@ pub unsafe extern "system" fn DllMain(module: HMODULE, reason: u32, reserved: *m
                 crate::hooks::access_gate::early_install();
                 // 2.2.4: every outgoing frame, `IDENTIFY` too, in an in-process launch.
                 #[cfg(target_arch = "x86_64")]
-                crate::hooks::gateway_send_text::early_install();
+                if !gate_only {
+                    crate::hooks::gateway_send_text::early_install();
+                }
                 // 2.3.19: the rail builds its rows from the first frames; the list detours pass
                 // through until the worker turns them on.
                 #[cfg(target_arch = "x86_64")]
-                crate::hooks::lists::early_install();
+                if !gate_only {
+                    crate::hooks::lists::early_install();
+                }
                 let h = CreateThread(
                     std::ptr::null(),
                     0,
@@ -196,6 +205,14 @@ fn run() {
     // was live-verified on, module doc).
     #[cfg(target_arch = "x86_64")]
     report_access_gate(&log);
+    if crate::choice::gate_only_from_env() {
+        // Gate-only (2.4.30): the access gate and Phoenix's own restart through `phoecord
+        // launch` (so the next start is gate-only too); no other hook, no plugins, no transport.
+        return log.log(&format!(
+            "phoecord-loader {} gate-only: the access gate is the only hook",
+            env!("CARGO_PKG_VERSION")
+        ));
+    }
     if let Some(r) = analyze(&log) {
         report_to_proxy(&log, r);
     }
@@ -382,29 +399,38 @@ fn analyze(log: &Logger) -> Option<Report> {
         {
             Some(l) => start_in_process(l, found, &v.text_hash),
             // The proxy keeps the wire; the loader still learns from the dispatches (2.4.28).
+            None if crate::hooks::skip::skipped("observer") => {
+                log.log("gateway observer: off (skipped)")
+            }
             None => install_gateway_observer(log, &found),
         }
-        menu = install_context_menus(log, sigs, text, &v);
-        patched = install_behaviour_patches(log, sigs, text, &v);
-        patched |= install_no_unblock_to_jump(log, sigs, text, &v);
-        patched |= install_show_all_message_buttons(log, sigs, text, &v);
-        patched |= install_edit_last_patch(log, sigs, text, &v);
-        patched |= install_emoji_command_patch(log, sigs, text, &v);
-        patched |= install_list_order(log, sigs, text, &v);
-        patched |= install_volume_booster(log, sigs, text, &v);
-        patched |= install_avatar_zoom(log, sigs, text, &v);
-        patched |= install_picture_hook(log, sigs, text, &v);
-        patched |= install_attachment_size(log, sigs, text, &v);
+        use crate::hooks::skip::skipped;
+        let patches = !skipped("patches");
+        menu = !skipped("context_menu") && install_context_menus(log, sigs, text, &v);
+        if patches {
+            patched = install_behaviour_patches(log, sigs, text, &v);
+            patched |= install_no_unblock_to_jump(log, sigs, text, &v);
+            patched |= install_show_all_message_buttons(log, sigs, text, &v);
+            patched |= install_edit_last_patch(log, sigs, text, &v);
+            patched |= install_emoji_command_patch(log, sigs, text, &v);
+            patched |= install_list_order(log, sigs, text, &v);
+            patched |= install_volume_booster(log, sigs, text, &v);
+            patched |= install_avatar_zoom(log, sigs, text, &v);
+            patched |= install_picture_hook(log, sigs, text, &v);
+            patched |= install_attachment_size(log, sigs, text, &v);
+        }
         patched |= install_view_wraps(log, sigs, text, &v);
-        patched |= install_settings_page(log, sigs, text, &v);
-        patched |= install_theme(log);
-        patched |= install_tweaks(log);
-        patched |= install_no_accidental_calls(log);
-        patched |= install_collapse_channels(log);
-        patched |= install_sound_volume(log);
-        patched |= install_font_changer(log);
-        patched |= install_frame_scripts(log);
-        patched |= install_no_mosaic(log);
+        if patches {
+            patched |= install_settings_page(log, sigs, text, &v);
+            patched |= install_theme(log);
+            patched |= install_tweaks(log);
+            patched |= install_no_accidental_calls(log);
+            patched |= install_collapse_channels(log);
+            patched |= install_sound_volume(log);
+            patched |= install_font_changer(log);
+            patched |= install_frame_scripts(log);
+            patched |= install_no_mosaic(log);
+        }
     } else {
         log.log("Electron client: the in-process network hooks do not apply");
     }
@@ -839,12 +865,21 @@ fn settings_host_of_process() -> Result<std::sync::Arc<crate::hooks::settings_ho
         crate::hooks::toolbox::redraw(app);
         crate::hooks::account::redraw(app);
         crate::hooks::settings_page::redraw(app);
+        // "Manage plugin UI elements" is a window of switch rows, and the composer is kept as
+        // drawn until something in it changes.
+        // SAFETY: a switch's click runs on the UI thread with the client's own app, outside a
+        // draw.
+        unsafe { crate::hooks::chat_bar::redraw(app) };
     });
     // The buttons of PhoeCord's pages (2.3.24): a click on a block says only its key. The
     // settings view is not rendered again by itself (0.9.3, the every-other-click report): the
     // click marks it dirty.
     let buttons = host.clone();
     crate::hooks::click::set_handler(move |key| {
+        // Which click arrived, for the live checks (names of buttons and plugins, no values).
+        if let Some(press) = buttons.presses().get(key) {
+            Logger::from_env().log(&format!("settings page: click {press:?}"));
+        }
         buttons.section_press(key, true);
         if let Some((_, app)) = crate::hooks::click::last_context() {
             crate::hooks::settings_page::redraw(app);
@@ -1060,6 +1095,28 @@ fn install_settings_page(
                 None
             }
         };
+        let transitions =
+            std::sync::Mutex::new(crate::ui::transitions::Transitions::new(frames.is_some()));
+        // The modal joins the client's dismiss stack, so Escape closes it alone.
+        let dismiss = match scan.dismiss_stack() {
+            // SAFETY: each address is the unique match of its signature in this image.
+            Ok((build, register)) => unsafe {
+                crate::hooks::dismiss::Dismiss::at(
+                    &crate::hooks::detour::ProcessMemory,
+                    abs(build),
+                    abs(register),
+                    settings_page::on_dismiss,
+                )
+            },
+            Err(e) => {
+                log.log(&format!("settings page: no dismiss stack ({e})"));
+                None
+            }
+        };
+        log.log(&format!(
+            "settings page: dismiss stack {}",
+            if dismiss.is_some() { "on" } else { "off" }
+        ));
         let page = settings_page::Page {
             fields: std::sync::Mutex::default(),
             builders,
@@ -1067,6 +1124,9 @@ fn install_settings_page(
             host: host.clone(),
             frames,
             escape: crate::hooks::modal::escape_down,
+            dismiss,
+            viewport: crate::hooks::modal::client_height,
+            transitions,
         };
         // SAFETY: each address is the unique match of its signature in this image, and the
         // vtable is the one the row builder loads.
@@ -1299,6 +1359,10 @@ fn install_tweaks(log: &Logger) -> bool {
         let mut on = false;
         for s in wanted {
             let applied = s.patches(found).and_then(|patches| {
+                // SAFETY: as below, `patches` are what the locators found on this build.
+                if unsafe { tweaks::trace(s, image.clone(), base, &patches) } {
+                    return Ok(patches);
+                }
                 for patch in &patches {
                     // SAFETY: `image` is the host exe's mapped range from `base`, and `patch` is
                     // what the structural locators found on this build; `apply` checks the
@@ -1311,6 +1375,10 @@ fn install_tweaks(log: &Logger) -> bool {
             match applied {
                 Ok(patches) => {
                     on = true;
+                    if s == tweaks::Switch::ComposerGift {
+                        crate::hooks::chat_bar::GIFT_HIDDEN
+                            .store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
                     let sites: Vec<String> =
                         patches.iter().map(|p| format!("{:#x}", p.site)).collect();
                     log.log(&format!(
@@ -2429,7 +2497,57 @@ fn profile_surface(
         Some(kit) => client.with_kit(kit),
         None => client,
     };
-    profile::register(hooks, client);
+    // On the proxy transport the client's profile answers never pass through the loader.
+    let client = match crate::start::running() {
+        Some(_) => client,
+        None => client.with_fetch(Box::new(fetch_profile)),
+    };
+    // Inside the profile's frames, so a popout holds the sections; else after the view.
+    // SAFETY: `scan.text` is the image's code at its address, `into_any_rva` the client's
+    // `into_any_element`, and `client` was made with the client's own functions.
+    unsafe {
+        crate::hooks::profile::install_card(
+            hooks,
+            scan.text,
+            base + scan.text_rva as usize,
+            base + found.target.into_any_rva as usize,
+            client,
+        );
+    }
+}
+
+/// Asks the proxy for `user`'s profile answer and keeps it for the profile surface.
+#[cfg(target_arch = "x86_64")]
+fn fetch_profile(user: u64) {
+    // A pipe request blocks: never on the UI thread.
+    let spawned = std::thread::Builder::new()
+        .name("phoecord-profile-get".into())
+        .spawn(move || {
+            let Ok(name) = pipe::current_pipe_name() else {
+                return;
+            };
+            if let Ok(Msg::ProfileData {
+                url: Some(url),
+                body: Some(body),
+                ..
+            }) = pipe::request(&name, &Msg::ProfileGet { id: 1, user })
+            {
+                crate::hooks::profile::observe_response("GET", &url, 200, body.as_bytes());
+                // Counts only: whose profile it is stays out of the log.
+                let (accounts, badges) = serde_json::from_str(&body).map_or((0, 0), |v| {
+                    let facts = crate::ui::profile::Facts::from_profile(&phoecord_core::Val::from_json(v));
+                    (facts.connections.len(), facts.badges.len())
+                });
+                Logger::from_env().log(&format!(
+                    "profile surface: an answer from the proxy ({accounts} linked accounts, {badges} badges)"
+                ));
+            }
+        });
+    if let Err(e) = spawned {
+        Logger::from_env().log(&format!(
+            "profile surface: no thread to ask the proxy ({e})"
+        ));
+    }
 }
 
 /// The profile's UI kit (2.4.9): with the style functions and their layout; buttons when the
@@ -2966,6 +3084,18 @@ fn modal_surface(
         Some(transport) => transport.modal_said(said),
         None => relay_said(said),
     });
+    // The Sessions and Experiments settings pages open their plugin's window and answer it.
+    crate::ui::plugin_pages::connect(
+        std::sync::Arc::new(|plugin, entry| {
+            use crate::hooks::context_menu::MenuSink as _;
+            let click = phoecord_transport::menu::MenuClick::SettingsPage;
+            // The plugin may take its time (a request to Discord, IPC): never on the UI thread.
+            let _ = std::thread::Builder::new()
+                .name("phoecord-settings-page".into())
+                .spawn(move || LazyMenu.click(plugin, entry, click));
+        }),
+        deliver.clone(),
+    );
     relay_windows();
     let memory = || crate::hooks::detour::ProcessMemory;
     let modals = crate::ui::modal::shared();
@@ -3243,6 +3373,9 @@ fn ask_proxy_for_timeouts() {
 #[cfg(target_arch = "x86_64")]
 fn owner_crown_hook(scan: &crate::hooks::found::Scan<'_>, base: usize, log: &Logger) -> bool {
     use crate::hooks::owner_crown;
+    if crate::hooks::skip::skipped("owner_crown") {
+        return false;
+    }
     let row = match scan.member_row_build() {
         Ok(row) => row,
         Err(e) => {
@@ -3278,6 +3411,9 @@ fn owner_crown_hook(scan: &crate::hooks::found::Scan<'_>, base: usize, log: &Log
 fn voice_user_card_surface(scan: &crate::hooks::found::Scan<'_>, base: usize, log: &Logger) {
     use crate::hooks::{element, voice_user_card};
     use phoecord_transport::config::{Config, Paths};
+    if crate::hooks::skip::skipped("voice_card") {
+        return;
+    }
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
     let Some(format) = crate::ui::call_timer::wanted(&config) else {
         return;
@@ -3919,6 +4055,25 @@ fn seed_pins(log: &Logger) {
     }
 }
 
+/// Re-reads PinDMs' pins every second: through the proxy the "Pin DM" click is handled in the
+/// proxy's process, which writes the store this process's list hooks read.
+#[cfg(target_arch = "x86_64")]
+fn watch_pins() {
+    use phoecord_plugins::pin_dms::{KV_PINNED, PLUGIN_ID, shared_pins};
+    use phoecord_transport::config::Paths;
+    let dir = Paths::resolve().data.join("plugins");
+    let _ = std::thread::Builder::new()
+        .name("phoecord-pins".into())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                let mut store = phoecord_transport::host::KvStore::new(dir.clone());
+                shared_pins().refresh(store.get(PLUGIN_ID, KV_PINNED));
+                shared_pins().refresh_dms(store.get(PLUGIN_ID, phoecord_plugins::pin_dms::KV_DMS));
+            }
+        });
+}
+
 /// PinDMs' pin on a DM row (2.3.19). Registered only when `pin_dms` is on at start and the
 /// element functions (with their layout, to pin) are found.
 #[cfg(target_arch = "x86_64")]
@@ -4084,6 +4239,9 @@ fn install_list_order(
             } else {
                 "rail, from its next change"
             });
+        }
+        if dm {
+            watch_pins();
         }
         log.log(&format!("lists: order on ({})", names.join(", ")));
         true
@@ -4320,7 +4478,11 @@ fn image_zoom_surface(
 /// The built-in plugins that put a button under Home in the server list (`MenuKind::ServerList`,
 /// 2.4.24): the rail is wrapped only while one is on at start.
 #[cfg(target_arch = "x86_64")]
-const RAIL_PLUGINS: &[&str] = &["read_all_notifications_button", "server_list_indicators"];
+const RAIL_PLUGINS: &[&str] = &[
+    "custom_rpc",
+    "read_all_notifications_button",
+    "server_list_indicators",
+];
 
 /// Whether a plugin that wants buttons in the server list is on at start.
 #[cfg(target_arch = "x86_64")]
@@ -4502,6 +4664,14 @@ fn chat_bar_surface(
             base + clicks.target.alloc_rva as usize,
         ))
     };
+    // The silent toggle's bell is the client's own icon; without it the button keeps its text.
+    let builders = match located_icons(base) {
+        Ok(icons) => builders.with_icons(icons),
+        Err(e) => {
+            log.log(&format!("chat bar: no icons ({e})"));
+            builders
+        }
+    };
     let translations = phoecord_plugins::translate::shared_translations();
     let shown = translations.clone();
     let translate = config.is_enabled("translate").then(|| chat_bar::Translate {
@@ -4530,6 +4700,14 @@ fn chat_bar_surface(
     // The states the loader can read: the built-in plugins' own, in this process.
     let silent = phoecord_plugins::silent_message_toggle::shared_armed();
     let spoiler = phoecord_plugins::spoiler_mode::shared_armed();
+    let deafen = phoecord_plugins::fake_deafen::shared_on();
+    // `showButton = false` hides FakeDeafen's button, as in the userplugin.
+    let deafen_hidden = config
+        .plugins
+        .get("fake_deafen")
+        .and_then(|t| t.get("showButton"))
+        .and_then(toml::Value::as_bool)
+        == Some(false);
     let states: chat_bar::States = Box::new(move |plugin, entry| {
         let on =
             |flag: &std::sync::atomic::AtomicBool| flag.load(std::sync::atomic::Ordering::Relaxed);
@@ -4538,12 +4716,16 @@ fn chat_bar_surface(
                 Some(on(&silent))
             }
             ("spoiler_mode", phoecord_plugins::spoiler_mode::BUTTON) => Some(on(&spoiler)),
+            ("fake_deafen", phoecord_plugins::fake_deafen::BUTTON) => Some(on(&deafen)),
             _ => None,
         }
     });
     // QuickReply's button shows the message picked ("↩ name") and is hidden while none is.
     let reply = phoecord_plugins::quick_reply::shared_reply();
     let texts: chat_bar::Texts = Box::new(move |plugin, entry| {
+        if deafen_hidden && plugin == "fake_deafen" {
+            return Some(None);
+        }
         (plugin == "quick_reply" && entry == phoecord_plugins::quick_reply::CANCEL)
             .then(|| reply.label())
     });
@@ -4553,6 +4735,11 @@ fn chat_bar_surface(
         states,
         texts,
     );
+    // What "Manage plugin UI elements" switched off.
+    let marks = crate::ui::plugin_marks::Marks::load(&crate::ui::plugin_marks::path(
+        &Paths::resolve().data,
+    ));
+    crate::ui::chat_buttons::hide(marks.hidden_buttons);
     if !bar.route() {
         return log.log("chat bar: off, clicks not routed");
     }
@@ -4560,7 +4747,12 @@ fn chat_bar_surface(
         log.log("chat bar: no thread for the plugin buttons; Translate's button only");
     }
     let lang = crate::ui::settings::language(&config);
-    let label = phoecord_i18n::Localizer::new(&lang).t("phoenix-translate-button");
+    let strings = phoecord_i18n::Localizer::new(&lang);
+    let label = strings.t("phoenix-translate-button");
+    let tips = [
+        strings.t("phoenix-chatbar-silent-enable"),
+        strings.t("phoenix-chatbar-silent-disable"),
+    ];
     log.log(if with_translate {
         "chat bar: on (translate button, plugin buttons)"
     } else {
@@ -4575,6 +4767,7 @@ fn chat_bar_surface(
             builders,
             bar,
             label,
+            tips,
         );
     }
 }
@@ -5278,6 +5471,11 @@ fn install_view_wraps(
         };
         let hook_log: crate::hooks::guard::LogFn =
             std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
+        let skip = std::env::var(crate::hooks::skip::VAR).unwrap_or_default();
+        if !skip.is_empty() {
+            log.log(&format!("{}: leaving out {skip}", crate::hooks::skip::VAR));
+        }
+        hooks.skip(|view| crate::hooks::skip::names(&skip, view.signature()));
         // SAFETY: each address is the unique match of that view's render locator in this image.
         let results = unsafe { view_wrap::prepare(&mut set, hooks, locate, &hook_log) };
         let mut on = Vec::new();
@@ -5287,7 +5485,10 @@ fn install_view_wraps(
                 Err(e) => log.log(&format!("view wrap: {} off ({e})", view.signature())),
             }
         }
-        if rail_wanted && rail_surface(&mut set, &scan, base, log) {
+        if rail_wanted
+            && !crate::hooks::skip::skipped("server_list")
+            && rail_surface(&mut set, &scan, base, log)
+        {
             on.push("server_list");
         }
         if on.is_empty() {
@@ -5392,17 +5593,37 @@ struct IpcMenu(String);
 #[cfg(target_arch = "x86_64")]
 impl crate::hooks::context_menu::MenuSink for IpcMenu {
     fn items(&self) -> Vec<crate::hooks::context_menu::Item> {
+        self.try_items().unwrap_or_default()
+    }
+
+    fn try_items(&self) -> Option<Vec<crate::hooks::context_menu::Item>> {
         match pipe::request(&self.0, &Msg::MenuGet { id: 1 }) {
-            Ok(Msg::MenuItems { items, .. }) => items
-                .into_iter()
-                .map(|i| crate::hooks::context_menu::Item {
-                    plugin: i.plugin,
-                    entry: i.entry,
-                    label: i.label,
-                    menu: i.menu,
-                })
-                .collect(),
-            _ => Vec::new(),
+            Ok(Msg::MenuItems { items, .. }) => Some(
+                items
+                    .into_iter()
+                    .inspect(|i| {
+                        // The switches run in the proxy: keep what the bar reads in step.
+                        if let Some(on) = i.on {
+                            let flag = match i.plugin.as_str() {
+                                "silent_message_toggle" => {
+                                    phoecord_plugins::silent_message_toggle::shared_armed()
+                                }
+                                "spoiler_mode" => phoecord_plugins::spoiler_mode::shared_armed(),
+                                "fake_deafen" => phoecord_plugins::fake_deafen::shared_on(),
+                                _ => return,
+                            };
+                            flag.store(on, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    })
+                    .map(|i| crate::hooks::context_menu::Item {
+                        plugin: i.plugin,
+                        entry: i.entry,
+                        label: i.label,
+                        menu: i.menu,
+                    })
+                    .collect(),
+            ),
+            _ => None,
         }
     }
 
@@ -5454,7 +5675,7 @@ fn ipc_click(click: phoecord_transport::menu::MenuClick) -> ipc::Click {
             guild_id: Some(guild_id),
             ..ipc::Click::default()
         },
-        C::ChatBar | C::ServerList => ipc::Click {
+        C::ChatBar | C::ServerList | C::SettingsPage => ipc::Click {
             menu,
             ..ipc::Click::default()
         },
@@ -5487,6 +5708,10 @@ impl LazyMenu {
 impl crate::hooks::context_menu::MenuSink for LazyMenu {
     fn items(&self) -> Vec<crate::hooks::context_menu::Item> {
         LazyMenu::sink().map(|s| s.items()).unwrap_or_default()
+    }
+
+    fn try_items(&self) -> Option<Vec<crate::hooks::context_menu::Item>> {
+        LazyMenu::sink()?.try_items()
     }
 
     fn click(&self, plugin: &str, entry: &str, click: phoecord_transport::menu::MenuClick) {
@@ -5705,6 +5930,7 @@ fn install_gateway_observer(log: &Logger, found: &crate::hooks::found::HookPlan)
         };
         match prepared.and_then(|()| set.install_all()) {
             Ok(()) => {
+                learn_account(engine.clone());
                 crate::start::set_observer(engine);
                 log.log(
                     "gateway observer: read-only gateway inflate hook installed; the loader's plugins see dispatches, the proxy keeps the wire",
@@ -5720,8 +5946,67 @@ fn install_gateway_observer(log: &Logger, found: &crate::hooks::found::HookPlan)
     }
 }
 
+/// Keeps the observer's account id as the proxy has it: the launch's `READY` can pass before the
+/// read-only hook is in, and without the id no voice state is known to be this account's.
+#[cfg(target_arch = "x86_64")]
+fn learn_account(engine: std::sync::Arc<phoecord_transport::Engine>) {
+    let spawned = std::thread::Builder::new()
+        .name("phoecord-account".into())
+        .spawn(move || {
+            let mut said = false;
+            loop {
+                let answer = pipe::current_pipe_name()
+                    .and_then(|name| pipe::request(&name, &Msg::AccountGet { id: 1 }));
+                let found = match answer {
+                    Ok(Msg::AccountValue {
+                        user_id: Some(id), ..
+                    }) => engine.shared.account.lock().is_ok_and(|mut account| {
+                        account.user_id = Some(id);
+                        true
+                    }),
+                    _ => false,
+                };
+                if found && !said {
+                    said = true;
+                    Logger::from_env().log("gateway observer: account id from the proxy");
+                }
+                // Often until it is known, then now and then: another account may log in.
+                std::thread::sleep(Duration::from_secs(if found { 30 } else { 2 }));
+            }
+        });
+    if let Err(e) = spawned {
+        Logger::from_env().log(&format!("gateway observer: no account thread ({e})"));
+    }
+}
+
 /// Whether the message rows got the image functions: FakeNitro's pictures are drawn.
 static ROW_IMAGES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The client's `Svg` builders, for the icon buttons.
+#[cfg(target_arch = "x86_64")]
+fn located_icons(base: usize) -> Result<crate::hooks::element::Icons, String> {
+    use crate::hooks::element::{Icons, Two};
+    let found = structural()
+        .ok_or("no structural locators")?
+        .targets
+        .tweaks
+        .svg
+        .as_ref()
+        .map_err(Clone::clone)?;
+    // SAFETY: each address is the structural locator's match for that function in this image.
+    Ok(unsafe {
+        Icons {
+            new: std::mem::transmute::<usize, Two>(base + found.new),
+            path: std::mem::transmute::<
+                usize,
+                unsafe extern "C-unwind" fn(usize, usize, *const u8, usize),
+            >(base + found.path),
+            into_any: std::mem::transmute::<usize, Two>(base + found.into_any),
+            style_box: found.style_box,
+            size: found.size,
+        }
+    })
+}
 
 /// The client's image functions (2.4.12), for the surfaces that draw pictures.
 fn located_images(

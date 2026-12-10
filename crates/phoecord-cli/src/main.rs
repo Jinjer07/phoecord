@@ -91,6 +91,10 @@ struct Launch {
     transport: Option<PhoenixTransport>,
     /// `--also-inject`; empty: `[phoenix] also_inject` from the config.
     also_inject: Vec<std::path::PathBuf>,
+    /// `--gate-only` (`Some(true)`) or `--full` (`Some(false)`); `None`: `[phoenix] gate_only`.
+    gate_only: Option<bool>,
+    /// `--build`: `installed` or a version kept beside it; `None`: `[phoenix] build`.
+    build: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -115,6 +119,15 @@ enum Cmd {
         /// a mod you run alongside, such as Sunbird's phoenix.dll. Replaces `[phoenix] also_inject`.
         #[arg(long, value_name = "DLL", conflicts_with = "command")]
         also_inject: Vec<std::path::PathBuf>,
+        /// Start Discord Phoenix with the access gate's bypass only: no other hook, no plugins.
+        #[arg(long, conflicts_with_all = ["command", "full"])]
+        gate_only: bool,
+        /// Start Discord Phoenix with every hook even on a build PhoeCord has no table for.
+        #[arg(long, conflicts_with = "command")]
+        full: bool,
+        /// Which Discord Phoenix build to start: `installed`, or a version the app keeps beside it.
+        #[arg(long, value_name = "VERSION", conflicts_with = "command")]
+        build: Option<String>,
         /// First wait for this process to end: how the loader restarts the client it is in.
         #[arg(long, value_name = "PID", hide = true)]
         after_exit: Option<u32>,
@@ -301,6 +314,9 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
             channel,
             transport,
             also_inject,
+            gate_only,
+            full,
+            build,
             after_exit,
         } => {
             if let Some(pid) = after_exit {
@@ -311,6 +327,12 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
                 channel: channel.map(Into::into),
                 transport: transport.map(Into::into),
                 also_inject,
+                gate_only: match (gate_only, full) {
+                    (true, _) => Some(true),
+                    (_, true) => Some(false),
+                    _ => None,
+                },
+                build,
             };
             runtime()?.block_on(run(paths, Some(launch), l10n, lang_flag(resolved)))
         }
@@ -464,6 +486,17 @@ fn loader_line(
     use phoecord_installer::loader::Outcome;
     let (key, path) = match outcome {
         Outcome::Unsupported(_) => return l10n.t("cli-loader-unsupported"),
+        Outcome::InjectedAtLaunch { source } => ("cli-loader-injected", source),
+        Outcome::NothingToInject { beside, installed } => {
+            return tf(
+                l10n,
+                "cli-loader-nothing-to-inject",
+                &[
+                    ("beside", &beside.display().to_string()),
+                    ("installed", &installed.display().to_string()),
+                ],
+            );
+        }
         Outcome::Installed { path } => ("cli-loader-installed", path),
         Outcome::UpToDate { path } => ("cli-loader-up-to-date", path),
         Outcome::Foreign { path } => ("cli-loader-foreign", path),
@@ -562,6 +595,10 @@ async fn run(
     let listener = server::bind(&listen)
         .await
         .with_context(|| tf(l10n, "cli-err-listen", &[("listen", &listen)]))?;
+    // BlurNSFW points pictures at blurred copies on this listener (P.15); it serves loopback only.
+    if let Ok(addr) = listener.local_addr() {
+        phoecord_plugins::blur_nsfw::set_blur_base(format!("http://127.0.0.1:{}", addr.port()));
+    }
     tracing::info!(
         "{}",
         tf(
@@ -701,7 +738,7 @@ fn client_start(
     listen: &str,
     l10n: &Localizer,
 ) -> Result<ClientStart> {
-    use phoecord_installer::{Channel, phoenix};
+    use phoecord_installer::Channel;
     let clients = phoecord_installer::discover::discover_with(&cfg.clients);
     let is_phoenix = l.command.is_empty() && l.channel == Some(Channel::Phoenix);
     if !is_phoenix {
@@ -719,11 +756,109 @@ fn client_start(
         let clients = phoecord_installer::discover::discover_with(&cfg.clients);
         client = phoecord_installer::launch::choose(&clients, l.channel)?;
     }
+    let build = pick_build(l, cfg, &mut client, l10n);
+    restore_moved_data(&client, l10n);
+    let start = phoenix_start(l, cfg, &client, listen, paths, l10n)?;
+    Ok(with_build_env(start, &build, cfg, &client))
+}
+
+/// The Phoenix build to start (2.4.30): `--build`, else the one a restarted client ran
+/// ([`phoecord_loader::choice::ENV_BUILD`]), else `[phoenix] build`. A build kept beside the
+/// installed one replaces `client`'s executable; `None` starts the installed build.
+fn pick_build(
+    l: &Launch,
+    cfg: &Config,
+    client: &mut phoecord_installer::discover::Client,
+    l10n: &Localizer,
+) -> Option<String> {
+    let wanted = l
+        .build
+        .clone()
+        .or_else(|| std::env::var(phoecord_loader::choice::ENV_BUILD).ok())
+        .or_else(|| cfg.phoenix.build.clone())
+        .filter(|v| !v.is_empty() && v != "installed")?;
+    let Some(exe) = phoecord_installer::discord_build::beside_build(&client.root, &wanted) else {
+        eprintln!(
+            "{}",
+            tf(l10n, "cli-phoenix-build-missing", &[("version", &wanted)])
+        );
+        return None;
+    };
+    client.version = phoecord_installer::pe_version::file_version(&exe);
+    client.root = exe.parent().map(Path::to_path_buf).unwrap_or_default();
+    client.exe = exe;
+    println!("{}", tf(l10n, "cli-phoenix-build", &[("version", &wanted)]));
+    Some(wanted)
+}
+
+/// Tells the started client which build it is, so Phoenix's restart starts it again, and gives a
+/// build kept beside the installed one its own data folder unless `[phoenix] share_data` is on.
+fn with_build_env(
+    mut start: ClientStart,
+    build: &Option<String>,
+    cfg: &Config,
+    client: &phoecord_installer::discover::Client,
+) -> ClientStart {
+    let vars = build_env(build.as_deref(), !cfg.phoenix.share_data, &client.root);
+    // Said in the launch log, so a run shows what the client was given and why.
+    if let Some(build) = build {
+        if !cfg.phoenix.share_data {
+            for (var, value) in vars.iter().filter(|(v, _)| v.starts_with("LIBDISCORD_")) {
+                println!("Discord Phoenix: {var}={value}");
+            }
+        } else {
+            println!(
+                "Discord Phoenix: build {build} shares the installed build's data ([phoenix] share_data = true)"
+            );
+        }
+    }
+    match &mut start {
+        ClientStart::Injected(s) | ClientStart::InProcess(s) => s.env.extend(vars),
+        ClientStart::Command(cmd) => {
+            cmd.envs(vars);
+        }
+    }
+    start
+}
+
+/// The variables a Phoenix start gets for its build (2.4.30): which build it is, and for a build
+/// kept beside the installed one with `separate` its own data folders under `root\data`, so it
+/// never touches the installed build's `%LOCALAPPDATA%` and `%APPDATA%` `DiscordPhoenix`.
+fn build_env(build: Option<&str>, separate: bool, root: &Path) -> Vec<(String, String)> {
+    let mut vars = vec![(
+        phoecord_loader::choice::ENV_BUILD.to_string(),
+        build.unwrap_or("installed").to_string(),
+    )];
+    if build.is_some() && separate {
+        let data = root.join("data");
+        for (var, dir) in [
+            ("LIBDISCORD_DATA_DIR", "local"),
+            ("LIBDISCORD_ROAMING_DIR", "roaming"),
+        ] {
+            vars.push((var.to_string(), data.join(dir).display().to_string()));
+        }
+    }
+    vars
+}
+
+/// The start of the Phoenix in `client`: gate-only, or the transport [`phoenix::choose`] picks.
+fn phoenix_start(
+    l: &Launch,
+    cfg: &Config,
+    client: &phoecord_installer::discover::Client,
+    listen: &str,
+    paths: &Paths,
+    l10n: &Localizer,
+) -> Result<ClientStart> {
+    use phoecord_installer::phoenix;
     let env = phoecord_installer::system::Env::system()?;
     let loader = phoecord_installer::loader::default_source(&env);
     let signatures = cfg!(windows)
         .then(|| std::env::var_os("LOCALAPPDATA"))
         .and_then(phoecord_loader::signatures::default_dir);
+    if let Some(start) = gate_only_start(l, cfg, client, &loader, signatures.as_deref(), l10n)? {
+        return Ok(start);
+    }
     let cache = paths.data.join(phoenix::CACHE_FILE);
     let inputs = phoenix::Inputs {
         os: env.os,
@@ -756,16 +891,103 @@ fn client_start(
     }
     Ok(
         match (
-            phoenix::injected(&client, &choice, proxy, &cache, also),
+            phoenix::injected(client, &choice, proxy, &cache, also),
             in_process,
         ) {
             (Some(s), true) => ClientStart::InProcess(s),
             (Some(s), false) => ClientStart::Injected(s),
             (None, _) => {
-                ClientStart::Command(phoecord_installer::launch::client_command(&client, listen))
+                ClientStart::Command(phoecord_installer::launch::client_command(client, listen))
             }
         },
     )
+}
+
+/// Before a Phoenix 0.x build starts, puts back the account files a Discord 2.0.x build moved
+/// from `%LOCALAPPDATA%\DiscordPhoenix` to `%APPDATA%\DiscordPhoenix` (2.4.30): without them
+/// 0.1.0.2498 starts signed out. A failure is printed and the launch goes on.
+fn restore_moved_data(client: &phoecord_installer::discover::Client, l10n: &Localizer) {
+    use phoecord_installer::discord_build::{keeps_local_data, restore_moved_data};
+    if !cfg!(windows) || !client.version.as_deref().is_some_and(keeps_local_data) {
+        return;
+    }
+    let (Some(local), Some(roaming)) = (
+        std::env::var_os("LOCALAPPDATA"),
+        std::env::var_os("APPDATA"),
+    ) else {
+        return;
+    };
+    let local = Path::new(&local).join("DiscordPhoenix");
+    let roaming = Path::new(&roaming).join("DiscordPhoenix");
+    match restore_moved_data(&local, &roaming) {
+        Ok(files) if files.is_empty() => {}
+        Ok(files) => println!(
+            "{}",
+            tf(
+                l10n,
+                "cli-phoenix-data-restored",
+                &[("files", &files.join(", "))]
+            )
+        ),
+        Err(e) => eprintln!(
+            "{}",
+            tf(
+                l10n,
+                "cli-phoenix-data-restore-failed",
+                &[("why", &e.to_string())]
+            )
+        ),
+    }
+}
+
+/// Gate-only (2.4.30): the start of a Phoenix that gets the access gate's bypass and nothing
+/// else, when `--gate-only`, a gate-only start before this one (Phoenix's own restart passes
+/// [`phoecord_loader::choice::ENV_GATE_ONLY`] on), `[phoenix] gate_only = "on"`, or `"auto"` on a
+/// build no signature table names. `None`: a full start. `--full` and `"off"` never go gate-only.
+fn gate_only_start(
+    l: &Launch,
+    cfg: &Config,
+    client: &phoecord_installer::discover::Client,
+    loader: &Path,
+    signatures: Option<&Path>,
+    l10n: &Localizer,
+) -> Result<Option<ClientStart>> {
+    use phoecord_installer::phoenix::{GateOnlyWhy, gate_only};
+    use phoecord_proxy::config::GateOnly;
+    let why = match (l.gate_only, cfg.phoenix.gate_only) {
+        (Some(false), _) | (None, GateOnly::Off) => None,
+        (Some(true), _) => Some(GateOnlyWhy::Asked),
+        _ if phoecord_loader::choice::gate_only_from_env() => Some(GateOnlyWhy::Asked),
+        (None, GateOnly::On) => Some(GateOnlyWhy::Asked),
+        (None, GateOnly::Auto) => gate_only::unchecked_build(&client.exe, signatures),
+    };
+    let Some(why) = why else { return Ok(None) };
+    let line = match &why {
+        GateOnlyWhy::Asked => l10n.t("cli-phoenix-gate-only"),
+        GateOnlyWhy::Unchecked(version) => tf(
+            l10n,
+            "cli-phoenix-gate-only-unchecked",
+            &[("version", version)],
+        ),
+    };
+    println!("{line}");
+    if !loader.is_file() {
+        anyhow::bail!(tf(
+            l10n,
+            "cli-err-in-process-no-loader",
+            &[("path", &loader.display().to_string())]
+        ));
+    }
+    let also = if l.also_inject.is_empty() {
+        &cfg.phoenix.also_inject
+    } else {
+        &l.also_inject
+    };
+    Ok(Some(ClientStart::InProcess(gate_only::injected(
+        client,
+        loader.to_path_buf(),
+        also,
+    ))))
 }
 
 /// Installs the supported Discord build the PhoeCord app downloaded (2.4.22) before Phoenix
@@ -1188,6 +1410,31 @@ fn switch(paths: &Paths, name: &str, to: Option<bool>, l10n: &Localizer) -> Resu
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_kept_build_gets_its_own_data_folders_and_the_installed_one_none() {
+        let root = Path::new("C:/L/DiscordPhoenix/phoecord-builds/2.0.101081");
+        let kept = build_env(Some("2.0.101081"), true, root);
+        assert_eq!(kept[0], ("PHOECORD_BUILD".into(), "2.0.101081".into()));
+        let get = |vars: &[(String, String)], k: &str| {
+            vars.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone())
+        };
+        assert_eq!(
+            get(&kept, "LIBDISCORD_DATA_DIR"),
+            Some(root.join("data").join("local").display().to_string())
+        );
+        assert_eq!(
+            get(&kept, "LIBDISCORD_ROAMING_DIR"),
+            Some(root.join("data").join("roaming").display().to_string())
+        );
+        let shared = build_env(Some("2.0.101081"), false, root);
+        assert_eq!(shared.len(), 1);
+        let installed = build_env(None, true, Path::new("C:/L/DiscordPhoenix/app"));
+        assert_eq!(
+            installed,
+            vec![("PHOECORD_BUILD".into(), "installed".into())]
+        );
+    }
+
     /// Every `"cli-…"`, `"cmd-…"` and `"plugin-desc-…"` literal in the CLI sources.
     fn requested_keys() -> Vec<String> {
         let mut keys = Vec::new();
@@ -1318,6 +1565,8 @@ mod tests {
             channel: Some(phoecord_installer::Channel::Stable),
             transport: Some(PhoenixTransport::InProcess),
             also_inject: Vec::new(),
+            gate_only: None,
+            build: None,
         };
         let e = match client_start(&launch, &Config::default(), &paths, "127.0.0.1:1", &l10n) {
             Err(e) => e,

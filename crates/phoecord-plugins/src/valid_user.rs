@@ -234,6 +234,8 @@ fn fix_message(host: &mut dyn Host, st: &mut State, msg: &mut Val) -> bool {
         match host.rest("GET", &format!("/users/{id}"), None) {
             Ok(r) if r.status == 200 => {
                 if let Some(u) = r.body.as_ref().and_then(slim) {
+                    // The id only, no name: the live check reads this line.
+                    host.log(&format!("looked up unknown user {id}"));
                     st.remember(id, u.clone());
                     add.push(u);
                 }
@@ -406,6 +408,29 @@ mod tests {
         assert_eq!(out, Outcome::Changed);
         let m = &frame.at(&["d", "mentions"]).unwrap().as_list()[0];
         assert_eq!(m.str_at(&["username"]), Some("zed"));
+    }
+
+    /// The recorded Phoenix frame (`tests/fixtures`, scrubbed), with a mention put into its
+    /// embed as a webhook's would be: not in the content, not in `mentions`.
+    #[test]
+    fn a_recorded_frame_with_an_unknown_mention_in_its_embed_is_fixed() {
+        use phoecord_plugin_runtime::{Chain, Outcome};
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/phoenix/MESSAGE_CREATE.json"
+        );
+        let mut frame = j(&std::fs::read_to_string(path).unwrap());
+        let d = frame.get_mut("d").unwrap();
+        let embeds = d.get_mut("embeds").and_then(Val::as_list_mut).unwrap();
+        embeds[0].set("description", Val::Str("joined <@55>".into()));
+        let chain = Chain::new(vec![Box::new(ValidUser::new())]);
+        let mut h = Rec::default().answer("GET", "/users/55", 200, USER);
+        let out = chain.dispatch(&mut h, "MESSAGE_CREATE", &mut frame, &mut Vec::new());
+        assert_eq!(out, Outcome::Changed);
+        let mentions = frame.at(&["d", "mentions"]).unwrap().as_list();
+        assert_eq!(mentions.len(), 1);
+        assert_eq!(mentions[0].str_at(&["username"]), Some("zed"));
+        assert_eq!(h.logs, ["looked up unknown user 55"]);
     }
 
     #[test]

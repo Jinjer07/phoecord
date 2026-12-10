@@ -1,6 +1,6 @@
 # What to do when something breaks (runbook)
 
-Checked against code: `a965f75`, 23.11.2026. Whoever re-checks this document against the code updates this line (rule in `AGENTS.md`).
+Checked against code: sections 2a, 2b and 3h on 2026-12-10 (0.9.8); the rest at `a965f75`, 23.11.2026. Whoever re-checks this document against the code updates this line (rule in `AGENTS.md`).
 
 Short steps for when PhoeCord stops working on someone's machine: how to find out what broke and what to do. Living document: a new kind of breakage or a new diagnostic goes here, in the same commit.
 
@@ -40,6 +40,22 @@ Write down right away: when it started (UTC), Discord client and version, PhoeCo
 | `phoecord dev console` cannot attach | "No dev token": the proxy is not running (start `phoecord run`). "refused the dev token": the proxy was restarted after the console opened; open it again. The console shows only events a plugin runs, and `replay` only events seen while it was attached |
 | A WASM plugin is disabled | (1.3) It hit a time or memory limit or panicked: the log names the plugin |
 
+## 2a. Known issues of the client
+
+| Symptom | What to do |
+|:---|:---|
+| Phoenix 0.1.0.2498: a click (left or right) on a member-list row opens no profile and no menu | It is the client's, not PhoeCord's: seen with `--gate-only` too, where the access gate is the only hook. Use a message author or a DM instead |
+
+## 2b. Is it a PhoeCord hook? `PHOECORD_SKIP`
+
+A debug switch: it leaves parts of the loader out of one launch. Quit Phoenix and `phoecord`, then:
+
+```powershell
+$env:PHOECORD_SKIP="observer,patches"; phoecord launch --channel phoenix
+```
+
+Names, comma-separated: the view renders (`app_render`, `profile_render`, `message_row_render`, `member_row_render`, `dm_row_render`, `composer_render`, `typing_render`, `account_panel_render`, `server_list`), `observer`, `context_menu`, `patches` (the other hooks and byte patches), `voice_card`, `owner_crown`. `loader.log` says `PHOECORD_SKIP: leaving out …`. Skip everything first; if the problem stays, it is not one of these. Otherwise halve the list until one name is left. Remove the variable afterwards (`Remove-Item Env:PHOECORD_SKIP`).
+
 ## 3. After a Discord update
 
 | Symptom | What to do |
@@ -48,11 +64,24 @@ Write down right away: when it started (UTC), Discord client and version, PhoeCo
 | UI plugins are off, notice "waiting for a signature update" | Expected degradation: the client build is unknown. New signatures go into `signatures/*.toml` (Phase 2, 2.2) |
 | Many hooks of a known build are off (context menus, element builders, `client_state`: `no signature for this build`) | `loader.log` says `hot-fix table <file> for <build> has N entries, the built-in had M; the built-in entries it leaves out stay off`: a file in `%LOCALAPPDATA%\PhoeCord\signatures` replaces the compiled-in table of that build with a smaller one (2.2.10: a hot-fix table replaces the whole built-in table). Remove the file, or give it the whole table; `phoecord signatures list` shows what is installed |
 | Loader missing after a Discord update (Windows, `setup --loader`) | Discord updated into a new `app-x.y.z` folder. Start Discord with `phoecord launch` (or let autostart run): it copies `version.dll` into the newest folder first. If it does not, read the warning `run`/`launch` print: `version.dll` missing next to `phoecord` (reinstall PhoeCord), no `app-x.y.z` build, or the copy failed (quit Discord fully: a running client keeps the old DLL locked) |
+| `setup --loader` on Desktop Phoenix (Windows) | Nothing is copied: `phoecord launch --channel phoenix` injects `version.dll` from beside `phoecord` or its `loader` folder, and `setup` only checks it is there. Do not copy `version.dll` next to Phoenix's `Discord.exe` by hand: it is not tracked, `uninstall` leaves it, and Phoenix started from its own shortcut does not load it |
 | "belongs to another program": a foreign `version.dll` is in the way | Another tool put its own `version.dll` in the `app-x.y.z` folder; PhoeCord never overwrites a file whose hash it did not record. Decide which one you want: remove or rename the other file, then `phoecord launch` installs PhoeCord's. `uninstall` likewise leaves a `version.dll` that is no longer the one PhoeCord wrote ("changed by another program") |
 | The loader cannot reach the proxy (Windows) | `%LOCALAPPDATA%\PhoeCord\loader.log` says `ipc: no proxy reachable on \\.\pipe\phoecord-S-1-5-… (…); giving up`: the client was started without `phoecord run` / `launch` running (or the proxy runs as another Windows user). Nothing is broken: network plugins need the proxy anyway, and the loader retries five times in about 22 s. Start the client with `phoecord launch`; the proxy log then shows `loader connected: build …`. `ipc: reported to the proxy (attempt N)` in `loader.log` is the success line. If the proxy log says `loader IPC is off: cannot create …`, another `phoecord run` already owns the pipe (or another user took the name): stop it and start again |
 | `loader.log`: "warning: Discord build … is older than / newer than / not the build this PhoeCord supports" (Phoenix) | The running Phoenix is not the build in `signatures/discord.json`. Older: the app's Install tab, "Discord build" row, downloads Discord's own package of the supported build; it installs with "Install now" while Discord is closed, or at the next `phoecord launch`. Newer: wait for PhoeCord's signatures for that build (hooks that miss stay off) |
 | "Discord build" row: download fails | No connection: "Try again" resumes from `<data>/discord/<version>.distro.part`. Hash mismatch: the file was deleted, try again; if it repeats, the manifest's SHA-256 or Discord's file changed, so check `signatures/discord.json` against Discord's updater. Disk full: the package plus its files need about four times its size. "Discord is running": close Discord (and its tray icon) and press "Install now", or open Discord through PhoeCord. A staged build that never goes in: delete `<data>/discord/` |
 | Client crashes on start with the loader installed | Remove the loader (`phoecord-installer`, "Uninstall") and file a bug with the client version: a hook is wrong |
+
+## 3h. A new Discord build
+
+Discord ships new Phoenix builds on its own channels (PTB, Canary, Development; Stable has none yet). What a user sees, and what to do:
+
+- **It opens gate-only.** On a build PhoeCord has no signature table for, `phoecord launch` prints "build … has no PhoeCord signature table yet, so it starts gate-only": the access screen is bypassed, plugins are off. That is expected, not a fault. `--full` (or Settings › Gate-only start › Never) tries every hook anyway; a hook that misses stays off.
+- **Two builds side by side.** The Install tab's picker keeps a new build next to the installed one (`%LOCALAPPDATA%\DiscordPhoenix\phoecord-builds\<version>`); "Builds on this PC" starts either, sets the default, removes a kept one. `phoecord launch --channel phoenix --build 2.0.101081` (or `--build installed`) for one start. Only one runs at a time (Phoenix's own `app.lock`). A kept build has its own data (`<build>\data\local` and `\roaming`, sharing them with the installed build is opt-in, `[phoenix] share_data = true`), so you sign in once in it: sharing the installed build's folders signed 0.1.0.2498 out (a 2.0.x build moves the account files on its first start).
+- **Going back.** The app's Install tab, Discord build card: "Go back to <supported>" downloads and installs the supported build over the newer one (Discord must be closed). The card also lists the newest build of each channel, from Discord's own manifest API (`https://discord.com/api/updates/distributions/phoenix/manifests/latest?channel=<c>&platform=win&arch=<x64|arm64>`).
+- **The build watch.** `.github/workflows/discord-watch.yml` runs daily (and by hand from the Actions tab): it reads the manifest of every channel, skips builds it checked before (kept in the Actions cache), downloads a new one, checks its SHA-256 and runs `phoecord sigs` on it. It opens or updates the issue "Discord build <version>: N/110 locators" with the misses. When all are found and `signatures/phoenix.toml` has a table for the build, it opens a PR pointing `signatures/discord.json` at it (no release needed: the app reads that file from `main`).
+- **A red watch issue.** Nothing breaks for users: that build starts gate-only. Take the missed locators to `phoecord sigs` on the exe (the issue says which build) next to 0.1.0.2498's, fix each with a second route (ARCHITECTURE, "Surviving a new Discord build"), then write the build's signature table and per-build layouts. Close the issue when `phoecord sigs` finds them all.
+- **Signed out after going back.** On its first start a Discord 2.0.x build moves `accounts.json` and `session.json` from `%LOCALAPPDATA%\DiscordPhoenix` to `%APPDATA%\DiscordPhoenix` (and leaves `.roaming-moved`), so 0.1.0.2498 then starts signed out (live, 2026-12-09). `phoecord launch` puts the missing files back before a 0.x build starts, and merges the UI and voice settings 2.0.x moved to `roaming_prefs.json` (zoom, sidebar width, volume) back into `device_prefs.json` without overwriting a key ("put back … that a Discord 2.0.x build had moved"). By hand: copy `%APPDATA%\DiscordPhoenixccounts.json` (and `session.json`) into `%LOCALAPPDATA%\DiscordPhoenix` while Discord is closed.
+- **Checking a build by hand.** Unpack its `full.distro` (a brotli tar; the client is `files/<runtime_executable>` from `files/discord-packaging.json`) and run `phoecord sigs <exe>`: every structural locator, found or missed with why.
 
 ## 3b. Starting Discord through PhoeCord
 

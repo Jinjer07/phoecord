@@ -30,7 +30,7 @@ Every task here is independent: no task waits on another task, on another develo
 
 | Task | Plugin | What is left | Where | Owner | Release | From | Status |
 |:--|:--|:--|:--|:--|:--|:--|:--|
-| **P.1** | PermissionsViewer / ViewIcons | the click on the profile banner and on group DM icons, the button beside the client's own role pills, the popout's sort-order switch (needs a way for a plugin to write its own setting: a Plugin API change, Nanda's review) | profile | ken | v1.0 | 2.4.16 | ⏳ |
+| **P.1** | PermissionsViewer / ViewIcons | the click on the profile banner and on group DM icons, the button beside the client's own role pills (all three need RE on 0.1.0.2498); done: the popout's sort-order switch, with the additive `Host::set_setting` | profile | ken | v1.0 | 2.4.16 | ⏳ |
 | **P.2** | MutualGroupDMs | a live check (2.5.1): the "N Mutual Groups" section on the profile; left out: click-to-open (no hook opens a channel) and the group icons (#438) | profile | ken | v1.0 | PLUGINS.md | ✅ |
 | **P.3** | ShowHiddenThings | the icons and the moderator view (the data is done) | profile, member list | ken | v1.0 | PLUGINS.md | ⏳ |
 | **P.4** | ImplicitRelationships | a live check (2.5.1): the "Implicit Friends" button under Home and its window; left out: the tab inside the Friends page (not located), the avatars (#438) | Friends page | ken | v1.0 | PLUGINS.md | ✅ |
@@ -44,7 +44,7 @@ Every task here is independent: no task waits on another task, on another develo
 | **P.12** | GifProviderSwitcher | the selector in the GIF picker (the provider switch is done) | GIF picker | matvee | v1.0 | PLUGINS.md | ⏳ |
 | **P.13** | AnonymiseFileNames | the per-file toggle button (the cloud uploads part is done) | upload | matvee | v1.0 | PLUGINS.md | ⏳ |
 | **P.14** | VoiceMessages | a live check (2.5.1): record from the window `/phoecord voicemessage` opens, the voice message plays in Discord with its waveform; Vencord's button in the chat input left out (the chat input is not hooked) | chat input | meeeooooowwwwwww | v1.0 | PLUGINS.md | ✅ |
-| **P.15** | BlurNSFW | a real blur of the picture (today the row is dimmed) | media | jinjer | v1.0 | PLUGINS.md | ⏳ |
+| **P.15** | BlurNSFW | a live check (2.5.1): the client loading the blurred previews from `127.0.0.1` through the proxy; videos stay unblurred and a picture does not clear on hover | media | jinjer | v1.0 | PLUGINS.md | 🔍 |
 | **P.16** | VoiceDownload | a button on the voice message player (today a message menu entry) | media player | jinjer | v1.0 | PLUGINS.md | ⏳ |
 | **P.17** | ServerInfo | the server menu entry and its window (the data and `/phoecord serverinfo` are done) | menu, window | ctyzc | v1.0 | PLUGINS.md | ✅ |
 | **P.18** | FollowUser | the user menu entry and the header icon (the data and `/phoecord follow` are done) | menu, header | ctyzc | v1.0 | PLUGINS.md | ✅ |

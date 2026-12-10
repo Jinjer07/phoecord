@@ -141,7 +141,7 @@ impl Upstream {
         Ok(sender)
     }
 
-    async fn send(&self, req: Request<Body>) -> Result<Response<Incoming>> {
+    pub(crate) async fn send(&self, req: Request<Body>) -> Result<Response<Incoming>> {
         let mut guard = self.sender.lock().await;
         if guard.as_ref().is_none_or(|s| s.is_closed()) {
             *guard = Some(self.connect().await?);
@@ -280,6 +280,7 @@ async fn forward(
     };
 
     strip_hop_by_hop(&mut parts.headers);
+    let path = parts.uri.path().to_string();
     let pq = parts
         .uri
         .path_and_query()
@@ -317,6 +318,7 @@ async fn forward(
             if app.on_response_with_query(&method, &route, query.as_deref(), status, &mut v) {
                 plain = Bytes::from(serde_json::to_vec(&v.to_json())?);
             }
+            crate::profile_cache::remember(&path, query.as_deref(), &v);
         }
         rp.headers.remove(header::CONTENT_ENCODING);
         rp.headers

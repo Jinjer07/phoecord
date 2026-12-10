@@ -139,7 +139,29 @@ pub struct Builders {
     pub inputs: Option<Inputs>,
     /// What [`Builders::image`] builds pictures with (2.4.12); `None` when not located.
     pub images: Option<crate::hooks::image::Images>,
+    /// What [`Builders::icon`] builds the client's bundled icons with; `None` when not located.
+    pub icons: Option<Icons>,
 }
+
+/// The client's `Svg` element builders (`phoecord_sigs::locate::svg`), as functions of this
+/// process.
+#[derive(Clone, Copy)]
+pub struct Icons {
+    /// `svg()`: `(out, location)`.
+    pub new: Two,
+    /// `Svg::path`: `(out, svg, ptr, len)`.
+    pub path: unsafe extern "C-unwind" fn(usize, usize, *const u8, usize),
+    /// `Svg::into_any_element`: `(out, svg)`.
+    pub into_any: Two,
+    /// Where `Svg` keeps its boxed `StyleRefinement`.
+    pub style_box: usize,
+    /// `Svg`'s size.
+    pub size: usize,
+}
+
+/// Room for an `Svg` (its size is below `0x1000`).
+#[repr(C, align(16))]
+struct SvgSlot([u8; 0x1000]);
 
 /// A `div` of PhoeCord's own ([`Builders::block`]).
 #[derive(Clone, Copy, Debug, Default)]
@@ -166,6 +188,9 @@ pub enum Hover {
     /// The block has the opacity `until` while its group is not hovered, and full opacity while
     /// it is. The block's own `Style::opacity` is left out: the two share a field.
     Reveal { group: &'static str, until: f32 },
+    /// Both on the one block: it names the group and has the opacity `until` while the pointer
+    /// is not over it, full while it is. A button's or a card's answer to the pointer.
+    Lift { group: &'static str, until: f32 },
 }
 
 /// What a click on a [`Block`] reports ([`crate::hooks::click`]).
@@ -250,6 +275,19 @@ impl Styling {
             set_length(style, STYLE_HEIGHT, RELATIVE, 1.0);
         }
         true
+    }
+
+    /// Makes the `Div` a flex column, whatever it was.
+    ///
+    /// # Safety
+    /// `div` is a live `Div`.
+    unsafe fn column(&self, div: usize) {
+        // SAFETY: the caller's contract; both bytes are inside the `Div`'s own style.
+        unsafe {
+            let style = (self.style)(div) as *mut u8;
+            style.add(STYLE_DISPLAY).write(FLEX_DISPLAY);
+            style.add(STYLE_DIRECTION).write(COLUMN);
+        }
     }
 
     /// As [`Styling::fill`], and a flex column too, so a child made to fill a flex parent
@@ -610,6 +648,7 @@ impl Builders {
             clicks: None,
             inputs: None,
             images: None,
+            icons: None,
         }
     }
 
@@ -634,11 +673,65 @@ impl Builders {
         unsafe { images.image(url, size) }.map(|image| image.element)
     }
 
+    /// These builders, also able to make a [`Builders::icon`].
+    pub fn with_icons(self, icons: Icons) -> Builders {
+        Builders {
+            icons: Some(icons),
+            ..self
+        }
+    }
+
+    /// The client's bundled icon at `path` (`icons/Bell.svg`), `size` pixels square, in `color`
+    /// (`0xRRGGBB`); `None` without the `Svg` builders.
+    ///
+    /// # Safety
+    /// As [`Builders::image`].
+    pub unsafe fn icon(&self, path: &'static str, size: f32, color: u32) -> Option<Child> {
+        let icons = self.icons?;
+        if icons.size > 0x1000 || icons.style_box + 8 > icons.size {
+            return None;
+        }
+        let location = (&raw const LOCATION) as usize;
+        let mut first = Box::new(SvgSlot([0; 0x1000]));
+        let mut second = Box::new(SvgSlot([0; 0x1000]));
+        let mut element = AnySlot([0; 4]);
+        let style = Style {
+            width: Some(style::Length::Px(size)),
+            height: Some(style::Length::Px(size)),
+            shrink: Some(0.0),
+            text_color: Some(style::Hsla::rgb(color, 1.0)),
+            ..Style::default()
+        };
+        // SAFETY: the caller's contract; each `Svg` is moved once, and its boxed style (set up
+        // by `svg()`) is written before it becomes an element.
+        unsafe {
+            (icons.new)(address(&mut first.0), location);
+            (icons.path)(
+                address(&mut second.0),
+                address(&mut first.0),
+                path.as_ptr(),
+                path.len(),
+            );
+            let boxed = *((address(&mut second.0) + icons.style_box) as *const usize);
+            if boxed < 0x10000 {
+                return None;
+            }
+            style::write(boxed as *mut u8, &style);
+            (icons.into_any)(address(&mut element), address(&mut second.0));
+        }
+        Some(Child::Ready(element.0))
+    }
+
     pub fn with_inputs(self, inputs: Inputs) -> Builders {
         Builders {
             inputs: Some(inputs),
             ..self
         }
+    }
+
+    /// Whether a new text field holds its value ([`Inputs::holds_value`]).
+    pub fn fields_hold_values(&self) -> bool {
+        self.inputs.is_some_and(|inputs| inputs.holds_value())
     }
 
     /// The text field `key` of `fields`, holding `value` when it is new, as a child for a
@@ -648,6 +741,7 @@ impl Builders {
     ///
     /// # Safety
     /// As [`Inputs::draw`].
+    #[allow(clippy::too_many_arguments)]
     pub unsafe fn text_input(
         &self,
         mem: &dyn Memory,
@@ -655,11 +749,13 @@ impl Builders {
         at: Draw,
         key: usize,
         value: &str,
+        placeholder: &str,
         on_change: impl FnOnce(&str),
     ) -> Option<Child> {
         let inputs = self.inputs?;
         // SAFETY: forwarded from the caller's contract.
-        unsafe { inputs.draw(mem, fields, at, key, value, on_change) }.map(Child::Ready)
+        unsafe { inputs.draw(mem, fields, at, key, value, placeholder, on_change) }
+            .map(Child::Ready)
     }
 
     /// These builders, also able to lay out and colour a [`Builders::block`]. It also needs
@@ -723,6 +819,34 @@ impl Builders {
         };
         // SAFETY: forwarded from the caller's contract.
         unsafe { self.mark(mem, out, &marking) }
+    }
+
+    /// Pushes `child` onto the children of the `Div` at `div`, which is not yet an element: it is
+    /// drawn inside that `div`, after what it already holds.
+    ///
+    /// # Safety
+    /// As [`Builders::append`], with `div` a live `Div` of the render that is running.
+    pub unsafe fn push_into(&self, div: usize, child: Child) -> Result<(), ElementError> {
+        // SAFETY: forwarded from the caller's contract; the push consumes the element made here.
+        unsafe {
+            let mut element = self.make(child)?;
+            (self.push_child)(div + CHILDREN, address(&mut element));
+        }
+        Ok(())
+    }
+
+    /// Makes the `Div` at `div` stack its children from top to bottom; `false`, leaving it as
+    /// it was, without the style functions and their layout.
+    ///
+    /// # Safety
+    /// As [`Builders::push_into`].
+    pub unsafe fn stack_children(&self, div: usize) -> bool {
+        let Some(styling) = self.styling.filter(|_| self.layout) else {
+            return false;
+        };
+        // SAFETY: forwarded from the caller's contract.
+        unsafe { styling.column(div) };
+        true
     }
 
     /// [`Builders::append`] of the lines, with the client's element struck through and the hover
@@ -1204,7 +1328,7 @@ impl Builders {
         let mut wanted = block.style;
         // The cursor also makes sure GPUI gives the `Div` a hitbox.
         wanted.pointer |= click.is_some();
-        if matches!(block.hover, Hover::Reveal { .. }) {
+        if matches!(block.hover, Hover::Reveal { .. } | Hover::Lift { .. }) {
             wanted.opacity = None;
         }
         let mut div = DivSlot([0; 0x90]);
@@ -1239,6 +1363,10 @@ impl Builders {
                 (Hover::Group(name), Some(styling)) => styling.name_group(address(&mut div), name),
                 (Hover::Reveal { group, until }, Some(styling)) => {
                     styling.reveal_on_hover(address(&mut div), group, until)
+                }
+                (Hover::Lift { group, until }, Some(styling)) => {
+                    styling.name_group(address(&mut div), group)
+                        && styling.reveal_on_hover(address(&mut div), group, until)
                 }
             };
             for child in &mut children {
@@ -1643,6 +1771,7 @@ pub(crate) mod stand_in {
         clicks: Some(CLICKS),
         inputs: Some(crate::hooks::input::stand_in::INPUTS),
         images: None,
+        icons: None,
     };
 
     /// The calls of one append onto the element `original`, checked; panics when they differ.
@@ -2413,16 +2542,17 @@ mod tests {
         let plain = Builders {
             inputs: None,
             images: None,
+            icons: None,
             ..stand_in::BUILDERS
         };
         // SAFETY: the builders are the stand-ins.
         unsafe {
             assert_eq!(
-                plain.text_input(&All, &mut fields, at, 1, "a", |_| {}),
+                plain.text_input(&All, &mut fields, at, 1, "a", "", |_| {}),
                 None
             );
             assert_eq!(
-                stand_in::BUILDERS.text_input(&All, &mut fields, at, 1, "a", |_| {}),
+                stand_in::BUILDERS.text_input(&All, &mut fields, at, 1, "a", "", |_| {}),
                 Some(Child::Ready([0x1B, 1, 0x3B, 0]))
             );
         }

@@ -14,7 +14,8 @@
 //! What can be done there: reorder, in both lists. Adding is not: a DM row for a channel the
 //! client dropped (a closed DM) is drawn empty and opens nothing, and a second rail entry for a
 //! server flickers and opens nothing (live runs 9 and 12). Decorations: a pin after the name of a
-//! pinned DM ([`dm_mark`]); the DM row holds its channel id at [`DM_ROW_CHANNEL`].
+//! pinned DM ([`dm_mark`]); the DM row's state holds its
+//! channel id ([`DM_ROW_STATE`]).
 //!
 //! A plugin counts when it was on at start ([`On`]); PinDMs' pins are read live.
 
@@ -22,9 +23,13 @@
 pub const RAIL_ITEM: usize = 0x48;
 /// The most rail items or DMs reordered; a longer list is left as it is.
 pub const MAX_ENTRIES: usize = 4096;
-/// In a `DmRowView`: the row's DM channel id (live runs 9 and 12: every value read there is one
-/// of the list's ids, but for the ids the probe itself added).
+/// Where 0.1.0.2208's `DmRowView` holds its channel id (live runs 9 and 12). Only UserVoiceShow's
+/// icon (archived) still reads it.
 pub const DM_ROW_CHANNEL: usize = 0x60;
+/// How much of a `DmRowView` is searched for a pinned channel id. Where the id sits differs
+/// between builds (`+0x60` on 0.1.0.2208, not read there by 0.1.0.2498's render), and a channel
+/// id is no other value a row holds. 0.1.0.2498's render reads the row up to here.
+pub const DM_ROW_STATE: usize = 0x1b0;
 
 /// Which list plugins were on at start.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -103,7 +108,11 @@ impl DmCache {
         if !same {
             self.input = ids.to_vec();
             self.version = version;
-            match reorder(ids) {
+            // The client indexes the slice with its own row count, so a copy of another length
+            // is never handed out.
+            let new = reorder(ids);
+            debug_assert!(new.as_ref().is_none_or(|n| n.len() == ids.len()));
+            match new.filter(|n| n.len() == ids.len()) {
                 Some(new) => self.out.push(new.into_boxed_slice()),
                 // Nothing to change: no copy is current (an empty one marks that, once), the old
                 // ones stay alive.
@@ -138,6 +147,36 @@ mod tests {
         let mut item = vec![n; RAIL_ITEM];
         item[0] = 0x10;
         item
+    }
+
+    #[test]
+    fn unpinning_with_an_empty_cache_or_list_hands_back_the_clients_own() {
+        let mut cache = DmCache::default();
+        assert_eq!(cache.answer(&[], 1, |ids| dm_order(ids, &[], BOTH)), None);
+        assert_eq!(
+            cache.answer(&[1, 2], 2, |ids| dm_order(ids, &[], BOTH)),
+            None
+        );
+        let mut fresh = DmCache::default();
+        assert_eq!(fresh.answer(&[], 0, |ids| dm_order(ids, &[], BOTH)), None);
+    }
+
+    #[test]
+    fn unpinning_hands_back_the_clients_list_and_keeps_the_old_copy_alive() {
+        let ids = [1, 2, 3];
+        let mut cache = DmCache::default();
+        let pinned = [3];
+        let old = cache
+            .answer(&ids, 1, |ids| dm_order(ids, &pinned, BOTH))
+            .unwrap()
+            .as_ptr();
+        assert_eq!(cache.answer(&ids, 2, |ids| dm_order(ids, &[], BOTH)), None);
+        assert!(
+            cache.out.iter().any(|b| b.as_ptr() == old),
+            "a caller may still be reading it"
+        );
+        let again = cache.answer(&ids, 3, |ids| dm_order(ids, &pinned, BOTH));
+        assert_eq!(again, Some(&[3, 1, 2][..]));
     }
 
     #[test]
