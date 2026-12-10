@@ -108,17 +108,19 @@ pub enum PhoeCordPage {
     Backup,
     Experiments,
     Sessions,
+    Implicit,
 }
 
 impl PhoeCordPage {
     /// In the sidebar's order.
-    pub const ALL: [PhoeCordPage; 6] = [
+    pub const ALL: [PhoeCordPage; 7] = [
         PhoeCordPage::Main,
         PhoeCordPage::Plugins,
         PhoeCordPage::Themes,
         PhoeCordPage::Backup,
         PhoeCordPage::Experiments,
         PhoeCordPage::Sessions,
+        PhoeCordPage::Implicit,
     ];
 
     /// The plugin whose page this is: listed only while it is on.
@@ -126,6 +128,7 @@ impl PhoeCordPage {
         match self {
             PhoeCordPage::Experiments => Some(crate::ui::plugin_pages::EXPERIMENTS),
             PhoeCordPage::Sessions => Some(crate::ui::plugin_pages::SESSIONS),
+            PhoeCordPage::Implicit => Some(crate::ui::plugin_pages::IMPLICIT),
             _ => None,
         }
     }
@@ -139,6 +142,7 @@ impl PhoeCordPage {
             PhoeCordPage::Backup => "phoenix-sidebar-backup",
             PhoeCordPage::Experiments => "phoenix-sidebar-experiments",
             PhoeCordPage::Sessions => "phoenix-sidebar-sessions",
+            PhoeCordPage::Implicit => "phoenix-sidebar-implicit",
         }
     }
 
@@ -151,11 +155,12 @@ impl PhoeCordPage {
             PhoeCordPage::Backup => "phoecord-sidebar-backup",
             PhoeCordPage::Experiments => "phoecord-sidebar-experiments",
             PhoeCordPage::Sessions => "phoecord-sidebar-sessions",
+            PhoeCordPage::Implicit => "phoecord-sidebar-implicit",
         }
     }
 
     /// The client page whose row lends its icon: developer, developer options, appearance, data
-    /// and privacy. No icon number is assumed.
+    /// and privacy, account, messaging permissions. No icon number is assumed.
     fn icon_of(self) -> u8 {
         match self {
             PhoeCordPage::Main => CARRIER,
@@ -164,10 +169,11 @@ impl PhoeCordPage {
             PhoeCordPage::Backup => 2,
             PhoeCordPage::Experiments => CARRIER,
             PhoeCordPage::Sessions => 1,
+            PhoeCordPage::Implicit => 3,
         }
     }
 
-    /// 1 to 6; 0 stands for no page of PhoeCord's.
+    /// 1 to 7; 0 stands for no page of PhoeCord's.
     const fn number(self) -> u8 {
         self as u8 + 1
     }
@@ -238,13 +244,13 @@ pub static SELECTION: Selection = Selection::new();
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Labels {
     pub heading: &'static str,
-    pub pages: [&'static str; 6],
+    pub pages: [&'static str; 7],
 }
 
 impl Labels {
     /// `ui` gives a key's text. `None` when a string cannot be kept ([`intern`] is full).
     pub fn new(ui: &dyn Fn(&str) -> String) -> Option<Labels> {
-        let mut pages = [""; 6];
+        let mut pages = [""; 7];
         for (slot, page) in pages.iter_mut().zip(PhoeCordPage::ALL) {
             *slot = intern(&ui(page.title_key()))?;
         }
@@ -294,7 +300,7 @@ pub struct Sidebar {
     functions: Functions,
     /// The address a client page row carries.
     row_vtable: usize,
-    wrappers: &'static [VTable; 7],
+    wrappers: &'static [VTable; 8],
     captures: CaptureLayout,
 }
 
@@ -626,14 +632,14 @@ fn calls<const PAGE: u8>() -> [usize; 3] {
     ]
 }
 
-/// PhoeCord's seven vtables, made once for the client's one: the client rows' first, then each
+/// PhoeCord's eight vtables, made once for the client's one: the client rows' first, then each
 /// page's at its number.
 fn wrappers(
     drop_in_place: usize,
     client: [usize; 3],
     size: usize,
-) -> Result<&'static [VTable; 7], SidebarError> {
-    static WRAPPERS: OnceLock<(usize, [usize; 3], usize, [VTable; 7])> = OnceLock::new();
+) -> Result<&'static [VTable; 8], SidebarError> {
+    static WRAPPERS: OnceLock<(usize, [usize; 3], usize, [VTable; 8])> = OnceLock::new();
     let (made_drop, made_for, made_size, tables) = WRAPPERS.get_or_init(|| {
         for (slot, call) in CLIENT_CALLS.iter().zip(client) {
             slot.store(call, Ordering::Release);
@@ -652,6 +658,7 @@ fn wrappers(
             table(calls::<4>()),
             table(calls::<5>()),
             table(calls::<6>()),
+            table(calls::<7>()),
         ];
         (drop_in_place, client, size, tables)
     });

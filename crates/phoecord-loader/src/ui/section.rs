@@ -94,6 +94,8 @@ pub enum SectionPage {
     Experiments,
     /// BetterSessions' window as a page.
     Sessions,
+    /// ImplicitRelationships' window as a page.
+    Implicit,
 }
 
 /// How a button looks.
