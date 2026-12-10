@@ -85,7 +85,7 @@ Every task here is independent: no task waits on another task, on another develo
 | **P.50** | FixSpotifyEmbeds | the plugin's frame script and setting (the shared frame scripts mechanism, `Manifest::frames`, is in; ruling 2026-12-08) | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ✅ merged (#399, 2026-12-09): `fix_spotify_embeds`, a frame script with `volume`; the live run on Phoenix is 2.5.1 |
 | **P.51** | HideMedia | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ✅ |
 | **P.52** | ImageFilename | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ✅ |
-| **P.53** | ImageLink | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ⏳ |
+| **P.53** | ImageLink | a live check (2.5.1): a message that is only a picture link keeps its link in Phoenix | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | 🔍 |
 | **P.54** | OpenInApp | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ✅ |
 | **P.55** | ReplaceGoogleSearch | everything | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ✅ |
 | **P.56** | UnlockedAvatarZoom | a live check (2.5.1): the slider reaching the new maximum and the crop keeping it; the signature checked against the whole `.text` of 0.1.0.2498 | pictures, GIFs, embeds, downloads, links | jinjer | 1.x | 3.2.2 | ✅ |

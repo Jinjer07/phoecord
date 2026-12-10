@@ -8,6 +8,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 - Documents and the site (FAQ and wiki, English and Russian) brought up to date with 0.9.8.
 
+### Added
+
+- P.53: ImageLink (built-in plugin `image_link`, off by default): a link to a picture stays in the message text even when it is all the message says. Phoenix decides in native code, so the embed is made not to match the link instead: the `url` of each picture or GIF embed whose link is in the text gets an empty fragment (`#`, same page), in new, edited and forwarded messages and in loaded history. The text itself is untouched. Tested on stand-ins; not run on Phoenix (2.5.1).
+
 ## [0.9.8] - 2026-12-10
 
 A night of live fixes on Discord Phoenix 0.1.0.2498, all checked on screen, and the first support for Discord's newer 2.0.x builds. PhoeCord can now keep the newest Phoenix build beside 0.1.0.2498 and start it gate-only (past the access screen, without plugins), with its own sign-in data, and repairs 0.1.0.2498's sign-in and settings if a 2.0.x build moved them. In the settings: plugin windows that close properly, Vencord's filters (Favorites, Enabled, New, …), a "Restart required" card instead of a pop-up, "Manage plugin UI elements", and Experiments and Sessions as settings pages. Plugins fixed live: the owner crown, CallTimer, PinDMs, BetterFolders, PermissionsViewer (also in a member's menu), VoiceChatUtilities, CopyEmojiMarkdown, rmcord, ShowConnections, ServerInfo, ViewIcons, FakeDeafen (an icon in the chat bar), SilentMessageToggle (an icon), Read All and /phoecord in DMs. Plugins that cannot work on Phoenix yet are archived instead of shown broken.
