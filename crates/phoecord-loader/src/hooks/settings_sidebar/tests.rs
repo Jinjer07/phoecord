@@ -115,14 +115,14 @@ fn every_page_row_gets_a_wrapper_with_the_clients_drop_size_and_align() {
         .filter(|i| i.kind() == 0)
         .map(|i| i.word(0x58) as usize)
         .collect();
-    assert_eq!(tables.len(), 9);
+    assert_eq!(tables.len(), 10);
     assert!(tables.iter().all(|t| *t != client));
-    // The three client rows share one; PhoeCord's six each have their own.
+    // The three client rows share one; PhoeCord's seven each have their own.
     assert!(tables[..3].iter().all(|t| *t == tables[0]));
     let mut own = tables[2..].to_vec();
     own.sort_unstable();
     own.dedup();
-    assert_eq!(own.len(), 7);
+    assert_eq!(own.len(), 8);
     for table in tables {
         // SAFETY: a vtable of at least six words.
         let (theirs, ours) = unsafe {
@@ -141,7 +141,7 @@ fn a_selected_page_is_highlighted_and_no_client_row_is() {
     stand_in::take();
     assert_eq!(extend(&mut list, Some(PhoeCordPage::Themes)), Ok(()));
     let selected: Vec<bool> = stand_in::take().rows.iter().map(|r| r.selected).collect();
-    assert_eq!(selected, [false, false, true, false, false, false]);
+    assert_eq!(selected, [false, false, true, false, false, false, false]);
     let client: Vec<u8> = [1, 2, 4].map(|i| list.items()[i].byte(0xa2)).to_vec();
     assert_eq!(client, [0, 0, 0]);
 }
