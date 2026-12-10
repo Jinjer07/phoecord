@@ -23,6 +23,7 @@ pub const AT_START: &[&str] = &[
     tweaks::CALL_IDLE_ID,
     tweaks::PENDING_ID,
     tweaks::ANIMATIONS_ID,
+    tweaks::ONBOARDING_ID,
     tweaks::REACTIONS_ID,
     calls::ID,
     collapse_channels::ID,
