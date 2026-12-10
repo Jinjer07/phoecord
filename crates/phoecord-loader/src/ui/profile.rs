@@ -3,7 +3,7 @@
 //! [`sections`] turns what is known about one user ([`Facts`]) into the sections and rows the
 //! enabled plugins put on the profile, as plain data. The sections are those of the v1.0 plugins
 //! that show something there: ShowConnections, UserVoiceShow, PlatformIndicators,
-//! MutualGroupDMs, ReviewDB (reading only), ViewIcons and ShowHiddenThings' moderator view (what
+//! MutualGroupDMs, ReviewDB (reading only), ViewIcons, ShowHiddenThings' moderator view and BetterActivities' activities (what
 //! they show follows Vencord's plugins of the same names, GPL-3.0-or-later, by Vendicated and
 //! contributors).
 //! PermissionsViewer's permissions are here too (task 2.4.9).
@@ -29,6 +29,7 @@ use crate::found::View;
 use crate::hooks::view_wrap::{RenderCall, ViewHook, ViewHooks};
 use crate::ui::labels;
 use phoecord_core::Val;
+use phoecord_plugins::better_activities::{Activities, Activity, shared_activities};
 use phoecord_plugins::mutual_group_dms::{Groups, shared_groups};
 use phoecord_plugins::permissions_viewer::{Permissions, shared_permissions};
 use phoecord_plugins::platform_indicators::{Presences, shared_presences};
@@ -122,6 +123,8 @@ pub struct Facts {
     pub reviews: Option<Vec<Review>>,
     /// The member's moderator view in `guild` (ShowHiddenThings); `None` outside a server.
     pub mod_view: Option<ModView>,
+    /// Every activity but the custom status (BetterActivities' `userPopout`, P.70).
+    pub activities: Vec<Activity>,
 }
 
 pub use phoecord_plugins::show_connections::Options as ConnectionOptions;
@@ -162,6 +165,7 @@ pub const PLUGINS: &[&str] = &[
     "permissions_viewer",
     "show_hidden_things",
     "global_badges",
+    "better_activities",
 ];
 
 /// A string of PhoeCord's bundle with its `{ $name }` values.
@@ -194,6 +198,12 @@ pub const KEYS: &[&str] = &[
     "phoenix-profile-mod-view",
     "phoenix-profile-mod-timeout",
     "phoenix-profile-mod-joined",
+    "phoenix-profile-activities",
+    "phoenix-activity-0",
+    "phoenix-activity-1",
+    "phoenix-activity-2",
+    "phoenix-activity-3",
+    "phoenix-activity-5",
     "phoenix-profile-mod-rejoined",
     "phoenix-profile-mod-onboarded",
     "phoenix-profile-mod-bypasses",
@@ -257,6 +267,8 @@ pub struct Models {
     pub groups: Arc<Groups>,
     /// Timeouts and moderator view fields (ShowHiddenThings, P.3).
     pub hidden: Arc<Hidden>,
+    /// Each member's activities (BetterActivities, P.70).
+    pub activities: Arc<Activities>,
 }
 
 impl Models {
@@ -271,6 +283,7 @@ impl Models {
             voice: shared_voice(),
             groups: shared_groups(),
             hidden: shared_hidden(),
+            activities: shared_activities(),
         }
     }
 
@@ -298,6 +311,7 @@ impl Models {
         facts.mod_view = facts
             .guild
             .and_then(|guild| self.hidden.mod_view(guild, user));
+        facts.activities = self.activities.profile(user);
         if !facts.connections.is_empty() {
             facts.connection_options = self.connections.options();
         }
@@ -487,6 +501,11 @@ pub fn sections(facts: &Facts, ui: Ui<'_>, enabled: &dyn Fn(&str) -> bool) -> Ve
             "show_hidden_things",
             "phoenix-profile-mod-view",
             mod_view_rows(facts.mod_view.as_ref(), ui),
+        ),
+        (
+            "better_activities",
+            "phoenix-profile-activities",
+            activity_rows(&facts.activities, ui),
         ),
         // Last: it can be long.
         (
@@ -697,6 +716,28 @@ fn mod_view_rows(view: Option<&ModView>, ui: Ui<'_>) -> Vec<Row> {
     rows
 }
 
+/// BetterActivities' profile list: "Playing X" over its details and state, one row each.
+fn activity_rows(activities: &[Activity], ui: Ui<'_>) -> Vec<Row> {
+    activities
+        .iter()
+        .map(|a| {
+            let text = match a.kind {
+                0 | 1 | 2 | 3 | 5 => ui(
+                    &format!("phoenix-activity-{}", a.kind),
+                    &[("name", &a.name)],
+                ),
+                _ => a.name.clone(),
+            };
+            let detail = [a.details.as_deref(), a.state.as_deref()]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" · ");
+            plain_row(text, (!detail.is_empty()).then_some(detail))
+        })
+        .collect()
+}
+
 fn permission_rows(facts: &Facts, ui: Ui<'_>) -> Vec<Row> {
     let owner = facts
         .owner
@@ -767,6 +808,13 @@ mod tests {
                 flags: vec![MemberFlag::DidRejoin],
                 unusual_dm_until: None,
             }),
+            activities: vec![Activity {
+                kind: 0,
+                name: "Game".into(),
+                details: Some("Ranked".into()),
+                state: Some("In a match".into()),
+                ..Activity::default()
+            }],
         }
     }
 
@@ -1090,6 +1138,7 @@ mod tests {
                 ("review_db", "phoenix-profile-reviews"),
                 ("view_icons", "phoenix-profile-pictures"),
                 ("show_hidden_things", "phoenix-profile-mod-view"),
+                ("better_activities", "phoenix-profile-activities"),
                 ("permissions_viewer", "phoenix-profile-permissions"),
             ]
         );
@@ -1138,6 +1187,11 @@ mod tests {
                     ),
                     row("phoenix-profile-mod-rejoined", None, None),
                 ],
+                vec![row(
+                    "phoenix-activity-0 name=Game",
+                    Some("Ranked · In a match"),
+                    None
+                )],
                 vec![row(
                     "phoenix-permission-view-channel bit=10",
                     Some("phoenix-profile-granted-by role=Mod"),
@@ -1324,5 +1378,43 @@ mod tests {
             assert!(!all.contains("phoenix-"), "{lang}: {all}");
             assert!(!all.contains("{$"), "{lang}: {all}");
         }
+    }
+
+    #[test]
+    fn activities_read_as_the_client_says_them_with_details_under() {
+        let rows = activity_rows(
+            &[
+                Activity {
+                    kind: 2,
+                    name: "Spotify".into(),
+                    details: Some("Song".into()),
+                    state: Some("Artist".into()),
+                    ..Activity::default()
+                },
+                Activity {
+                    kind: 0,
+                    name: "Game".into(),
+                    ..Activity::default()
+                },
+                Activity {
+                    kind: 9,
+                    name: "Odd".into(),
+                    ..Activity::default()
+                },
+            ],
+            &keys,
+        );
+        assert_eq!(
+            rows,
+            [
+                row(
+                    "phoenix-activity-2 name=Spotify",
+                    Some("Song · Artist"),
+                    None
+                ),
+                row("phoenix-activity-0 name=Game", None, None),
+                row("Odd", None, None),
+            ]
+        );
     }
 }

@@ -57,7 +57,7 @@ pub const CUSTOM: u8 = 4;
 pub const STREAMING: u8 = 1;
 
 /// One activity as kept: what the icons and the profile lines are made from.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Activity {
     pub kind: u8,
     pub name: String,
