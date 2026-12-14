@@ -607,8 +607,16 @@ pub const VIEW_TYPES: &[(&str, &str)] = &[
         "discord_desktop_chat::chat::typing::TypingIndicator",
     ),
     (
+        "video_player_render",
+        "discord_desktop_features_ui::features_ui::discord_video_player::DiscordVideoPlayer",
+    ),
+    (
         "video_view_render",
         "discord_desktop_media_viewer::video::VideoView",
+    ),
+    (
+        "voice_message_render",
+        "discord_desktop_chat::voice_messages::player::VoiceMessageView",
     ),
     (
         "window_chrome_render",

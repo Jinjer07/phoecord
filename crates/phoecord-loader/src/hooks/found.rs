@@ -599,10 +599,16 @@ pub enum View {
     /// The GIF picker's render, `(out, picker, window, cx)`, which writes the whole picker's
     /// element to `out` (`phoecord_sigs::locate::gif_picker`, P.12). Found structurally only.
     GifPicker,
+    /// `discord_desktop_chat::voice_messages::player::VoiceMessageView`, a voice message's player
+    /// in the chat (P.16; media probe v11 on Development 2.0.100825). Found structurally only.
+    VoiceMessage,
+    /// `discord_desktop_features_ui::features_ui::discord_video_player::DiscordVideoPlayer`, the
+    /// player of a video in the chat (P.83; media probe v11). Found structurally only.
+    VideoPlayer,
 }
 
 impl View {
-    pub const ALL: [View; 36] = [
+    pub const ALL: [View; 38] = [
         View::Composer,
         View::AccountPanel,
         View::MediaViewer,
@@ -639,6 +645,8 @@ impl View {
         View::MessageBody2,
         View::MessageBody3,
         View::GifPicker,
+        View::VoiceMessage,
+        View::VideoPlayer,
     ];
 
     /// The name of the signature that finds this view's render function.
@@ -680,6 +688,8 @@ impl View {
             View::MessageBody2 => "message_body_render_2",
             View::MessageBody3 => "message_body_render_3",
             View::GifPicker => "gif_picker_render",
+            View::VoiceMessage => "voice_message_render",
+            View::VideoPlayer => "video_player_render",
         }
     }
 }
@@ -2486,7 +2496,8 @@ mod view_tests {
             text_len: 0,
         };
         let (_, sigs) = set.select(&version).unwrap();
-        // The chat input's button row and the server tooltip are found structurally only (2.0.x);
+        // The chat input's button row, the server tooltip and the chat's voice and video players are
+        // found structurally only (2.0.x);
         // on 0.1.0.x the chat bar keeps its place over the whole composer. The avatar closure's twin exists only
         // where the client compiles a second copy (Linux 2.0.101321).
         for view in View::ALL.into_iter().filter(|v| {
@@ -2503,6 +2514,8 @@ mod view_tests {
                     | View::Avatar3
                     | View::Avatar4
                     | View::GifPicker
+                    | View::VoiceMessage
+                    | View::VideoPlayer
             )
         }) {
             assert!(

@@ -25,6 +25,8 @@ Polish translation, and two PhoeCord Portable fixes: a folder finds its own Phoe
 - PhoeCord Portable (and `launch` in general): when Phoenix's launcher handed over to another Discord process and exited, the launch served forever and its cleanup (CA untrust, `%LOCALAPPDATA%\DiscordPhoenix`) never ran. It now follows the Discord processes of the launched folder and stops, cleanup included, 10 s after the last one ends (other folders' Discords are ignored)
 - PhoeCord Portable: a folder with `phoenix\DiscordPhoenix\app` but no (or a new) `data` folder failed with "Discord Phoenix is not installed"; portable mode now always finds its own Phoenix, whatever `clients` says
 - RmCord's help (`rmcord-help`) did not parse in any language (a continuation line started with `*`), so it was never shown
+- VoiceDownload: a download button (⬇) on the chat's own voice message player, at its top right, on Discord 2.0.x: a click opens the voice message's file in the browser, which saves it (P.16). Not checked live on Stable yet
+- PictureInPicture: a button (⧉) on the chat's own video player, at its top right, on Discord 2.0.x: a click plays the video in PictureInPicture's small window (P.83). The client's player is not paused. Not checked live on Stable yet
 
 ## [1.0.7] - 2026-12-14
 

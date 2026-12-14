@@ -21,7 +21,7 @@ use phoecord_core::{
     Event, EventKind, Host, Manifest, MenuEntry, MenuWhen, Plugin, UiEvent, Val, Verdict,
 };
 
-const PLUGIN_ID: &str = "picture_in_picture";
+pub const PLUGIN_ID: &str = "picture_in_picture";
 /// The message menu entry.
 const MENU_PIP: &str = "picture_in_picture";
 /// Vencord's setting.

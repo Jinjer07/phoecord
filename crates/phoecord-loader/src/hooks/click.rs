@@ -419,6 +419,7 @@ mod tests {
             ),
             ("role button", crate::hooks::role_button::ROLE_KEYS),
             ("role dots", crate::hooks::role_dots::DOT_KEYS),
+            ("media buttons", crate::hooks::media_buttons::MEDIA_KEYS),
         ];
         #[cfg(feature = "dll")]
         bases.extend([
