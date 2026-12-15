@@ -61,6 +61,7 @@ pub mod gif_names;
 pub mod gif_paste;
 pub mod gif_provider_switcher;
 pub mod global_badges;
+pub mod greet_sticker_picker;
 pub mod header_marks;
 pub mod hide_composer_buttons;
 pub mod hide_media;
@@ -1193,6 +1194,21 @@ pub const I18N: &[(&str, &str, &str)] = &[
         include_str!("../i18n/pl/gif_provider_switcher.ftl"),
     ),
     (
+        "greet_sticker_picker",
+        "en",
+        include_str!("../i18n/en/greet_sticker_picker.ftl"),
+    ),
+    (
+        "greet_sticker_picker",
+        "ru",
+        include_str!("../i18n/ru/greet_sticker_picker.ftl"),
+    ),
+    (
+        "greet_sticker_picker",
+        "pl",
+        include_str!("../i18n/pl/greet_sticker_picker.ftl"),
+    ),
+    (
         "implicit_relationships",
         "en",
         include_str!("../i18n/en/implicit_relationships.ftl"),
@@ -1931,6 +1947,7 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(dearrow::Dearrow::new()),
         Box::new(fix_images_quality::FixImagesQuality::new()),
         Box::new(gif_provider_switcher::GifProviderSwitcher::new()),
+        Box::new(greet_sticker_picker::GreetStickerPicker::new()),
         Box::new(silent_typing::SilentTyping::with_on(
             silent_typing::shared_on(),
         )),

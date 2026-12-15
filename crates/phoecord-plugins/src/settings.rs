@@ -35,6 +35,7 @@ pub const KNOWN: &[&str] = &[
     "fix_images_quality",
     "follow_user",
     "gif_provider_switcher",
+    "greet_sticker_picker",
     "gif_names",
     "server_list_indicators",
     "implicit_relationships",
@@ -493,6 +494,33 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             Val::Str("tenor".into()),
             "setting-provider",
         )],
+        "greet_sticker_picker" => vec![
+            SettingSpec::choice(
+                "sticker",
+                std::iter::once("client")
+                    .chain(
+                        crate::greet_sticker_picker::STICKERS
+                            .iter()
+                            .map(|(n, _)| *n),
+                    )
+                    .map(|n| Val::Str(n.into()))
+                    .collect(),
+                Val::Str("client".into()),
+                "setting-sticker",
+            ),
+            SettingSpec::choice(
+                "greet_mode",
+                vec![Val::Str("greet".into()), Val::Str("message".into())],
+                Val::Str("greet".into()),
+                "setting-greet-mode",
+            ),
+            SettingSpec::new(
+                "multi_greet",
+                SettingKind::List,
+                Val::List(Vec::new()),
+                "setting-multi-greet",
+            ),
+        ],
         "implicit_relationships" => vec![SettingSpec::new(
             "sortByAffinity",
             SettingKind::Bool,

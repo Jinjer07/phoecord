@@ -137,6 +137,7 @@ plugin-desc-review_db = Czytaj recenzje, które ludzie zostawili użytkownikowi,
 plugin-desc-translate = Tłumacz wiadomości, a opcjonalnie wszystko, co wysyłasz
 plugin-desc-dearrow = Mniej sensacyjne tytuły i miniatury w osadzeniach YouTube (DeArrow)
 plugin-desc-fix_images_quality = Wczytuje załączone obrazy w oryginalnej jakości
+plugin-desc-greet_sticker_picker = Witaj wybraną przez siebie naklejką powitalną
 plugin-desc-gif_provider_switcher = Szukaj GIF-ów w Tenor lub Giphy zamiast Klipy
 plugin-desc-gif_names = Nazwij swoje GIF-y, aby :nazwa: w wiadomości je wysyłała
 plugin-desc-server_list_indicators = Liczba znajomych online i serwerów pod Stroną główną na liście serwerów
