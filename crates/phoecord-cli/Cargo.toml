@@ -26,6 +26,8 @@ phoecord-installer = { path = "../phoecord-installer" }
 phoecord-loader = { path = "../phoecord-loader", default-features = false, features = ["player"] }
 # The structural locators, reading exes from disk (`phoecord sigs`, 2.4.22).
 phoecord-sigs = { path = "../phoecord-sigs", features = ["file"] }
+memchr = "2"
+iced-x86 = { version = "1.21", default-features = false, features = ["decoder", "intel", "std"] }
 anyhow.workspace = true
 dirs.workspace = true
 clap = { version = "4", features = ["derive"] }
