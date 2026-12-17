@@ -320,6 +320,9 @@ enum Cmd {
         /// Disassemble only the functions holding these RVAs (hex), as v14 does.
         #[arg(long, value_name = "RVA")]
         at: Vec<String>,
+        /// Find these strings (any case) and disassemble the functions that load them (v17).
+        #[arg(long, value_name = "TEXT")]
+        find: Vec<String>,
     },
     Paths,
     Signatures {
@@ -618,7 +621,8 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
             v14,
             v15,
             at,
-        } => sticker_probe::run(&exe, &out, v14, v15, &at),
+            find,
+        } => sticker_probe::run(&exe, &out, v14, v15, &at, &find),
         Cmd::Paths => {
             for (key, p) in [
                 ("cli-paths-config", paths.config.clone()),

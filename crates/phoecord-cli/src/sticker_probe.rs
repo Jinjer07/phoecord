@@ -424,7 +424,14 @@ pub(crate) fn section(report: &mut String, title: &str) {
     let _ = writeln!(report, "\n\n######## {title}");
 }
 
-pub fn run(exe: &Path, out: &Path, v14: bool, v15: bool, at: &[String]) -> Result<()> {
+pub fn run(
+    exe: &Path,
+    out: &Path,
+    v14: bool,
+    v15: bool,
+    at: &[String],
+    find: &[String],
+) -> Result<()> {
     let at = crate::sticker_probe_v14::parse_rvas(at)?;
     let bytes = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let path = exe.display().to_string();
@@ -443,8 +450,8 @@ pub fn run(exe: &Path, out: &Path, v14: bool, v15: bool, at: &[String]) -> Resul
     if v15 {
         return crate::sticker_probe_v15::run(&ix, base, &path, bytes.len(), out);
     }
-    if v14 || !at.is_empty() {
-        return crate::sticker_probe_v14::run(&ix, base, &path, bytes.len(), out, &at);
+    if v14 || !at.is_empty() || !find.is_empty() {
+        return crate::sticker_probe_v14::run(&ix, base, &path, bytes.len(), out, &at, find);
     }
     let namer = Namer { ix: &ix, base };
     let mut done = BTreeSet::new();

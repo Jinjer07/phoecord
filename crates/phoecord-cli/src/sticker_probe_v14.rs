@@ -151,13 +151,14 @@ pub fn run(
     size: usize,
     out: &Path,
     at: &[usize],
+    find: &[String],
 ) -> Result<()> {
     let namer = Namer::new(ix, base);
     let mut done = BTreeSet::new();
     let mut report = String::new();
     let _ = writeln!(
         report,
-        "PhoeCord sticker probe v14 (P.44 StickerPaste, P.28 BetterUploadButton; RVAs from {BUILD})\nexe: {path}\nsize: {size}"
+        "PhoeCord sticker probe v14/v17 (P.44 StickerPaste, P.28 BetterUploadButton; RVAs from {BUILD})\nexe: {path}\nsize: {size}"
     );
 
     section(&mut report, "targets");
@@ -188,7 +189,14 @@ pub fn run(
     }
 
     section(&mut report, "handler strings");
-    let words: &[&str] = if at.is_empty() { WORDS } else { &[] };
+    let find: Vec<String> = find.iter().map(|w| w.to_ascii_lowercase()).collect();
+    let words: Vec<&str> = if !find.is_empty() {
+        find.iter().map(String::as_str).collect()
+    } else if at.is_empty() {
+        WORDS.to_vec()
+    } else {
+        Vec::new()
+    };
     for word in words {
         let found = loaders_of(ix, word);
         let _ = writeln!(report, "\n== \"{word}\": {} strings", found.len());
