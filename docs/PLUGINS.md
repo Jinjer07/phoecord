@@ -12,9 +12,9 @@ Visual plugins and panels are in scope, not only network ones: every 🎨 plugin
 
 | Layer | What it means | When | Count |
 |:---|:---|:---|---:|
-| 🌐 Network | Done fully in the proxy; works on today's Discord and on Phoenix | Phase 1 (stage 1.2) | 35 |
+| 🌐 Network | Done fully in the proxy; works on today's Discord and on Phoenix | Phase 1 (stage 1.2) | 36 |
 | 🌐 + 🎨 | Data part in the proxy now (or a `/phoecord` command), on-screen part with UI hooks | Phase 1 + Phase 2 | 30 |
-| 🎨 UI | Needs hooks into the client's own code | Phase 2 (from stage 2.3) | 94 |
+| 🎨 UI | Needs hooks into the client's own code | Phase 2 (from stage 2.3) | 93 |
 | 🖌️ Theme | Done by the theme engine (palette, spacing) | Phase 2 (stage 2.3) | 3 |
 | ♻️ Replaced | PhoeCord provides it natively in another form | as noted | 7 |
 | ⛔ N/A | Web-only, DevTools-only, Vencord internals or out of scope | never | 19 |
@@ -164,7 +164,7 @@ The 29 🎨 plugins picked for v1.0 (RoleColorEverywhere moved to 1.x, 3.2.3, ru
 | SpotifyCrack | Free listen-along, no auto-pause | ⛔ N/A | — | Spotify-side, out of scope |
 | SpotifyShareCommands | /track, /album, /artist commands | 🌐 Network | v1.0 | done — `/phoecord track`, `album`, `artist` |
 | StartupTimings | Startup timings in settings | ♻️ Replaced | — | PhoeCord status in its settings tab |
-| StickerPaste | Insert stickers instead of sending | 🎨 UI | 1.x | P.44 (jinjer, assigned 2026-12-15) |
+| StickerPaste | Insert stickers instead of sending | 🌐 Network | 1.x | done (P.44, built-in `sticker_paste`, off by default; owner's ruling 2026-12-17, "hold and attach"): Phoenix's sticker pick always sends at once, so the proxy holds it instead. A send with `sticker_ids` and nothing else (no text, files or poll) does not reach Discord: its stickers wait for your next message in that channel, which goes out with them added (at most three), and the client shows a notice only you see in place of the sticker message. Picking again in the channel replaces what is held. Differences: no sticker chip in the chat box, and a restart of PhoeCord drops a held sticker. Not checked live |
 | StreamerModeOnStream | Streamer mode while streaming | 🎨 UI | 1.x | ✅ (P.73): `streamer_mode_on_stream` reads your own `STREAM_CREATE` / `STREAM_DELETE` and calls `Host::set_streamer_mode`; on Phoenix the loader calls the client's own setter (`locate::streamer_mode`) at the next frame (Windows x86-64; live run in 2.5.1) |
 | SuperReactionTweaks | Super reaction limits and default | 🎨 UI | 1.x | 3.2.1 |
 | TextReplace | Replace text in your messages by rules | 🌐 Network | v1.0 | done |

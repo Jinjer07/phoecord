@@ -147,6 +147,7 @@ pub mod spotify_controls;
 pub mod spotify_share_commands;
 pub mod spotify_tweaks;
 pub mod state;
+pub mod sticker_paste;
 pub mod streamer_mode_on_stream;
 pub mod text_replace;
 pub mod translate;
@@ -1227,6 +1228,21 @@ pub const I18N: &[(&str, &str, &str)] = &[
         include_str!("../i18n/pl/greet_sticker_picker.ftl"),
     ),
     (
+        "sticker_paste",
+        "en",
+        include_str!("../i18n/en/sticker_paste.ftl"),
+    ),
+    (
+        "sticker_paste",
+        "ru",
+        include_str!("../i18n/ru/sticker_paste.ftl"),
+    ),
+    (
+        "sticker_paste",
+        "pl",
+        include_str!("../i18n/pl/sticker_paste.ftl"),
+    ),
+    (
         "implicit_relationships",
         "en",
         include_str!("../i18n/en/implicit_relationships.ftl"),
@@ -1968,6 +1984,7 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(fix_images_quality::FixImagesQuality::new()),
         Box::new(gif_provider_switcher::GifProviderSwitcher::new()),
         Box::new(greet_sticker_picker::GreetStickerPicker::new()),
+        Box::new(sticker_paste::StickerPaste::new()),
         Box::new(silent_typing::SilentTyping::with_on(
             silent_typing::shared_on(),
         )),

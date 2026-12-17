@@ -139,6 +139,7 @@ plugin-desc-translate = Переводит сообщения и, по жела�
 plugin-desc-dearrow = Спокойные заголовки и превью YouTube в сообщениях (DeArrow)
 plugin-desc-fix_images_quality = Загружает вложенные изображения в исходном качестве
 plugin-desc-greet_sticker_picker = Приветствие выбранным вами стикером
+plugin-desc-sticker_paste = Выбранный стикер уходит вместе с вашим следующим сообщением, а не отдельно
 plugin-desc-gif_provider_switcher = Поиск GIF в Tenor или Giphy вместо Klipy
 plugin-desc-gif_names = Дайте GIF имена, и :имя: в сообщении отправит их
 plugin-desc-server_list_indicators = Число друзей онлайн и серверов под значком «Главная» в списке серверов

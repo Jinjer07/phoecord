@@ -36,6 +36,7 @@ pub const KNOWN: &[&str] = &[
     "follow_user",
     "gif_provider_switcher",
     "greet_sticker_picker",
+    "sticker_paste",
     "gif_names",
     "server_list_indicators",
     "implicit_relationships",

@@ -134,6 +134,7 @@ plugin-desc-translate = Translate messages, and optionally everything you send
 plugin-desc-dearrow = Less sensational YouTube embed titles and thumbnails (DeArrow)
 plugin-desc-fix_images_quality = Load attached images at their original quality
 plugin-desc-greet_sticker_picker = Greet with the welcome sticker you choose
+plugin-desc-sticker_paste = A picked sticker goes with your next message instead of on its own
 plugin-desc-gif_provider_switcher = Search GIFs on Tenor or Giphy instead of Klipy
 plugin-desc-gif_names = Name your GIFs so :name: in a message sends them
 plugin-desc-server_list_indicators = Online friend and server counts under Home in the server list
