@@ -329,6 +329,10 @@ enum Cmd {
         /// Read these vtables (RVAs, hex) and disassemble the functions they point to (v19).
         #[arg(long, value_name = "RVA")]
         vtable: Vec<String>,
+        /// Find the data slots and code that hold these functions' addresses (RVAs, hex), and
+        /// disassemble the code that loads them or the vtables holding them (v22).
+        #[arg(long, value_name = "RVA")]
+        refs: Vec<String>,
     },
     Paths,
     Signatures {
@@ -630,7 +634,8 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
             find,
             calls,
             vtable,
-        } => sticker_probe::run(&exe, &out, v14, v15, &at, &find, calls, &vtable),
+            refs,
+        } => sticker_probe::run(&exe, &out, v14, v15, &at, &find, calls, &vtable, &refs),
         Cmd::Paths => {
             for (key, p) in [
                 ("cli-paths-config", paths.config.clone()),

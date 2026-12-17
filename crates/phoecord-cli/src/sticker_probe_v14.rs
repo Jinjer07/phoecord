@@ -178,6 +178,11 @@ pub fn parse_rvas(values: &[String]) -> Result<Vec<usize>> {
         .collect()
 }
 
+/// Data slots of one `--refs` target that are followed.
+const REFS_SLOTS: usize = 16;
+/// How far before a slot its vtable may start: entry 5.
+const REFS_BACK: usize = 5 * 8;
+
 /// v14, or with `at` (RVAs given on the command line) only those functions, the same way.
 #[allow(clippy::too_many_arguments)]
 pub fn run(
@@ -190,13 +195,14 @@ pub fn run(
     find: &[String],
     calls: usize,
     vtables: &[usize],
+    refs: &[usize],
 ) -> Result<()> {
     let namer = Namer::new(ix, base);
     let mut done = BTreeSet::new();
     let mut report = String::new();
     let _ = writeln!(
         report,
-        "PhoeCord sticker probe v14/v19 (P.44 StickerPaste, P.28 BetterUploadButton; RVAs from {BUILD})\nexe: {path}\nsize: {size}"
+        "PhoeCord sticker probe v14/v22 (P.44 StickerPaste, P.28 BetterUploadButton; RVAs from {BUILD})\nexe: {path}\nsize: {size}"
     );
 
     section(&mut report, "targets");
@@ -260,6 +266,71 @@ pub fn run(
                 let why = format!("vtable {rva:#010x} entry {i}");
                 dump(&namer, w, &why, 0, &mut done, &mut report);
                 follow_calls(&namer, w, calls, &mut done, &mut report);
+            }
+        }
+    }
+
+    if !refs.is_empty() {
+        section(&mut report, "references (--refs)");
+    }
+    for &rva in refs {
+        let addr = base + rva;
+        let slots = ix.image.pointers_to(addr);
+        let _ = writeln!(
+            report,
+            "\n== refs to {rva:#010x}: {} data slots, loaded directly by {}",
+            slots.len(),
+            ix.loads_of(addr..addr + 1)
+                .iter()
+                .map(|&(site, _)| format!("{:#010x}", namer.rva(site)))
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        let mut loaders = ix
+            .loads_of(addr..addr + 1)
+            .into_iter()
+            .map(|(site, _)| site)
+            .collect::<Vec<_>>();
+        for &slot in slots.iter().take(REFS_SLOTS) {
+            // A closure vtable holds the function at entry 3, 4 or 5 and is loaded by its start.
+            let start = slot.saturating_sub(REFS_BACK);
+            let words = ix
+                .image
+                .read(start, REFS_BACK + 8)
+                .map(|b| {
+                    b.as_chunks::<8>()
+                        .0
+                        .iter()
+                        .map(|w| format!("{:#x}", u64::from_le_bytes(*w)))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .unwrap_or_default();
+            let loads = ix.loads_of(start..slot + 1);
+            let _ = writeln!(
+                report,
+                "slot {:#010x} (words from {:#010x}: {words}); loaded: {}",
+                namer.rva(slot),
+                namer.rva(start),
+                loads
+                    .iter()
+                    .map(|&(site, at)| format!(
+                        "{:#010x} loads {:#010x}",
+                        namer.rva(site),
+                        namer.rva(at)
+                    ))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            loaders.extend(loads.into_iter().map(|(site, _)| site));
+        }
+        loaders.sort_unstable();
+        loaders.dedup();
+        for site in loaders {
+            if let Some(func) = ix.function(site) {
+                let why = format!("references {rva:#010x} at {:#010x}", namer.rva(site));
+                dump(&namer, func.start, &why, 0, &mut done, &mut report);
+                follow_calls(&namer, func.start, calls, &mut done, &mut report);
             }
         }
     }

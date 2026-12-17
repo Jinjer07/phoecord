@@ -434,9 +434,11 @@ pub fn run(
     find: &[String],
     calls: usize,
     vtables: &[String],
+    refs: &[String],
 ) -> Result<()> {
     let at = crate::sticker_probe_v14::parse_rvas(at)?;
     let vtables = crate::sticker_probe_v14::parse_rvas(vtables)?;
+    let refs = crate::sticker_probe_v14::parse_rvas(refs)?;
     let bytes = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let path = exe.display().to_string();
     let parsed = BinaryFile::parse(&path, &bytes).map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -454,7 +456,7 @@ pub fn run(
     if v15 {
         return crate::sticker_probe_v15::run(&ix, base, &path, bytes.len(), out);
     }
-    if v14 || !at.is_empty() || !find.is_empty() || !vtables.is_empty() {
+    if v14 || !at.is_empty() || !find.is_empty() || !vtables.is_empty() || !refs.is_empty() {
         return crate::sticker_probe_v14::run(
             &ix,
             base,
@@ -465,6 +467,7 @@ pub fn run(
             find,
             calls,
             &vtables,
+            &refs,
         );
     }
     let namer = Namer { ix: &ix, base };
