@@ -132,7 +132,26 @@ fn dump(
     }
 }
 
-pub fn run(ix: &Index<'_>, base: usize, path: &str, size: usize, out: &Path) -> Result<()> {
+/// Parses `--at` values: RVAs in hex (`0x` optional).
+pub fn parse_rvas(values: &[String]) -> Result<Vec<usize>> {
+    values
+        .iter()
+        .map(|v| {
+            let hex = v.trim().trim_start_matches("0x").trim_start_matches("0X");
+            usize::from_str_radix(hex, 16).with_context(|| format!("not a hex RVA: {v}"))
+        })
+        .collect()
+}
+
+/// v14, or with `at` (RVAs given on the command line) only those functions, the same way.
+pub fn run(
+    ix: &Index<'_>,
+    base: usize,
+    path: &str,
+    size: usize,
+    out: &Path,
+    at: &[usize],
+) -> Result<()> {
     let namer = Namer::new(ix, base);
     let mut done = BTreeSet::new();
     let mut report = String::new();
@@ -142,7 +161,12 @@ pub fn run(ix: &Index<'_>, base: usize, path: &str, size: usize, out: &Path) -> 
     );
 
     section(&mut report, "targets");
-    for &(rva, why) in TARGETS {
+    let asked = at
+        .iter()
+        .map(|&rva| (rva, "asked for (--at)"))
+        .collect::<Vec<_>>();
+    let targets: &[(usize, &str)] = if at.is_empty() { TARGETS } else { &asked };
+    for &(rva, why) in targets {
         let addr = base + rva;
         match ix.function(addr) {
             Some(func) => {
@@ -164,7 +188,8 @@ pub fn run(ix: &Index<'_>, base: usize, path: &str, size: usize, out: &Path) -> 
     }
 
     section(&mut report, "handler strings");
-    for word in WORDS {
+    let words: &[&str] = if at.is_empty() { WORDS } else { &[] };
+    for word in words {
         let found = loaders_of(ix, word);
         let _ = writeln!(report, "\n== \"{word}\": {} strings", found.len());
         for (text, funcs) in &found {
@@ -200,6 +225,13 @@ pub fn run(ix: &Index<'_>, base: usize, path: &str, size: usize, out: &Path) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rvas_parse_with_or_without_0x() {
+        let rvas = parse_rvas(&["0x07263af1".to_owned(), "7264017".to_owned()]).unwrap();
+        assert_eq!(rvas, vec![0x0726_3af1, 0x0726_4017]);
+        assert!(parse_rvas(&["zz".to_owned()]).is_err());
+    }
 
     #[test]
     fn targets_and_words_are_set() {

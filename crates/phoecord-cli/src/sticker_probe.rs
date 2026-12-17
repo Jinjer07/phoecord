@@ -135,7 +135,7 @@ pub const OTHER_WORDS: &[&str] = &[
 const MAX_DISASM: usize = 260;
 /// Of those, the most spent on renders and their closures.
 const MAX_VIEW_DISASM: usize = 150;
-const MAX_INSNS: usize = 2000;
+const MAX_INSNS: usize = 6000;
 const MAX_CLOSURES: usize = 40;
 const MAX_ROWS: usize = 40;
 const MAX_TYPES: usize = 2000;
@@ -424,7 +424,8 @@ pub(crate) fn section(report: &mut String, title: &str) {
     let _ = writeln!(report, "\n\n######## {title}");
 }
 
-pub fn run(exe: &Path, out: &Path, v14: bool, v15: bool) -> Result<()> {
+pub fn run(exe: &Path, out: &Path, v14: bool, v15: bool, at: &[String]) -> Result<()> {
+    let at = crate::sticker_probe_v14::parse_rvas(at)?;
     let bytes = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let path = exe.display().to_string();
     let parsed = BinaryFile::parse(&path, &bytes).map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -442,8 +443,8 @@ pub fn run(exe: &Path, out: &Path, v14: bool, v15: bool) -> Result<()> {
     if v15 {
         return crate::sticker_probe_v15::run(&ix, base, &path, bytes.len(), out);
     }
-    if v14 {
-        return crate::sticker_probe_v14::run(&ix, base, &path, bytes.len(), out);
+    if v14 || !at.is_empty() {
+        return crate::sticker_probe_v14::run(&ix, base, &path, bytes.len(), out, &at);
     }
     let namer = Namer { ix: &ix, base };
     let mut done = BTreeSet::new();

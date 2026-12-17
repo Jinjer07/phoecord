@@ -317,6 +317,9 @@ enum Cmd {
         /// Run v15 instead: where the composer's "+" button opens its menu (P.28).
         #[arg(long)]
         v15: bool,
+        /// Disassemble only the functions holding these RVAs (hex), as v14 does.
+        #[arg(long, value_name = "RVA")]
+        at: Vec<String>,
     },
     Paths,
     Signatures {
@@ -609,7 +612,13 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
             no_addresses,
         } => check::run(&exe, &signatures, !no_addresses, l10n),
         Cmd::Sigs { exe, no_addresses } => sigs::run(&exe, !no_addresses, l10n),
-        Cmd::ProbeSticker { exe, out, v14, v15 } => sticker_probe::run(&exe, &out, v14, v15),
+        Cmd::ProbeSticker {
+            exe,
+            out,
+            v14,
+            v15,
+            at,
+        } => sticker_probe::run(&exe, &out, v14, v15, &at),
         Cmd::Paths => {
             for (key, p) in [
                 ("cli-paths-config", paths.config.clone()),
