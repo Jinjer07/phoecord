@@ -147,7 +147,7 @@ const CONTEXT: usize = 96;
 
 /// Names an address for the report: a panic location's `file:line`, or a short string.
 pub(crate) struct Namer<'a, 'ix> {
-    ix: &'a Index<'ix>,
+    pub(crate) ix: &'a Index<'ix>,
     base: usize,
 }
 
@@ -424,7 +424,7 @@ pub(crate) fn section(report: &mut String, title: &str) {
     let _ = writeln!(report, "\n\n######## {title}");
 }
 
-pub fn run(exe: &Path, out: &Path, v14: bool) -> Result<()> {
+pub fn run(exe: &Path, out: &Path, v14: bool, v15: bool) -> Result<()> {
     let bytes = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let path = exe.display().to_string();
     let parsed = BinaryFile::parse(&path, &bytes).map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -439,6 +439,9 @@ pub fn run(exe: &Path, out: &Path, v14: bool) -> Result<()> {
     };
     eprintln!("indexing {path} (takes a while)...");
     let ix = Index::new(image, isa);
+    if v15 {
+        return crate::sticker_probe_v15::run(&ix, base, &path, bytes.len(), out);
+    }
     if v14 {
         return crate::sticker_probe_v14::run(&ix, base, &path, bytes.len(), out);
     }
