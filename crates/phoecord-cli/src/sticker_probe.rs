@@ -146,13 +146,19 @@ const MAX_CALLERS: usize = 12;
 const CONTEXT: usize = 96;
 
 /// Names an address for the report: a panic location's `file:line`, or a short string.
-struct Namer<'a, 'ix> {
+pub(crate) struct Namer<'a, 'ix> {
     ix: &'a Index<'ix>,
     base: usize,
 }
 
+impl<'a, 'ix> Namer<'a, 'ix> {
+    pub(crate) fn new(ix: &'a Index<'ix>, base: usize) -> Self {
+        Self { ix, base }
+    }
+}
+
 impl Namer<'_, '_> {
-    fn rva(&self, addr: usize) -> usize {
+    pub(crate) fn rva(&self, addr: usize) -> usize {
         addr.wrapping_sub(self.base)
     }
 
@@ -192,7 +198,7 @@ impl Namer<'_, '_> {
     }
 
     /// The panic locations a function loads, `file:line`, in order, deduplicated.
-    fn lines_of(&self, start: usize) -> Vec<String> {
+    pub(crate) fn lines_of(&self, start: usize) -> Vec<String> {
         let Some(func) = self.ix.function(start) else {
             return Vec::new();
         };
@@ -205,7 +211,7 @@ impl Namer<'_, '_> {
     }
 
     /// A callee: its RVA and the first panic location it loads.
-    fn callee(&self, target: usize) -> String {
+    pub(crate) fn callee(&self, target: usize) -> String {
         match self.lines_of(target).first() {
             Some(line) => format!("{:#010x} ({line})", self.rva(target)),
             None => format!("{:#010x}", self.rva(target)),
@@ -228,7 +234,7 @@ impl Namer<'_, '_> {
     }
 
     /// The strings a function loads.
-    fn strings_of(&self, start: usize) -> BTreeSet<String> {
+    pub(crate) fn strings_of(&self, start: usize) -> BTreeSet<String> {
         self.ix.function(start).map_or_else(BTreeSet::new, |func| {
             func.loads()
                 .into_iter()
@@ -239,7 +245,7 @@ impl Namer<'_, '_> {
     }
 
     /// The functions that call `start`.
-    fn callers(&self, start: usize) -> Vec<usize> {
+    pub(crate) fn callers(&self, start: usize) -> Vec<usize> {
         let mut out = self
             .ix
             .funcs(self.ix.call_sites(start))
@@ -253,7 +259,7 @@ impl Namer<'_, '_> {
 }
 
 /// Disassembles `start`, naming calls, jumps out and loads; returns the closures it loads.
-fn disasm(namer: &Namer<'_, '_>, start: usize, out: &mut String) -> Vec<usize> {
+pub(crate) fn disasm(namer: &Namer<'_, '_>, start: usize, out: &mut String) -> Vec<usize> {
     let mut closures = Vec::new();
     let Some(func) = namer.ix.function(start) else {
         let _ = writeln!(out, "  (no function at {:#010x})", namer.rva(start));
@@ -336,7 +342,7 @@ pub fn context_at(bytes: &[u8], at: usize) -> String {
 }
 
 /// The functions that load a string holding `word` (lowercase), by the string's text.
-fn loaders_of(ix: &Index<'_>, word: &str) -> BTreeMap<String, BTreeSet<usize>> {
+pub(crate) fn loaders_of(ix: &Index<'_>, word: &str) -> BTreeMap<String, BTreeSet<usize>> {
     let mut found: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
     for seg in ix.image.segments.iter().filter(|s| !s.executable) {
         let lower = seg.bytes.to_ascii_lowercase();
@@ -414,11 +420,11 @@ pub fn view_like(path: &str) -> bool {
         && last.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
-fn section(report: &mut String, title: &str) {
+pub(crate) fn section(report: &mut String, title: &str) {
     let _ = writeln!(report, "\n\n######## {title}");
 }
 
-pub fn run(exe: &Path, out: &Path) -> Result<()> {
+pub fn run(exe: &Path, out: &Path, v14: bool) -> Result<()> {
     let bytes = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let path = exe.display().to_string();
     let parsed = BinaryFile::parse(&path, &bytes).map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -433,6 +439,9 @@ pub fn run(exe: &Path, out: &Path) -> Result<()> {
     };
     eprintln!("indexing {path} (takes a while)...");
     let ix = Index::new(image, isa);
+    if v14 {
+        return crate::sticker_probe_v14::run(&ix, base, &path, bytes.len(), out);
+    }
     let namer = Namer { ix: &ix, base };
     let mut done = BTreeSet::new();
     let mut report = String::new();

@@ -19,6 +19,7 @@ mod signatures;
 mod sigs;
 /// RE probe v13 for P.44 and P.28 (not for commit).
 mod sticker_probe;
+mod sticker_probe_v14;
 mod theme;
 mod timing;
 mod upgrade;
@@ -309,6 +310,9 @@ enum Cmd {
         exe: std::path::PathBuf,
         #[arg(long, value_name = "FILE", default_value = "sticker-probe-v13.txt")]
         out: std::path::PathBuf,
+        /// Run v14 instead: the functions v13 pointed at, disassembled.
+        #[arg(long)]
+        v14: bool,
     },
     Paths,
     Signatures {
@@ -601,7 +605,7 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
             no_addresses,
         } => check::run(&exe, &signatures, !no_addresses, l10n),
         Cmd::Sigs { exe, no_addresses } => sigs::run(&exe, !no_addresses, l10n),
-        Cmd::ProbeSticker { exe, out } => sticker_probe::run(&exe, &out),
+        Cmd::ProbeSticker { exe, out, v14 } => sticker_probe::run(&exe, &out, v14),
         Cmd::Paths => {
             for (key, p) in [
                 ("cli-paths-config", paths.config.clone()),

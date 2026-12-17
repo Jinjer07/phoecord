@@ -1,0 +1,209 @@
+//! RE probe v14 for P.44 StickerPaste and P.28 BetterUploadButton (`phoecord-recon`
+//! `probes/p44-sticker-paste/`; not for commit).
+//!
+//! v13 (Stable 2.0.101652) found the two places but listed them only one level deep:
+//!
+//! - **P.44**: the sticker pick, in `pane_pickers.rs` near line 1470 (`0x0725273b`), calls
+//!   `0x06fd961b`, which spawns `PanePickers::chat_send_sticker_now`. Is there a branch to the
+//!   composer (`composer_stage`) beside it, as in the web client?
+//! - **P.28**: the attach button's menu is built by `0x072624f2` (`pane_attach_menu.rs`), called
+//!   at `0x072920b0`; its "Upload a File" item takes its handler from `0x06f9277d`. What does the
+//!   button's click run, and what does "Upload a File" run (`nav::UploadFile`, `chat_run_upload`)?
+//!
+//! `phoecord probe-sticker <exe> --v14 [--out FILE]` disassembles the functions holding those
+//! addresses, the closures they load (two levels), and the functions loading the named handlers'
+//! strings; with each, its callers two levels up. Addresses are for Stable 2.0.101652: on another
+//! build the RVAs are wrong, and the strings section is what still holds.
+
+use crate::sticker_probe::{Namer, disasm, loaders_of, section};
+use anyhow::{Context, Result};
+use phoecord_sigs::index::Index;
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::path::Path;
+
+/// The build the RVAs are from.
+pub const BUILD: &str = "Stable 2.0.101652";
+
+/// Addresses (RVAs on [`BUILD`]) whose functions are disassembled, with what each one is.
+pub const TARGETS: &[(usize, &str)] = &[
+    (
+        0x0725_273b,
+        "P.44: the sticker pick (pane_pickers.rs:1470), calls 0x06fd961b",
+    ),
+    (
+        0x06fd_961b,
+        "P.44: spawns PanePickers::chat_send_sticker_now",
+    ),
+    (
+        0x06e5_f4b6,
+        "P.44: the chat_send_sticker_now closure's start (seen in v13)",
+    ),
+    (
+        0x0729_20b0,
+        "P.28: the call of the attach menu builder 0x072624f2",
+    ),
+    (
+        0x0726_24f2,
+        "P.28: the attach menu builder (pane_attach_menu.rs)",
+    ),
+    (0x06f9_277d, "P.28: the \"Upload a File\" item's handler"),
+    (
+        0x06f9_21b5,
+        "P.28: the \"Upload your message as a file\" item's handler, to compare",
+    ),
+];
+
+/// Strings whose loaders are disassembled (lowercase, matched case-insensitively).
+pub const WORDS: &[&str] = &[
+    "chat_send_sticker_now",
+    "composer_stage",
+    "composer_submit",
+    "chat_run_upload",
+    "nav::uploadfile",
+    "pane_upload",
+    "pane_pickers",
+    "sticker_command",
+];
+
+/// Limits: functions disassembled, closures followed per function, callers per level.
+const MAX_DISASM: usize = 120;
+const MAX_CLOSURES: usize = 16;
+const MAX_CALLERS: usize = 8;
+
+/// The callers of `start` two levels up, one line per level.
+fn callers_up(namer: &Namer<'_, '_>, start: usize, report: &mut String) -> Vec<usize> {
+    let first = namer.callers(start);
+    let _ = writeln!(
+        report,
+        "  callers: {}",
+        first
+            .iter()
+            .take(MAX_CALLERS)
+            .map(|c| namer.callee(*c))
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+    for &c in first.iter().take(MAX_CALLERS) {
+        let _ = writeln!(
+            report,
+            "    callers of {:#010x}: {}",
+            namer.rva(c),
+            namer
+                .callers(c)
+                .iter()
+                .take(MAX_CALLERS)
+                .map(|cc| namer.callee(*cc))
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+    }
+    first
+}
+
+/// Disassembles the function at `start` once, with its callers, then the closures it loads, two
+/// levels deep.
+fn dump(
+    namer: &Namer<'_, '_>,
+    start: usize,
+    why: &str,
+    depth: usize,
+    done: &mut BTreeSet<usize>,
+    report: &mut String,
+) {
+    if done.len() >= MAX_DISASM || !done.insert(start) {
+        return;
+    }
+    let _ = writeln!(
+        report,
+        "\n{}fn {:#010x} ({why}) lines {:?} strings {:?}",
+        "#".repeat(depth + 1),
+        namer.rva(start),
+        namer.lines_of(start),
+        namer.strings_of(start)
+    );
+    callers_up(namer, start, report);
+    let closures = disasm(namer, start, report);
+    if depth < 2 {
+        for c in closures.into_iter().take(MAX_CLOSURES) {
+            let why = format!("closure loaded by {:#010x}", namer.rva(start));
+            dump(namer, c, &why, depth + 1, done, report);
+        }
+    }
+}
+
+pub fn run(ix: &Index<'_>, base: usize, path: &str, size: usize, out: &Path) -> Result<()> {
+    let namer = Namer::new(ix, base);
+    let mut done = BTreeSet::new();
+    let mut report = String::new();
+    let _ = writeln!(
+        report,
+        "PhoeCord sticker probe v14 (P.44 StickerPaste, P.28 BetterUploadButton; RVAs from {BUILD})\nexe: {path}\nsize: {size}"
+    );
+
+    section(&mut report, "targets");
+    for &(rva, why) in TARGETS {
+        let addr = base + rva;
+        match ix.function(addr) {
+            Some(func) => {
+                let _ = writeln!(
+                    report,
+                    "\n== {rva:#010x}: {why}: in fn {:#010x} (+{:#x})",
+                    namer.rva(func.start),
+                    addr - func.start
+                );
+                dump(&namer, func.start, why, 0, &mut done, &mut report);
+            }
+            None => {
+                let _ = writeln!(
+                    report,
+                    "\n== {rva:#010x}: {why}: no function (another build?)"
+                );
+            }
+        }
+    }
+
+    section(&mut report, "handler strings");
+    for word in WORDS {
+        let found = loaders_of(ix, word);
+        let _ = writeln!(report, "\n== \"{word}\": {} strings", found.len());
+        for (text, funcs) in &found {
+            let _ = writeln!(
+                report,
+                "{text:?}\n    loaded by {}",
+                funcs
+                    .iter()
+                    .map(|f| namer.callee(*f))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            );
+            for &func in funcs {
+                let why = format!("loads {word:?}");
+                dump(&namer, func, &why, 1, &mut done, &mut report);
+                for caller in namer.callers(func).into_iter().take(2) {
+                    let why = format!("calls {:#010x}", namer.rva(func));
+                    dump(&namer, caller, &why, 1, &mut done, &mut report);
+                }
+            }
+        }
+    }
+
+    std::fs::write(out, &report).with_context(|| format!("writing {}", out.display()))?;
+    println!(
+        "sticker probe v14: {} functions disassembled, report written to {}",
+        done.len(),
+        out.display()
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn targets_and_words_are_set() {
+        assert!(TARGETS.iter().any(|(rva, _)| *rva == 0x0725_273b));
+        assert!(WORDS.iter().all(|w| w.to_ascii_lowercase() == *w));
+    }
+}
