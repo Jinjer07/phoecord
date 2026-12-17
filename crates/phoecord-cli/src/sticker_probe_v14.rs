@@ -132,6 +132,9 @@ fn dump(
     }
 }
 
+/// Words read from each `--vtable` (drop, size, align, then the methods).
+const VTABLE_WORDS: usize = 8;
+
 /// The most call sites a callee may have and still be followed by `--calls`: more is a shared
 /// helper (drop, alloc, memcpy, formatting).
 const MAX_CALLEE_SITES: usize = 40;
@@ -186,13 +189,14 @@ pub fn run(
     at: &[usize],
     find: &[String],
     calls: usize,
+    vtables: &[usize],
 ) -> Result<()> {
     let namer = Namer::new(ix, base);
     let mut done = BTreeSet::new();
     let mut report = String::new();
     let _ = writeln!(
         report,
-        "PhoeCord sticker probe v14/v18 (P.44 StickerPaste, P.28 BetterUploadButton; RVAs from {BUILD})\nexe: {path}\nsize: {size}"
+        "PhoeCord sticker probe v14/v19 (P.44 StickerPaste, P.28 BetterUploadButton; RVAs from {BUILD})\nexe: {path}\nsize: {size}"
     );
 
     section(&mut report, "targets");
@@ -219,6 +223,43 @@ pub fn run(
                     report,
                     "\n== {rva:#010x}: {why}: no function (another build?)"
                 );
+            }
+        }
+    }
+
+    if !vtables.is_empty() {
+        section(&mut report, "vtables (--vtable)");
+    }
+    for &rva in vtables {
+        let addr = base + rva;
+        let words = ix
+            .image
+            .read(addr, VTABLE_WORDS * 8)
+            .map(|b| {
+                b.as_chunks::<8>()
+                    .0
+                    .iter()
+                    .map(|w| u64::from_le_bytes(*w) as usize)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let _ = writeln!(
+            report,
+            "\n== vtable {rva:#010x}: {}",
+            words
+                .iter()
+                .map(|&w| match w.checked_sub(base) {
+                    Some(r) if ix.function(w).is_some() => format!("{r:#010x}"),
+                    _ => format!("{w:#x}"),
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        for (i, &w) in words.iter().enumerate() {
+            if ix.function(w).is_some_and(|f| f.start == w) {
+                let why = format!("vtable {rva:#010x} entry {i}");
+                dump(&namer, w, &why, 0, &mut done, &mut report);
+                follow_calls(&namer, w, calls, &mut done, &mut report);
             }
         }
     }

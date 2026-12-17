@@ -326,6 +326,9 @@ enum Cmd {
         /// With `--at`, also disassemble the direct callees this many levels deep (v18).
         #[arg(long, value_name = "LEVELS", default_value_t = 0)]
         calls: usize,
+        /// Read these vtables (RVAs, hex) and disassemble the functions they point to (v19).
+        #[arg(long, value_name = "RVA")]
+        vtable: Vec<String>,
     },
     Paths,
     Signatures {
@@ -626,7 +629,8 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
             at,
             find,
             calls,
-        } => sticker_probe::run(&exe, &out, v14, v15, &at, &find, calls),
+            vtable,
+        } => sticker_probe::run(&exe, &out, v14, v15, &at, &find, calls, &vtable),
         Cmd::Paths => {
             for (key, p) in [
                 ("cli-paths-config", paths.config.clone()),

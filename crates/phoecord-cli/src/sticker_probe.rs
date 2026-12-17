@@ -424,6 +424,7 @@ pub(crate) fn section(report: &mut String, title: &str) {
     let _ = writeln!(report, "\n\n######## {title}");
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     exe: &Path,
     out: &Path,
@@ -432,8 +433,10 @@ pub fn run(
     at: &[String],
     find: &[String],
     calls: usize,
+    vtables: &[String],
 ) -> Result<()> {
     let at = crate::sticker_probe_v14::parse_rvas(at)?;
+    let vtables = crate::sticker_probe_v14::parse_rvas(vtables)?;
     let bytes = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let path = exe.display().to_string();
     let parsed = BinaryFile::parse(&path, &bytes).map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -451,8 +454,18 @@ pub fn run(
     if v15 {
         return crate::sticker_probe_v15::run(&ix, base, &path, bytes.len(), out);
     }
-    if v14 || !at.is_empty() || !find.is_empty() {
-        return crate::sticker_probe_v14::run(&ix, base, &path, bytes.len(), out, &at, find, calls);
+    if v14 || !at.is_empty() || !find.is_empty() || !vtables.is_empty() {
+        return crate::sticker_probe_v14::run(
+            &ix,
+            base,
+            &path,
+            bytes.len(),
+            out,
+            &at,
+            find,
+            calls,
+            &vtables,
+        );
     }
     let namer = Namer { ix: &ix, base };
     let mut done = BTreeSet::new();
