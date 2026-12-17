@@ -431,6 +431,7 @@ pub fn run(
     v15: bool,
     at: &[String],
     find: &[String],
+    calls: usize,
 ) -> Result<()> {
     let at = crate::sticker_probe_v14::parse_rvas(at)?;
     let bytes = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
@@ -451,7 +452,7 @@ pub fn run(
         return crate::sticker_probe_v15::run(&ix, base, &path, bytes.len(), out);
     }
     if v14 || !at.is_empty() || !find.is_empty() {
-        return crate::sticker_probe_v14::run(&ix, base, &path, bytes.len(), out, &at, find);
+        return crate::sticker_probe_v14::run(&ix, base, &path, bytes.len(), out, &at, find, calls);
     }
     let namer = Namer { ix: &ix, base };
     let mut done = BTreeSet::new();

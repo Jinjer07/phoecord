@@ -67,7 +67,7 @@ pub const WORDS: &[&str] = &[
 ];
 
 /// Limits: functions disassembled, closures followed per function, callers per level.
-const MAX_DISASM: usize = 120;
+const MAX_DISASM: usize = 200;
 const MAX_CLOSURES: usize = 16;
 const MAX_CALLERS: usize = 8;
 
@@ -132,6 +132,38 @@ fn dump(
     }
 }
 
+/// The most call sites a callee may have and still be followed by `--calls`: more is a shared
+/// helper (drop, alloc, memcpy, formatting).
+const MAX_CALLEE_SITES: usize = 40;
+
+/// Disassembles the direct callees of `start`, `levels` deep (v18 `--calls`), skipping shared
+/// helpers.
+fn follow_calls(
+    namer: &Namer<'_, '_>,
+    start: usize,
+    levels: usize,
+    done: &mut BTreeSet<usize>,
+    report: &mut String,
+) {
+    if levels == 0 {
+        return;
+    }
+    let Some(func) = namer.ix.function(start) else {
+        return;
+    };
+    let mut callees: Vec<usize> = func.calls();
+    callees.sort_unstable();
+    callees.dedup();
+    for c in callees {
+        if done.contains(&c) || namer.ix.call_sites(c).len() > MAX_CALLEE_SITES {
+            continue;
+        }
+        let why = format!("called by {:#010x}", namer.rva(start));
+        dump(namer, c, &why, 1, done, report);
+        follow_calls(namer, c, levels - 1, done, report);
+    }
+}
+
 /// Parses `--at` values: RVAs in hex (`0x` optional).
 pub fn parse_rvas(values: &[String]) -> Result<Vec<usize>> {
     values
@@ -144,6 +176,7 @@ pub fn parse_rvas(values: &[String]) -> Result<Vec<usize>> {
 }
 
 /// v14, or with `at` (RVAs given on the command line) only those functions, the same way.
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     ix: &Index<'_>,
     base: usize,
@@ -152,13 +185,14 @@ pub fn run(
     out: &Path,
     at: &[usize],
     find: &[String],
+    calls: usize,
 ) -> Result<()> {
     let namer = Namer::new(ix, base);
     let mut done = BTreeSet::new();
     let mut report = String::new();
     let _ = writeln!(
         report,
-        "PhoeCord sticker probe v14/v17 (P.44 StickerPaste, P.28 BetterUploadButton; RVAs from {BUILD})\nexe: {path}\nsize: {size}"
+        "PhoeCord sticker probe v14/v18 (P.44 StickerPaste, P.28 BetterUploadButton; RVAs from {BUILD})\nexe: {path}\nsize: {size}"
     );
 
     section(&mut report, "targets");
@@ -178,6 +212,7 @@ pub fn run(
                     addr - func.start
                 );
                 dump(&namer, func.start, why, 0, &mut done, &mut report);
+                follow_calls(&namer, func.start, calls, &mut done, &mut report);
             }
             None => {
                 let _ = writeln!(

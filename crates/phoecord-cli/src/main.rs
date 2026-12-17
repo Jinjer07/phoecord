@@ -323,6 +323,9 @@ enum Cmd {
         /// Find these strings (any case) and disassemble the functions that load them (v17).
         #[arg(long, value_name = "TEXT")]
         find: Vec<String>,
+        /// With `--at`, also disassemble the direct callees this many levels deep (v18).
+        #[arg(long, value_name = "LEVELS", default_value_t = 0)]
+        calls: usize,
     },
     Paths,
     Signatures {
@@ -622,7 +625,8 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
             v15,
             at,
             find,
-        } => sticker_probe::run(&exe, &out, v14, v15, &at, &find),
+            calls,
+        } => sticker_probe::run(&exe, &out, v14, v15, &at, &find, calls),
         Cmd::Paths => {
             for (key, p) in [
                 ("cli-paths-config", paths.config.clone()),
