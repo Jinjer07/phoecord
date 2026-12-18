@@ -22,6 +22,7 @@ mod sticker_probe;
 mod sticker_probe_v14;
 mod sticker_probe_v15;
 mod sticker_probe_v26;
+mod sticker_probe_v27;
 mod theme;
 mod timing;
 mod upgrade;
@@ -321,6 +322,9 @@ enum Cmd {
         /// Run v26 instead: voice user rows (P.97) and the message hover bar (P.96).
         #[arg(long)]
         v26: bool,
+        /// Run v27 instead: the loading screen's line (P.78).
+        #[arg(long)]
+        v27: bool,
         /// Disassemble only the functions holding these RVAs (hex), as v14 does.
         #[arg(long, value_name = "RVA")]
         at: Vec<String>,
@@ -635,12 +639,15 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
             v14,
             v15,
             v26,
+            v27,
             at,
             find,
             calls,
             vtable,
             refs,
-        } => sticker_probe::run(&exe, &out, v14, v15, v26, &at, &find, calls, &vtable, &refs),
+        } => sticker_probe::run(
+            &exe, &out, v14, v15, v26, v27, &at, &find, calls, &vtable, &refs,
+        ),
         Cmd::Paths => {
             for (key, p) in [
                 ("cli-paths-config", paths.config.clone()),

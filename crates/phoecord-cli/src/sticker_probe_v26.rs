@@ -50,7 +50,12 @@ pub fn token_at(offset: isize) -> Option<&'static str> {
 }
 
 /// One function's facts: arity, callees with caller counts, palette loads, then disassembly.
-fn facts(namer: &Namer<'_, '_>, start: usize, theme: Option<usize>, report: &mut String) {
+pub(crate) fn facts(
+    namer: &Namer<'_, '_>,
+    start: usize,
+    theme: Option<usize>,
+    report: &mut String,
+) {
     let ix = namer.ix;
     let Ok(func) = ix.func(start) else {
         let _ = writeln!(report, "  (not a function start)");

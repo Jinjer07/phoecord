@@ -431,6 +431,7 @@ pub fn run(
     v14: bool,
     v15: bool,
     v26: bool,
+    v27: bool,
     at: &[String],
     find: &[String],
     calls: usize,
@@ -454,6 +455,9 @@ pub fn run(
     };
     eprintln!("indexing {path} (takes a while)...");
     let ix = Index::new(image, isa);
+    if v27 {
+        return crate::sticker_probe_v27::run(&ix, base, &path, bytes.len(), out);
+    }
     if v26 {
         return crate::sticker_probe_v26::run(&ix, base, &path, bytes.len(), out);
     }
