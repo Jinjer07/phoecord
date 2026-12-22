@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Added
+
+- RoleColorEverywhere `voiceUsers` (P.97, Windows x64, restart needed) in Discord's new channel list too: the members of a voice channel there are drawn in their top role's colour, as in the classic list. A highlighted or hovered name keeps Discord's colour, and a colour learned later may only show once the row is drawn anew. The name's render is found structurally (`voice_name_view`, read on Stable 2.0.101989); not seen live yet.
+
 ## [1.5.0] - 2026-12-22
 
 Bypass and Flow for networks that block Discord (experimental); ExportMessages, PdfPreview, EditUsers, StatusPresets, VoiceChannelLog, VoiceRejoin, CustomSounds, ActiveAccountNotifications, LoadingQuotes, AnsiColors and NormalizeMessageLinks; themes by the time of day; "Turn all plugins off"; and some 140 fixes.
