@@ -12,6 +12,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 - Your own menu in the member list no longer flickers: it has no Message and no Add Note, so a redraw was not told as a user menu and PhoeCord's entries came and went. Reported by UnLedMann. Not checked live.
 - Canary 2.0.102262 and 2.0.102263: PhoeCord's own pages in Discord's settings, its windows over Discord, PinDMs' categories, pictures in profile badges and IrcColors in message headers work with these builds again (#1604, #1605, #1606). StreamHD stays off there. Checked in the files of the builds, not live.
+- FavoriteEmojiFirst on an iPhone (`phoecord dev phone`): favourites come first in the suggestions of Discord's old client too. It ranks by recent uses, so each favourite gets ten made-up ones there, taken out when Discord saves. Stopped at the wrong moment, PhoeCord can leave them in the account, where they keep those emoji on top on every device; with the plugin on, PhoeCord takes them out again, on every system. Seen on an iPhone in the old client (iOS 18.1.1); Phoenix on an iPhone was not tried.
 
 ## [1.6.14] - 2026-12-28
 

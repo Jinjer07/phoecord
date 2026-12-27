@@ -1,13 +1,13 @@
 # The network plugins on an iPhone (5.5.2)
 
-An interim result of 27.12.2026: the tests go on. `phoecord dev phone` of #1497 (debug build) on a Mac, an iPhone with iOS 18.1.1, Discord's **old client**. A second account in a browser sent and read the messages. Phoenix was not tried.
+An interim result of 28.12.2026: the tests go on. `phoecord dev phone` of #1497 (debug build) on a Mac, an iPhone with iOS 18.1.1, Discord's **old client**. A second account in a browser sent and read the messages. Phoenix was not tried.
 
 There are 40 network plugins to try, by [`../../PLUGINS.md`](../../PLUGINS.md) without TrustMeBro (not built) and CustomRPC (archived), and MessageLogger, which draws on the desktop but works over the network alone.
 
 | | Count |
 |:--|--:|
-| Seen working | 23 |
-| Seen not working | 1 |
+| Seen working | 24 |
+| Seen not working | 0 |
 | Partly seen, open | 1 |
 | Not tried yet | 13 |
 | Cannot be tried here | 3 |
@@ -43,9 +43,12 @@ There are 40 network plugins to try, by [`../../PLUGINS.md`](../../PLUGINS.md) w
 
 - **ImageLink**: the old client hides the link of a message that is one link and nothing else, and has one simple embed. It does not compare the addresses (read in Discord's web client, which shares its code), so a changed embed address did nothing. An invisible character behind the link now keeps it. Seen on 27.12.2026: a lone link to a picture shows the link and the picture. A word added by editing: a second account, without PhoeCord, got the text without the character, but with two spaces. The second space is fixed since, by unit tests only.
 
-## Seen not working
+- **FavoriteEmojiFirst**: the old client throws the saved scores away and works them out from the recent uses (read in the web client), so on an iPhone each favourite gets ten made-up uses. Seen on 27.12.2026: the favourite `:cat2:` comes first for `:cat`. They are taken out when the client saves through PhoeCord. When it saves without PhoeCord they do stay in the account, seen on 28.12.2026:
+  1. Discord loaded its emoji settings through PhoeCord (nothing made-up came from the account), then the phone's proxy was switched off with Discord still running. 👀 was sent and Discord put in the background.
+  2. Proxy on, Discord started again: `GET /users/@me/settings-proto/2` brought the made-up uses back. PhoeCord took them out of the answer (its log says so).
+  3. 💯 sent through PhoeCord: Discord saved with `PATCH`. After another start the same `GET` brought none.
 
-- **FavoriteEmojiFirst**: a favourite emoji (`:cat2:`) is not among the first suggestions of `:cat`. The old client throws the saved scores away and works them out from the recent uses (read in the web client). With made-up recent uses the favourite came first on 27.12.2026, but they can stay in the account when PhoeCord is stopped before the client saves. That needs a way to clean them up first.
+  So the leak is real, and one save through PhoeCord with the plugin on cleans it up. Whoever stops using PhoeCord right after it keeps them in the account.
 
 ## Partly seen
 

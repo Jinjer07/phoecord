@@ -22,12 +22,27 @@
 //! drawn from the same scores. Whether Phoenix ranks the autocomplete by these scores and
 //! fetches type 2 from the API (rather than only from its own cache) is the live check of 2.5.1.
 //! Settings that do not parse are left as they are. No settings, as Vencord's.
+//!
+//! **On an iPhone** the old client throws the saved `frecency` and `score` away and works them out
+//! again: ten recent uses (`recent_uses`, field 2) count, each by its age, and an emoji without
+//! one is dropped. So there each favourite also gets [`MARKS`] recent uses at [`MARK`], in front
+//! of its own ([`mark`]): the highest score there is. The autocomplete multiplies it with how well
+//! the name fits, so an exact name used a lot can still come first. When the client saves, the
+//! marks are taken out, whether this plugin remembers them or not, and `frecency` and `score` are
+//! worked out from the account's own uses as the client does it ([`unmark`]).
+//!
+//! That is so only while PhoeCord runs: stopped while the client still has the marks in memory, the
+//! client's next save brings them into the account, where they never get old and keep those emoji
+//! on top for every client. So marks that come in from the account are taken out first, on every
+//! system, and out of every save: the next save through PhoeCord cleans the account.
 
+use crate::iphone::Iphone;
 use crate::state::dispatch_data_mut;
 use crate::volume_booster::{base64, proto};
 use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const PLUGIN_ID: &str = "favorite_emoji_first";
 const ROUTE: &str = "/users/@me/settings-proto/2";
@@ -36,11 +51,25 @@ const FAVORITE_EMOJIS: u64 = 5;
 const EMOJIS: u64 = 1;
 /// `FrecencyUserSettings.emoji_frecency`, its map entries, an entry's key and value.
 const EMOJI_FRECENCY: u64 = 6;
+/// `FrecencyUserSettings.emoji_reaction_frecency`, a map like it. The plugin raises nothing there,
+/// but a data migration of the client copies `emoji_frecency` into it, marks included.
+const REACTION_FRECENCY: u64 = 13;
 const ENTRY: u64 = 1;
 const KEY: u64 = 1;
 const VALUE: u64 = 2;
 /// `FrecencyItem.frecency` and `.score`, the two values the plugin raises.
 const RANKS: [u64; 2] = [3, 4];
+/// `FrecencyItem.total_uses` and `.recent_uses` (Unix ms, the oldest first).
+const TOTAL_USES: u64 = 1;
+const RECENT_USES: u64 = 2;
+
+/// The time of a recent use that is none: in the year 2286. The old client counts a time to come
+/// as "just now". It also sorts the times as texts and drops the first ones when there are more
+/// than ten: this one, with a digit more, sorts before every real time since 2001, so the marks go
+/// and the account's own uses stay.
+const MARK: u64 = 10_000_000_000_000;
+/// How many recent uses the old client counts.
+const MARKS: usize = 10;
 
 /// What the plugin set for one favourite: what the account had (`frecency`, `score`; `None`
 /// where the field was left out) and the value it put in both.
@@ -117,6 +146,99 @@ fn with_ranks(item: &[u8], values: [Option<i32>; 2]) -> Option<Vec<u8>> {
         }
     }
     Some(out)
+}
+
+/// An item's recent uses, written packed or one by one.
+fn recent_uses(item: &[u8]) -> Option<Vec<u64>> {
+    let mut out = Vec::new();
+    for f in proto::fields(item)? {
+        if f.number == RECENT_USES && matches!(f.wire, proto::LEN | proto::VARINT) {
+            let mut at = 0;
+            while at < f.data.len() {
+                out.push(proto::varint(f.data, &mut at)?);
+            }
+        }
+    }
+    Some(out)
+}
+
+/// `item` with its recent uses replaced, before its other fields but `total_uses`.
+fn with_recent_uses(item: &[u8], uses: &[u64]) -> Option<Vec<u8>> {
+    let fields = proto::fields(item)?;
+    let mut out = Vec::with_capacity(item.len() + uses.len() * 7);
+    for f in fields.iter().filter(|f| f.number == TOTAL_USES) {
+        out.extend_from_slice(f.raw);
+    }
+    if !uses.is_empty() {
+        let mut packed = Vec::with_capacity(uses.len() * 7);
+        for &use_at in uses {
+            proto::put_varint(&mut packed, use_at);
+        }
+        proto::put_message(&mut out, RECENT_USES, &packed);
+    }
+    for f in &fields {
+        if !matches!(f.number, TOTAL_USES | RECENT_USES) {
+            out.extend_from_slice(f.raw);
+        }
+    }
+    Some(out)
+}
+
+/// `item` with [`MARKS`] marks in front of its own recent uses.
+fn mark(item: &[u8]) -> Option<Vec<u8>> {
+    let own = recent_uses(item)?.into_iter().filter(|&at| at != MARK);
+    let uses: Vec<u64> = std::iter::repeat_n(MARK, MARKS).chain(own).collect();
+    with_recent_uses(item, &uses)
+}
+
+/// An item without its marks, and its `frecency` and `score`.
+type Unmarked = (Vec<u8>, [Option<i32>; 2]);
+
+/// `item` without its marks, and the `frecency` and `score` its own uses give at `now` (Unix ms),
+/// by the old client's rule; `None` in place of the item when it has no mark.
+fn unmark(item: &[u8], now: u64) -> Option<Option<Unmarked>> {
+    let mut uses = recent_uses(item)?;
+    let all = uses.len();
+    uses.retain(|&at| at != MARK);
+    if uses.len() == all {
+        return Some(None);
+    }
+    let mut total = 0;
+    for f in proto::fields(item)? {
+        if f.number == TOTAL_USES && f.wire == proto::VARINT {
+            total = proto::varint(f.data, &mut 0)?;
+        }
+    }
+    let weight = |&at: &u64| match now.saturating_sub(at) / 86_400_000 {
+        0..=3 => 100,
+        4..=15 => 70,
+        16..=30 => 50,
+        31..=45 => 30,
+        46..=80 => 10,
+        _ => 1u64,
+    };
+    let score: u64 = uses.iter().take(MARKS).map(weight).sum();
+    let ranks = if uses.is_empty() {
+        [None, None]
+    } else {
+        let frecency = total.saturating_mul(score).div_ceil(uses.len() as u64);
+        [frecency, score].map(|n| Some(i32::try_from(n).unwrap_or(i32::MAX)))
+    };
+    Some(Some((with_recent_uses(item, &uses)?, ranks)))
+}
+
+/// `settings` with each of `favorites` that has an entry marked ([`mark`]). After [`raise`], which
+/// gives an entry to those without one.
+pub fn mark_all(settings: &[u8], favorites: &[String]) -> Option<Vec<u8>> {
+    proto::map_messages(settings, |n| n == EMOJI_FRECENCY, &mut |_, map| {
+        proto::map_messages(map, |n| n == ENTRY, &mut |_, e| {
+            let (key, value) = entry_parts(e)?;
+            if !favorites.contains(&key) {
+                return Some(e.to_vec());
+            }
+            Some(entry(&key, &mark(&value)?))
+        })
+    })
 }
 
 /// A map entry's key and value.
@@ -249,29 +371,42 @@ pub fn raise(
 
 /// `settings` with each value the plugin set ([`Raised::set`], still there) put back to what the
 /// account had; an entry the plugin added that is left empty is dropped, and so is an
-/// `emoji_frecency` left with no entry. `None` if it does not parse.
-pub fn lower(settings: &[u8], raised: &[Raised]) -> Option<Vec<u8>> {
-    let lower_map = |m: &[u8]| -> Option<Vec<u8>> {
+/// `emoji_frecency` left with no entry. The old client's marks go too, known to `raised` or not
+/// ([`unmark`], with `now` in Unix ms). `None` if it does not parse.
+pub fn lower(settings: &[u8], raised: &[Raised], now: u64) -> Option<Vec<u8>> {
+    let lower_map = |m: &[u8], raised: &[Raised]| -> Option<Vec<u8>> {
         let mut out = Vec::with_capacity(m.len());
         for f in proto::fields(m)? {
             let parts = (f.number == ENTRY && f.wire == proto::LEN)
                 .then(|| entry_parts(f.data))
                 .flatten();
-            let Some((key, value, r)) = parts.and_then(|(key, value)| {
-                let r = raised.iter().find(|r| r.key == key)?;
-                Some((key, value, r))
-            }) else {
+            let Some((key, value)) = parts else {
                 out.extend_from_slice(f.raw);
                 continue;
             };
+            let r = raised.iter().find(|r| r.key == key);
+            let unmarked = unmark(&value, now)?;
+            if r.is_none() && unmarked.is_none() {
+                out.extend_from_slice(f.raw);
+                continue;
+            }
+            let was = r.map_or([None, None], |r| r.was);
             let mut values = ranks(&value)?;
-            for (v, was) in values.iter_mut().zip(r.was) {
-                if *v == Some(r.set) {
-                    *v = was;
+            // Without a use of its own there is nothing to work out: what the account had.
+            let own = unmarked.as_ref().map(|(_, own)| match own {
+                [None, None] => was,
+                own => *own,
+            });
+            for (i, v) in values.iter_mut().enumerate() {
+                if r.is_some_and(|r| *v == Some(r.set)) {
+                    *v = was[i];
+                } else if let Some(own) = own {
+                    *v = own[i];
                 }
             }
+            let value = unmarked.map_or(value, |(value, _)| value);
             let item = with_ranks(&value, values)?;
-            if item.is_empty() && r.was == [None, None] {
+            if item.is_empty() && was == [None, None] {
                 continue;
             }
             proto::put_message(&mut out, ENTRY, &entry(&key, &item));
@@ -280,12 +415,16 @@ pub fn lower(settings: &[u8], raised: &[Raised]) -> Option<Vec<u8>> {
     };
     let mut out = Vec::with_capacity(settings.len());
     for f in proto::fields(settings)? {
-        if f.number == EMOJI_FRECENCY && f.wire == proto::LEN {
-            let new = lower_map(f.data)?;
+        let raised = match f.number {
+            EMOJI_FRECENCY => raised,
+            _ => &[],
+        };
+        if matches!(f.number, EMOJI_FRECENCY | REACTION_FRECENCY) && f.wire == proto::LEN {
+            let new = lower_map(f.data, raised)?;
             if new == f.data {
                 out.extend_from_slice(f.raw);
             } else if !new.is_empty() {
-                proto::put_message(&mut out, EMOJI_FRECENCY, &new);
+                proto::put_message(&mut out, f.number, &new);
             }
         } else {
             out.extend_from_slice(f.raw);
@@ -294,10 +433,18 @@ pub fn lower(settings: &[u8], raised: &[Raised]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Now, in Unix ms.
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
 pub struct FavoriteEmojiFirst {
     manifest: Manifest,
     /// By account (0: not known): each saves its own frecency.
     seen: Mutex<HashMap<u64, Seen>>,
+    iphone: Iphone,
 }
 
 impl FavoriteEmojiFirst {
@@ -313,6 +460,7 @@ impl FavoriteEmojiFirst {
         FavoriteEmojiFirst {
             manifest: m,
             seen: Mutex::default(),
+            iphone: Iphone::default(),
         }
     }
 
@@ -322,9 +470,16 @@ impl FavoriteEmojiFirst {
 
     /// The base64 settings in `value` given to the client: favourites raised. Whether it changed.
     fn coming_in(&self, host: &mut dyn Host, value: &mut Val, partial: bool) -> bool {
-        let Some(settings) = value.as_str().and_then(base64::decode) else {
+        let Some(came) = value.as_str().and_then(base64::decode) else {
             return false;
         };
+        // Marks a save past PhoeCord left in the account: what it has without them counts.
+        let Some(settings) = lower(&came, &[], now()) else {
+            return false;
+        };
+        if settings != came {
+            host.log("favorite_emoji_first: the account had made-up uses, taken out");
+        }
         let Some(listed) = favorites(&settings) else {
             return false;
         };
@@ -339,6 +494,11 @@ impl FavoriteEmojiFirst {
         let floor = if partial { seen.top } else { 0 };
         let Some((new, top, raised)) = raise(&settings, &favs, floor, partial) else {
             return false;
+        };
+        let new = if self.iphone.is() {
+            mark_all(&new, &favs).unwrap_or(new)
+        } else {
+            new
         };
         // Counts only: how a live run tells "no favourites" from "not applied".
         host.log(&format!(
@@ -357,7 +517,7 @@ impl FavoriteEmojiFirst {
         seen.favorites = favs;
         seen.top = top;
         drop(all);
-        if new == settings {
+        if new == came {
             return false;
         }
         *value = Val::Str(base64::encode(&new));
@@ -367,16 +527,14 @@ impl FavoriteEmojiFirst {
     /// The base64 settings in `value` the client sends: the account's own values put back.
     fn going_out(&self, host: &dyn Host, value: &mut Val) -> bool {
         let account = host.self_id().unwrap_or(0);
-        let Some(raised) = self.seen().get(&account).map(|seen| seen.raised.clone()) else {
-            return false;
+        let raised = match self.seen().get(&account) {
+            Some(seen) => seen.raised.clone(),
+            None => Vec::new(),
         };
-        if raised.is_empty() {
-            return false;
-        }
         let Some(settings) = value.as_str().and_then(base64::decode) else {
             return false;
         };
-        let Some(new) = lower(&settings, &raised) else {
+        let Some(new) = lower(&settings, &raised, now()) else {
             return false;
         };
         if new == settings {
@@ -413,7 +571,7 @@ impl Plugin for FavoriteEmojiFirst {
                 matches!(*method, "GET" | "PATCH") && *route == ROUTE
             }
             EventKind::Dispatch { name } => *name == "USER_SETTINGS_PROTO_UPDATE",
-            _ => false,
+            event => Iphone::wants(event),
         }
     }
 
@@ -422,6 +580,7 @@ impl Plugin for FavoriteEmojiFirst {
     }
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
+        self.iphone.see(&event);
         match event {
             Event::RestRequest {
                 method: "PATCH",
@@ -492,6 +651,212 @@ mod tests {
         out
     }
 
+    const NOW: u64 = 1_798_390_000_000;
+    const DAY: u64 = 86_400_000;
+
+    /// An item as the old client leaves it: what it counted, and what it made of that.
+    fn used(total: u8, uses: &[u64], ranks: [Option<i32>; 2]) -> Vec<u8> {
+        let item = with_recent_uses(&[0x08, total], uses).unwrap();
+        with_ranks(&item, ranks).unwrap()
+    }
+
+    #[test]
+    fn on_an_iphone_favourites_get_ten_recent_uses_and_the_account_none_of_them() {
+        let old = NOW - 20 * DAY;
+        let account = settings(
+            Some(&["cat2", "fire"]),
+            Some(&[
+                ("joy", used(9, &[old], [Some(450), Some(50)])),
+                ("fire", used(2, &[old, old + 1], [Some(100), Some(100)])),
+            ]),
+        );
+        let favs = names(&["cat2", "fire"]);
+        let (new, _, raised) = raise(&account, &favs, 0, false).unwrap();
+        let shown = mark_all(&new, &favs).unwrap();
+        let uses = |settings: &[u8], key: &str| {
+            let fields = proto::fields(settings).unwrap();
+            let map = fields.iter().find(|f| f.number == EMOJI_FRECENCY).unwrap();
+            let entries = proto::fields(map.data).unwrap();
+            let mut parts = entries.iter().map(|e| entry_parts(e.data).unwrap());
+            recent_uses(&parts.find(|(k, _)| k == key).unwrap().1).unwrap()
+        };
+        assert_eq!(uses(&shown, "cat2"), [MARK; 10]);
+        assert_eq!(uses(&shown, "fire")[..10], [MARK; 10]);
+        assert_eq!(uses(&shown, "fire")[10..], [old, old + 1]);
+        assert_eq!(uses(&shown, "joy"), [old]);
+        assert_eq!(mark_all(&shown, &favs).unwrap(), shown, "marked once");
+        // Saved as it came: the account's own settings, byte for byte.
+        assert_eq!(lower(&shown, &raised, NOW).unwrap(), account);
+
+        // The client worked its own numbers out, and "fire" was used once more: the marks in
+        // front were dropped until ten uses were left.
+        let mut fire = vec![MARK; 7];
+        fire.extend([old, old + 1, NOW]);
+        let saved = settings(
+            Some(&["cat2", "fire"]),
+            Some(&[
+                ("joy", used(9, &[old], [Some(450), Some(50)])),
+                ("fire", used(3, &fire, [Some(270), Some(900)])),
+                (
+                    "cat2",
+                    with_recent_uses(&with_ranks(&[], [None, Some(1000)]).unwrap(), &[MARK; 10])
+                        .unwrap(),
+                ),
+            ]),
+        );
+        let kept = settings(
+            Some(&["cat2", "fire"]),
+            Some(&[
+                ("joy", used(9, &[old], [Some(450), Some(50)])),
+                // 50 + 50 + 100 over three uses.
+                (
+                    "fire",
+                    used(3, &[old, old + 1, NOW], [Some(200), Some(200)]),
+                ),
+            ]),
+        );
+        assert_eq!(lower(&saved, &raised, NOW).unwrap(), kept);
+        // A PhoeCord that started anew remembers nothing and still sends no mark.
+        assert_eq!(lower(&saved, &[], NOW).unwrap(), kept);
+    }
+
+    #[test]
+    fn the_mark_goes_before_real_uses_when_the_client_sorts_them_as_texts() {
+        let mut uses = [NOW.to_string(), MARK.to_string(), "1000000000001".into()];
+        uses.sort();
+        assert_eq!(uses[0], MARK.to_string());
+    }
+
+    #[test]
+    fn marks_left_in_the_account_are_taken_out_on_every_system() {
+        let old = now() - 200 * DAY;
+        let marked = |own: &[u64]| [&[MARK; 10][..], own].concat();
+        let reactions = |list: &[(&str, Vec<u8>)]| {
+            let map: Vec<u8> = list.iter().fold(Vec::new(), |mut m, (key, item)| {
+                proto::put_message(&mut m, ENTRY, &entry(key, item));
+                m
+            });
+            let mut out = Vec::new();
+            proto::put_message(&mut out, REACTION_FRECENCY, &map);
+            out
+        };
+        // Saved past PhoeCord: "cat2" was never used, "fire" once and "joy" is no favourite now.
+        let left = [
+            settings(
+                Some(&["cat2", "fire"]),
+                Some(&[
+                    (
+                        "cat2",
+                        used(1, &marked(&[]), [Some(100), Some(1000)])[2..].to_vec(),
+                    ),
+                    ("fire", used(1, &marked(&[old]), [Some(91), Some(1000)])),
+                    (
+                        "joy",
+                        used(2, &marked(&[old, old]), [Some(182), Some(1000)]),
+                    ),
+                    ("sob", used(1, &[old], [Some(1), Some(1)])),
+                ]),
+            ),
+            reactions(&[("fire", used(1, &marked(&[old]), [Some(91), Some(1000)]))]),
+        ]
+        .concat();
+        let clean = [
+            settings(
+                Some(&["cat2", "fire"]),
+                Some(&[
+                    ("fire", used(1, &[old], [Some(1), Some(1)])),
+                    ("joy", used(2, &[old, old], [Some(2), Some(2)])),
+                    ("sob", used(1, &[old], [Some(1), Some(1)])),
+                ]),
+            ),
+            reactions(&[("fire", used(1, &[old], [Some(1), Some(1)]))]),
+        ]
+        .concat();
+        let favs = names(&["cat2", "fire"]);
+        for os in crate::iphone::OTHERS.into_iter().chain(["iOS"]) {
+            let p = FavoriteEmojiFirst::new();
+            crate::iphone::identify(&p, os);
+            let mut h = crate::testutil::Rec::default();
+            let mut patch = |settings: &[u8]| {
+                let mut body = Val::map();
+                body.set("settings", Val::Str(base64::encode(settings)));
+                p.on_event(
+                    &mut h,
+                    Event::RestRequest {
+                        method: "PATCH",
+                        route: ROUTE,
+                        body: Some(&mut body),
+                    },
+                );
+                base64::decode(body.str_at(&["settings"]).unwrap()).unwrap()
+            };
+            // Before anything came in, as when PhoeCord started after the client.
+            assert_eq!(patch(&left), clean, "{os}");
+            assert_eq!(patch(&clean), clean, "{os}");
+            let mut answer = Val::map();
+            answer.set("settings", Val::Str(base64::encode(&left)));
+            p.on_event(
+                &mut h,
+                Event::RestResponse {
+                    method: "GET",
+                    route: ROUTE,
+                    status: 200,
+                    body: &mut answer,
+                },
+            );
+            let shown = base64::decode(answer.str_at(&["settings"]).unwrap()).unwrap();
+            let raised = raise(&clean, &favs, 0, false).unwrap().0;
+            let expected = match os {
+                "iOS" => mark_all(&raised, &favs).unwrap(),
+                _ => raised,
+            };
+            assert_eq!(shown, expected, "{os}");
+            // The save that follows cleans the account.
+            let mut body = Val::map();
+            body.set("settings", Val::Str(base64::encode(&shown)));
+            p.on_event(
+                &mut h,
+                Event::RestRequest {
+                    method: "PATCH",
+                    route: ROUTE,
+                    body: Some(&mut body),
+                },
+            );
+            let saved = base64::decode(body.str_at(&["settings"]).unwrap()).unwrap();
+            assert_eq!(saved, clean, "{os}");
+        }
+    }
+
+    #[test]
+    fn marks_are_for_an_iphone_only() {
+        let p = FavoriteEmojiFirst::new();
+        let mut h = crate::testutil::Rec::default();
+        let account = settings(Some(&["fire"]), None);
+        let mut shown = |os: &str| {
+            crate::iphone::identify(&p, os);
+            let mut answer = Val::map();
+            answer.set("settings", Val::Str(base64::encode(&account)));
+            p.on_event(
+                &mut h,
+                Event::RestResponse {
+                    method: "GET",
+                    route: ROUTE,
+                    status: 200,
+                    body: &mut answer,
+                },
+            );
+            base64::decode(answer.str_at(&["settings"]).unwrap()).unwrap()
+        };
+        let plain = raise(&account, &names(&["fire"]), 0, false).unwrap().0;
+        let marked = mark_all(&plain, &names(&["fire"])).unwrap();
+        assert_ne!(marked, plain);
+        for os in crate::iphone::OTHERS {
+            assert_eq!(shown("iOS"), marked);
+            // As before there was anything for an iPhone, byte for byte.
+            assert_eq!(shown(os), plain, "{os}");
+        }
+    }
+
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
     }
@@ -523,7 +888,7 @@ mod tests {
             )
         );
         // Saved unchanged: the account's own settings, byte for byte.
-        assert_eq!(lower(&shown, &raised).unwrap(), account);
+        assert_eq!(lower(&shown, &raised, NOW).unwrap(), account);
         // The user used "1234" once in between: the use is kept, the plugin's ranks are not.
         let used = settings(
             Some(&["fire", "1234"]),
@@ -534,7 +899,7 @@ mod tests {
             ]),
         );
         assert_eq!(
-            lower(&used, &raised).unwrap(),
+            lower(&used, &raised, NOW).unwrap(),
             settings(
                 Some(&["fire", "1234"]),
                 Some(&[
@@ -558,7 +923,7 @@ mod tests {
                 Some(&[("fire", with_ranks(&[], [Some(1); 2]).unwrap())])
             )
         );
-        assert_eq!(lower(&shown, &raised).unwrap(), account);
+        assert_eq!(lower(&shown, &raised, NOW).unwrap(), account);
         // A partial update adds nothing it did not carry; the last top still holds.
         let (same, _, none) = raise(&account, &favs, 70, true).unwrap();
         assert_eq!((same, none), (account.clone(), vec![]));

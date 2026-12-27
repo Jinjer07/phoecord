@@ -9,9 +9,9 @@ export const EMOJI: Record<string, Help> = {
   },
   FavoriteEmojiFirst: {
     group: "emoji",
-    en: "Type `:` and your favourite emoji come first in the list. They are first in the picker's \"Frequently Used\" row too. There is nothing to set.",
-    ru: "Наберите `:`, и избранные эмодзи будут в списке первыми. Первыми они стоят и в ряду часто используемых окна эмодзи. Настроек нет.",
-    tr: "`:` yazınca listede önce favori emojilerin gelir. Seçicinin sık kullanılanlar satırında da öndedirler. Ayarı yok.",
+    en: "Type `:` and your favourite emoji come first in the list. They are first in the picker's \"Frequently Used\" row too. There is nothing to set. In the iPhone trial, close Discord on the phone before you stop PhoeCord: otherwise Discord can save the plugin's order into your account, and your favourites stay on top on all your devices. The next time emoji are saved with the plugin on, PhoeCord cleans that up.",
+    ru: "Наберите `:`, и избранные эмодзи будут в списке первыми. Первыми они стоят и в ряду часто используемых окна эмодзи. Настроек нет. В пробной версии для iPhone закройте Discord на телефоне, прежде чем останавливать PhoeCord: иначе Discord может сохранить порядок плагина в вашем аккаунте, и избранные эмодзи останутся первыми на всех ваших устройствах. Когда эмодзи в следующий раз сохранятся при включённом плагине, PhoeCord это уберёт.",
+    tr: "`:` yazınca listede önce favori emojilerin gelir. Seçicinin sık kullanılanlar satırında da öndedirler. Ayarı yok. iPhone denemesinde PhoeCord'u durdurmadan önce telefondaki Discord'u kapat: yoksa Discord eklentinin sıralamasını hesabına kaydedebilir ve favorilerin tüm cihazlarında üstte kalır. Eklenti açıkken emojiler bir sonraki kez kaydedildiğinde PhoeCord bunu temizler.",
   },
   CopyEmojiMarkdown: {
     group: "emoji",
