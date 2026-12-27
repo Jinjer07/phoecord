@@ -75,7 +75,7 @@ None of these was tried on a device by us.
 | Does the gateway? | Yes: JSON with zstd. The proxy unpacked it, ran the plugin chain and packed it again: `READY` of 345 KB in 36 ms, a new message in 3 ms (debug build) |
 | Phoenix | Not tried: it needs full Nitro, which the test account does not have. It imports none of Security's `SecTrust` functions, which speaks against pinning but does not prove it |
 
-Not seen: a plugin that changes something on the screen (only the two that are on by default ran), voice, a long run.
+Not seen in this test: a plugin that changes something on the screen (only the two that are on by default ran), voice, a long run. The plugins were tried later that day: [`ios-plugins.md`](ios-plugins.md).
 
 **Where the proxy can run**
 
@@ -100,6 +100,6 @@ Not seen: a plugin that changes something on the screen (only the two that are o
 ## Left to do, if we go on
 
 1. The same test with Phoenix, on an account that has it.
-2. A plugin with a visible effect over the network way, MessageLogger first.
+2. The rest of the network plugins: what was seen so far is in [`ios-plugins.md`](ios-plugins.md).
 3. How a phone is let into the proxy safely, and what happens on the phone when the computer is off.
 4. For changing the app: whether a user can get a copy that can be signed again. Without that nothing else there is worth doing.
