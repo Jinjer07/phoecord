@@ -23,6 +23,7 @@ It began on 25.12.2026 as a trial: does PhoeCord's code run inside Discord Phoen
 - What on-screen plugins need, the recorder that finds it out, and which plugins are worth bringing: [`ai/android-screens.md`](ai/android-screens.md).
 - ClientTheme on Android, which colours it changes and which not: [`ai/android-colors.md`](ai/android-colors.md).
 - PhoeCord's badges on profiles: how they come without drawing, what is not known, the steps for the emulator: [`ai/android-badges.md`](ai/android-badges.md).
+- iOS: why the app cannot be changed on the user's side, and what works through our proxy: [`ai/ios-facts.md`](ai/ios-facts.md).
 - A new Discord for Android, from the notice to the list of tried builds: [`ai/android-new-build.md`](ai/android-new-build.md).
 - ReviewDB's section in profiles, how it knows whose profile it is, the steps for the emulator: [`ai/android-reviewdb.md`](ai/android-reviewdb.md).
 - Building the Phase 5 crates on Windows: [`ai/android-build-windows.md`](ai/android-build-windows.md).
@@ -82,4 +83,4 @@ From the trial to something a user can install.
 
 | Task | What | Who | Status |
 |:--|:--|:--|:--|
-| **5.5.1** | Can PhoeCord work in Discord for iPhone: is Phoenix in the app, is there a bridge as on Android, how our code gets in, which hooks iOS leaves without a jailbreak, what a user has to do. The answer: go on or stop, in `ai/ios-facts.md` | jinjer | open |
+| **5.5.1** | Can PhoeCord work in Discord for iPhone: is Phoenix in the app, is there a bridge as on Android, how our code gets in, which hooks iOS leaves without a jailbreak, what a user has to do. The answer: go on or stop, in [`ai/ios-facts.md`](ai/ios-facts.md) | jinjer | in review: changing the app is "stop, for now"; through our proxy on a computer the untouched app works in the old client, Phoenix not tried |
