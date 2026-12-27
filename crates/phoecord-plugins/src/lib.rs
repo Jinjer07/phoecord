@@ -91,6 +91,7 @@ pub mod image_link;
 pub mod image_zoom;
 pub mod implicit_relationships;
 pub mod instant_screenshare;
+pub mod iphone;
 pub mod irc_colors;
 pub mod jump_to_top;
 pub mod keyword_notify;

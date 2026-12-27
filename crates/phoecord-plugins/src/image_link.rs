@@ -11,7 +11,14 @@
 //! the `url` of each `image` or `gifv` embed whose link is in the text gets an empty fragment
 //! (`#`), which opens the same page. The text itself is untouched, so editing your own message
 //! is not affected. A link that already has a fragment is left. No settings.
+//!
+//! The iPhone's old client compares no addresses: it hides the link of a message that is one link
+//! and nothing else, and has one simple embed. There such a text gets [`TAIL`] behind the link
+//! ([`more_than_a_link`]), so it is not only a link any more; the picture stays as it was. The
+//! tail is taken out again of what the user sends or edits ([`without_tail`]).
 
+use crate::clear_urls::is_message_send;
+use crate::iphone::Iphone;
 use crate::state::dispatch_data_mut;
 use phoecord_core::route::lists_messages;
 use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
@@ -21,9 +28,12 @@ pub const PLUGIN_ID: &str = "image_link";
 const EVENTS: &[&str] = &["MESSAGE_CREATE", "MESSAGE_UPDATE"];
 /// Discord's `SimpleEmbedTypes`.
 const SIMPLE: &[&str] = &["image", "gifv"];
+/// A space, which ends the link, and a zero-width space, which the client does not trim.
+const TAIL: &str = " \u{200b}";
 
 pub struct ImageLink {
     manifest: Manifest,
+    iphone: Iphone,
 }
 
 impl ImageLink {
@@ -36,7 +46,10 @@ impl ImageLink {
         );
         m.authors = vec!["Kyuuhachi".into(), "Sqaaakoi".into()];
         m.vencord = Some("ImageLink".into());
-        ImageLink { manifest: m }
+        ImageLink {
+            manifest: m,
+            iphone: Iphone::default(),
+        }
     }
 }
 
@@ -79,6 +92,61 @@ pub fn keep_links(message: &mut Val) -> bool {
     changed
 }
 
+/// Puts [`TAIL`] behind the text of `message`, and of the messages it forwards, where the old
+/// client would hide it: one link alone, with one simple embed. Whether any changed.
+pub fn more_than_a_link(message: &mut Val) -> bool {
+    let mut changed = false;
+    if let Some(list) = message
+        .get_mut("message_snapshots")
+        .and_then(Val::as_list_mut)
+    {
+        for s in list.iter_mut() {
+            if let Some(m) = s.get_mut("message") {
+                changed |= more_than_a_link(m);
+            }
+        }
+    }
+    let one_simple = matches!(
+        message.get("embeds").map(Val::as_list),
+        Some([e]) if e.str_at(&["type"]).is_some_and(|t| SIMPLE.contains(&t))
+    );
+    let Some(content) = message.str_at(&["content"]).filter(|_| one_simple) else {
+        return changed;
+    };
+    let text = content.trim();
+    let masked = text.starts_with('[') && text.ends_with(')');
+    let alone = text.contains("://") && !text.contains(char::is_whitespace);
+    if !(alone || masked) {
+        return changed;
+    }
+    let new = format!("{text}{TAIL}");
+    message.set("content", Val::Str(new));
+    true
+}
+
+/// `text` without [`TAIL`]; `None` when it has none. A word typed right behind it keeps the space;
+/// where a space or a new line follows, or nothing, it goes with the tail.
+pub fn without_tail(text: &str) -> Option<String> {
+    let mut parts = text.split(TAIL);
+    let mut out = parts.next()?.to_string();
+    let mut found = false;
+    for part in parts {
+        found = true;
+        if part.starts_with(|c: char| !c.is_whitespace()) {
+            out.push(' ');
+        }
+        out.push_str(part);
+    }
+    found.then_some(out)
+}
+
+impl ImageLink {
+    fn incoming(&self, message: &mut Val) -> bool {
+        let kept = keep_links(message);
+        (self.iphone.is() && more_than_a_link(message)) | kept
+    }
+}
+
 impl Plugin for ImageLink {
     fn manifest(&self) -> &Manifest {
         &self.manifest
@@ -88,7 +156,10 @@ impl Plugin for ImageLink {
         match event {
             EventKind::Dispatch { name } => EVENTS.contains(name),
             EventKind::RestResponse { method, route } => lists_messages(method, route),
-            _ => false,
+            EventKind::RestRequest { method, route } => {
+                self.iphone.is() && is_message_send(method, route)
+            }
+            event => Iphone::wants(event),
         }
     }
 
@@ -97,9 +168,22 @@ impl Plugin for ImageLink {
     }
 
     fn on_event(&self, _: &mut dyn Host, event: Event<'_>) -> Verdict {
+        self.iphone.see(&event);
         let changed = match event {
             Event::Dispatch { name, payload, .. } if EVENTS.contains(&name) => {
-                keep_links(dispatch_data_mut(payload))
+                self.incoming(dispatch_data_mut(payload))
+            }
+            Event::RestRequest {
+                method,
+                route,
+                body: Some(body),
+            } if self.iphone.is() && is_message_send(method, route) => {
+                let new = body.str_at(&["content"]).and_then(without_tail);
+                let changed = new.is_some();
+                if let Some(new) = new {
+                    body.set("content", Val::Str(new));
+                }
+                changed
             }
             Event::RestResponse {
                 method,
@@ -108,7 +192,7 @@ impl Plugin for ImageLink {
                 body,
             } if lists_messages(method, route) => body
                 .as_list_mut()
-                .map(|list| list.iter_mut().fold(false, |c, m| keep_links(m) | c))
+                .map(|list| list.iter_mut().fold(false, |c, m| self.incoming(m) | c))
                 .unwrap_or(false),
             _ => false,
         };
@@ -166,6 +250,113 @@ mod tests {
         assert!(!keep_links(&mut fragment));
         let mut no_text = j(r#"{"embeds":[{"type":"image","url":"https://e.com/a.png"}]}"#);
         assert!(!keep_links(&mut no_text));
+    }
+
+    #[test]
+    fn on_an_iphone_a_lone_link_is_not_alone() {
+        let shown = format!("{PNG} \u{200b}");
+        let text = |content: &str, kind: &str| {
+            let mut m = msg(content, kind, PNG);
+            let changed = more_than_a_link(&mut m);
+            assert_eq!(changed, m.str_at(&["content"]) != Some(content));
+            m.str_at(&["content"]).unwrap().to_string()
+        };
+        assert_eq!(text(PNG, "image"), shown);
+        assert_eq!(text(PNG, "gifv"), shown);
+        // The client hides it whatever the embed's address is.
+        assert_eq!(text("https://a.b/c", "image"), "https://a.b/c \u{200b}");
+        assert_eq!(
+            text("[my cat](https://a.b/c)", "image"),
+            "[my cat](https://a.b/c) \u{200b}"
+        );
+        for (content, kind) in [
+            (PNG, "rich"),
+            ("look https://a.b/c", "image"),
+            ("hello", "image"),
+            ("", "image"),
+            // Once is enough.
+            (shown.as_str(), "image"),
+        ] {
+            assert_eq!(text(content, kind), content);
+        }
+        let mut two = msg(PNG, "image", PNG);
+        let embed = two.at(&["embeds"]).unwrap().as_list()[0].clone();
+        two.get_mut("embeds")
+            .unwrap()
+            .as_list_mut()
+            .unwrap()
+            .push(embed);
+        assert!(!more_than_a_link(&mut two));
+    }
+
+    #[test]
+    fn the_tail_is_for_an_iphone_only_and_is_never_sent() {
+        let p = ImageLink::new();
+        let mut h = crate::testutil::Rec::default();
+        let incoming = |h: &mut crate::testutil::Rec| {
+            let mut payload = j(&format!(
+                r#"{{"t":"MESSAGE_UPDATE","d":{}}}"#,
+                msg(PNG, "image", PNG).to_json()
+            ));
+            p.on_event(
+                h,
+                Event::Dispatch {
+                    name: "MESSAGE_UPDATE",
+                    payload: &mut payload,
+                    extra: &mut Vec::new(),
+                },
+            );
+            payload.str_at(&["d", "content"]).unwrap().to_string()
+        };
+        let route = "/channels/2/messages/3";
+        let edit = EventKind::RestRequest {
+            method: "PATCH",
+            route,
+        };
+        assert_eq!(incoming(&mut h), PNG, "before any IDENTIFY");
+        for os in crate::iphone::OTHERS {
+            // Also after an iPhone was there.
+            crate::iphone::identify(&p, "iOS");
+            crate::iphone::identify(&p, os);
+            assert_eq!(incoming(&mut h), PNG, "{os}");
+            assert!(!p.wants(&edit), "{os}");
+        }
+        crate::iphone::identify(&p, "iOS");
+        let shown = incoming(&mut h);
+        assert_eq!(shown, format!("{PNG} \u{200b}"));
+        assert!(p.wants(&edit));
+        for (typed, sent, verdict) in [
+            (shown.clone(), PNG.to_string(), Verdict::Changed),
+            (
+                format!("{shown}cat"),
+                format!("{PNG} cat"),
+                Verdict::Changed,
+            ),
+            (
+                format!("{shown} cat"),
+                format!("{PNG} cat"),
+                Verdict::Changed,
+            ),
+            (
+                format!("{shown}\ncat"),
+                format!("{PNG}\ncat"),
+                Verdict::Changed,
+            ),
+            ("hello".into(), "hello".into(), Verdict::Pass),
+        ] {
+            let mut body = Val::map();
+            body.set("content", Val::Str(typed));
+            let v = p.on_event(
+                &mut h,
+                Event::RestRequest {
+                    method: "PATCH",
+                    route,
+                    body: Some(&mut body),
+                },
+            );
+            assert_eq!(v, verdict);
+            assert_eq!(body.str_at(&["content"]), Some(sent.as_str()));
+        }
     }
 
     #[test]
