@@ -6,10 +6,10 @@ There are 40 network plugins to try, by [`../../PLUGINS.md`](../../PLUGINS.md) w
 
 | | Count |
 |:--|--:|
-| Seen working | 17 |
-| Seen not working | 1 |
-| Partly seen, open | 4 |
-| Not tried yet | 17 |
+| Seen working | 20 |
+| Seen not working | 2 |
+| Partly seen, open | 1 |
+| Not tried yet | 16 |
 | Cannot be tried here | 2 |
 
 ## Seen working
@@ -33,23 +33,24 @@ There are 40 network plugins to try, by [`../../PLUGINS.md`](../../PLUGINS.md) w
 | BetterGifAltText | "GIF - happy cat dance" as the image's description |
 | NoTrack | `/science` and crash reports answered by PhoeCord (log) |
 | MessageLogger | an edited and then deleted message stays, with its earlier text and both marks |
+| CustomCommands | `/phoecord tags` with `action:list` answers, for this user only. It needs the `commands` plugin on and a restart of Discord |
+| FriendInvites | `/phoecord view-friend-invites` answers that there are none; making and revoking one not tried |
+| ShowHiddenChannels | "No Access" channels with a lock in the list; opening one shows its kind, category and date. After a restart of Discord |
 
 ## Seen not working
 
 - **ImageLink**: a message that is only a link to a picture shows the picture without the link. The embed had the type and address the plugin looks for. With a word beside it the link is visible, but the old client may show that by itself. A guess, not proved: this client hides a lone link without comparing the addresses, and the plugin only changes the embed's address.
+- **FavoriteEmojiFirst**: a favourite emoji (`:cat2:`) is not among the first suggestions of `:cat`, also after a restart of Discord. The raised scores reached the phone before that (log), so this client seems to order the suggestions by something else.
 
 ## Partly seen
 
 | Plugin | Seen | Open |
 |:--|:--|:--|
-| FavoriteEmojiFirst | the raised scores reached the phone (log) | an emoji made a favourite while Discord ran was not among the first three suggestions; to repeat after a restart of Discord |
-| CustomCommands | `/phoecord tags` is in the list of commands with its options. It needs the `commands` plugin on and a restart of Discord | its answer |
-| ShowHiddenChannels | 155 channels added to `READY` (log) | the channel list on the screen |
 | OnePingPerDM | later messages of a DM marked silent (log) | the sound |
 
 ## Not tried yet
 
-BetterSearch, FakeProfileThemes, FixImagesQuality, FriendInvites, KeywordNotify, MusicRichPresence, NewGuildSettings, NoBlockedMessages, NoProfileThemes, OverrideForumDefaults, petpet, RelationshipNotifier, SpotifyShareCommands, StickerPaste, ValidReply, ValidUser, VoiceRejoin.
+BetterSearch, FakeProfileThemes, FixImagesQuality, KeywordNotify, MusicRichPresence, NewGuildSettings, NoBlockedMessages, NoProfileThemes, OverrideForumDefaults, petpet, RelationshipNotifier, SpotifyShareCommands, StickerPaste, ValidReply, ValidUser, VoiceRejoin.
 
 After them: all that work switched on together for a longer run.
 
