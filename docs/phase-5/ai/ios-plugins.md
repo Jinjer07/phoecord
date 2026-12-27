@@ -6,8 +6,8 @@ There are 40 network plugins to try, by [`../../PLUGINS.md`](../../PLUGINS.md) w
 
 | | Count |
 |:--|--:|
-| Seen working | 22 |
-| Seen not working | 2 |
+| Seen working | 23 |
+| Seen not working | 1 |
 | Partly seen, open | 1 |
 | Not tried yet | 13 |
 | Cannot be tried here | 3 |
@@ -39,10 +39,13 @@ There are 40 network plugins to try, by [`../../PLUGINS.md`](../../PLUGINS.md) w
 | petpet | `/phoecord petpet` with a `user` posts the GIF; the first one took 3.7 s |
 | BetterSearch | `embedType:video` in the search of a DM finds only the message with a video embed |
 
+## Made to work
+
+- **ImageLink**: the old client hides the link of a message that is one link and nothing else, and has one simple embed. It does not compare the addresses (read in Discord's web client, which shares its code), so a changed embed address did nothing. An invisible character behind the link now keeps it. Seen on 27.12.2026: a lone link to a picture shows the link and the picture. A word added by editing: a second account, without PhoeCord, got the text without the character, but with two spaces. The second space is fixed since, by unit tests only.
+
 ## Seen not working
 
-- **ImageLink**: a message that is only a link to a picture shows the picture without the link. The embed had the type and address the plugin looks for. With a word beside it the link is visible, but the old client may show that by itself. A guess, not proved: this client hides a lone link without comparing the addresses, and the plugin only changes the embed's address.
-- **FavoriteEmojiFirst**: a favourite emoji (`:cat2:`) is not among the first suggestions of `:cat`, also after a restart of Discord. The raised scores reached the phone before that (log), so this client seems to order the suggestions by something else.
+- **FavoriteEmojiFirst**: a favourite emoji (`:cat2:`) is not among the first suggestions of `:cat`. The old client throws the saved scores away and works them out from the recent uses (read in the web client). With made-up recent uses the favourite came first on 27.12.2026, but they can stay in the account when PhoeCord is stopped before the client saves. That needs a way to clean them up first.
 
 ## Partly seen
 
