@@ -12,7 +12,7 @@ What comes from a source is linked; what is only known in general is marked "not
 | Way | Answer |
 |:--|:--|
 | Changing the app | **Stop, for now.** All 13 binaries are encrypted (FairPlay). As far as I know, such a copy no longer starts once it is changed and signed again (not checked). There is no ordinary way for a user to get a decrypted copy without a jailbreak, and our rules forbid handing out a ready IPA |
-| The network: our proxy on a computer, the app untouched | **It works in the old client**: requests and the gateway both pass through PhoeCord. **In Phoenix: not known**, not tried |
+| The network: our proxy on a computer, the app untouched | **It works in the old client**: requests and the gateway both pass through PhoeCord. **In Phoenix: not known**, not tried: the test account has no Nitro |
 
 The network way carries the network plugins only, nothing that draws, and only while the phone is in the same Wi-Fi as a computer that runs PhoeCord.
 
@@ -73,7 +73,7 @@ None of these was tried on a device by us.
 | Does the app pin its certificates? | The old client does not for `discord.com` and `gateway.discord.gg`: with the certificate trusted it connected. Before that it broke off every connection to them during the TLS handshake. It carries code for pinning (`Certificate pinning failed for`, `nitro-fetch-pinning.json`), but no such file is in the app |
 | Do the requests go through the proxy? | Yes: the list of chats, messages, profiles; a message sent from the phone was answered with 200 |
 | Does the gateway? | Yes: JSON with zstd. The proxy unpacked it, ran the plugin chain and packed it again: `READY` of 345 KB in 36 ms, a new message in 3 ms (debug build) |
-| Phoenix | Not tried. It imports none of Security's `SecTrust` functions, which speaks against pinning but does not prove it |
+| Phoenix | Not tried: it needs full Nitro, which the test account does not have. It imports none of Security's `SecTrust` functions, which speaks against pinning but does not prove it |
 
 Not seen: a plugin that changes something on the screen (only the two that are on by default ran), voice, a long run.
 
