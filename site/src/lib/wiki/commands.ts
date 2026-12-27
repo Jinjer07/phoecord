@@ -26,7 +26,7 @@ export const CLI: { id: string; title: T; rows: [use: string, key: string][] }[]
     ["theme icons remove <id>", "cmd-theme-icons-remove"], ["theme elements on|off|dump|reset|tree", "cmd-theme-elements"],
   ] },
   { id: "cli-dev", title: ["For developers", "Для разработчиков", "Geliştiriciler için"], rows: [
-    ["dev console", "cmd-dev-console"], ["dev watch <folder>", "cmd-dev-watch"], ["dev record-fixtures", "cmd-dev-record-fixtures"], ["dev inspect-pe <exe>", "cmd-dev-inspect-pe"],
+    ["dev console", "cmd-dev-console"], ["dev watch <folder>", "cmd-dev-watch"], ["dev record-fixtures", "cmd-dev-record-fixtures"], ["dev phone", "cmd-dev-phone"], ["dev inspect-pe <exe>", "cmd-dev-inspect-pe"],
     ["sigs <exe>", "cmd-sigs"], ["check <exe>", "cmd-check"], ["signatures install <file>", "cmd-signatures-install"], ["signatures list", "cmd-signatures-list"],
   ] },
 ];
@@ -42,7 +42,7 @@ export const OPTIONS: [use: string, key: string][] = [
   ["theme install --yes", "cli-arg-theme-install-yes"], ["theme install --apply", "cli-arg-theme-install-apply"],
   ["theme import --out <file>", "cli-arg-theme-import-out"], ["theme import --name <name>", "cli-arg-theme-import-name"],
   ["theme elements dump --out <file>", "cli-arg-theme-elements-out"], ["theme elements tree --under <id>", "cli-arg-theme-elements-under"],
-  ["dev console --filter <text>", "cli-arg-dev-console-filter"], ["dev console --plugin <id>", "cli-arg-dev-console-plugin"], ["dev watch --once", "cli-arg-dev-watch-once"],
+  ["dev console --filter <text>", "cli-arg-dev-console-filter"], ["dev console --plugin <id>", "cli-arg-dev-console-plugin"], ["dev watch --once", "cli-arg-dev-watch-once"], ["dev phone --address <ip>", "cli-arg-dev-phone-address"], ["dev phone --port <n>", "cli-arg-dev-phone-port"],
 ];
 
 /** Texts of the app that explain nothing to a user: the parents of commands and what PhoeCord runs itself. */
