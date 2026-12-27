@@ -6,11 +6,11 @@ There are 40 network plugins to try, by [`../../PLUGINS.md`](../../PLUGINS.md) w
 
 | | Count |
 |:--|--:|
-| Seen working | 20 |
+| Seen working | 22 |
 | Seen not working | 2 |
 | Partly seen, open | 1 |
-| Not tried yet | 16 |
-| Cannot be tried here | 2 |
+| Not tried yet | 13 |
+| Cannot be tried here | 3 |
 
 ## Seen working
 
@@ -27,7 +27,7 @@ There are 40 network plugins to try, by [`../../PLUGINS.md`](../../PLUGINS.md) w
 | AnsiColors | an `ansi` block typed without ESC arrives in colour |
 | AnonymiseFileNames | a photo arrives with a random name |
 | NoReplyMention | with "@ ON" in the reply bar the reply went out without a ping |
-| DeArrow | the title of a YouTube embed replaced |
+| DeArrow | the title of a YouTube embed replaced in the chat; in search results it stays as it was |
 | BlockKeywords | a message with a blocked word is not on the screen |
 | FixCodeblockGap | no empty line under a code block; not compared with the plugin off |
 | BetterGifAltText | "GIF - happy cat dance" as the image's description |
@@ -36,6 +36,8 @@ There are 40 network plugins to try, by [`../../PLUGINS.md`](../../PLUGINS.md) w
 | CustomCommands | `/phoecord tags` with `action:list` answers, for this user only. It needs the `commands` plugin on and a restart of Discord |
 | FriendInvites | `/phoecord view-friend-invites` answers that there are none; making and revoking one not tried |
 | ShowHiddenChannels | "No Access" channels with a lock in the list; opening one shows its kind, category and date. After a restart of Discord |
+| petpet | `/phoecord petpet` with a `user` posts the GIF; the first one took 3.7 s |
+| BetterSearch | `embedType:video` in the search of a DM finds only the message with a video embed |
 
 ## Seen not working
 
@@ -50,7 +52,7 @@ There are 40 network plugins to try, by [`../../PLUGINS.md`](../../PLUGINS.md) w
 
 ## Not tried yet
 
-BetterSearch, FakeProfileThemes, FixImagesQuality, KeywordNotify, MusicRichPresence, NewGuildSettings, NoBlockedMessages, NoProfileThemes, OverrideForumDefaults, petpet, RelationshipNotifier, SpotifyShareCommands, StickerPaste, ValidReply, ValidUser, VoiceRejoin.
+FakeProfileThemes, FixImagesQuality, KeywordNotify, MusicRichPresence, NewGuildSettings, NoBlockedMessages, NoProfileThemes, OverrideForumDefaults, RelationshipNotifier, StickerPaste, ValidReply, ValidUser, VoiceRejoin.
 
 After them: all that work switched on together for a longer run.
 
@@ -58,3 +60,4 @@ After them: all that work switched on together for a longer run.
 
 - iLoveSpam: needs an account Discord marks as a spammer.
 - GameActivityToggle: a phone reports no games.
+- SpotifyShareCommands: the test account has no Spotify connected.
