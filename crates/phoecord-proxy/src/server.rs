@@ -43,7 +43,7 @@ const ACCEPT_PAUSE: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// The next connection. A failed accept (no free file descriptor, a client that gave up while it
 /// waited) is that attempt's problem alone: the proxy goes on.
-async fn next_connection<T, F>(mut accept: impl FnMut() -> F) -> T
+pub(crate) async fn next_connection<T, F>(mut accept: impl FnMut() -> F) -> T
 where
     F: Future<Output = std::io::Result<T>>,
 {
@@ -141,7 +141,7 @@ async fn front(
     Ok(Response::new(empty()))
 }
 
-async fn tunnel(
+pub(crate) async fn tunnel(
     mut io: TokioIo<hyper::upgrade::Upgraded>,
     host: &str,
     port: u16,
@@ -153,7 +153,11 @@ async fn tunnel(
     Ok(())
 }
 
-async fn mitm(app: Arc<Proxy>, io: TokioIo<hyper::upgrade::Upgraded>, host: String) -> Result<()> {
+pub(crate) async fn mitm(
+    app: Arc<Proxy>,
+    io: TokioIo<hyper::upgrade::Upgraded>,
+    host: String,
+) -> Result<()> {
     let upstream = app.host_pool(&host)?;
     // Open a connection to the host while the client is still in its TLS handshake with us, so
     // its first request does not wait for one (the gateway host opens its own websocket).

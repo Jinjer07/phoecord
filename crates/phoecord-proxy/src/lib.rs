@@ -22,6 +22,7 @@ pub mod mic_relay;
 pub mod modal_relay;
 pub mod multipart;
 pub mod peer;
+pub mod phone;
 pub mod pool;
 pub mod process;
 pub mod profile_cache;

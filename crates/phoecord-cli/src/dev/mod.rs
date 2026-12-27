@@ -3,6 +3,7 @@
 pub mod console;
 mod inject;
 mod inspect_pe;
+mod phone;
 mod record;
 mod watch;
 
@@ -21,6 +22,8 @@ pub enum DevCmd {
     InspectPe(inspect_pe::InspectPeArgs),
     /// Record decoded gateway events as fixtures into a folder outside the repository.
     RecordFixtures(record::Args),
+    /// The proxy for one phone in the same network (a trial for iOS).
+    Phone(phone::Args),
     /// Launcher injection (2.1.7 prototype): start an exe suspended and load a DLL into it before
     /// it runs any of its own code. Windows only.
     Inject(inject::InjectArgs),
@@ -32,6 +35,7 @@ pub fn run(cmd: DevCmd, paths: &Paths, l10n: &Localizer) -> Result<()> {
         DevCmd::Watch(args) => watch::run(args, paths, l10n),
         DevCmd::InspectPe(args) => inspect_pe::run(args, l10n),
         DevCmd::RecordFixtures(args) => record::run(args, paths, l10n),
+        DevCmd::Phone(args) => phone::run(args, paths, l10n),
         DevCmd::Inject(args) => inject::run(args, l10n),
     }
 }

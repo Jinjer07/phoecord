@@ -737,6 +737,17 @@ dev-record-listening = { $listen } adresinde kaydediliyor, hedef klasör: { $pat
 dev-record-done = Kayıt durdu. { $path } klasöründeki dosyalar kişisel veri barındırıyor: önce onları temizle, sonra klasörü sil.
 dev-record-err-in-repo = kayıt klasörü { $path } git deposunun dışında olmalı: kaydedilen dosyalar kişisel veri barındırır
 dev-record-err-port = { $listen } zaten kullanımda; önce çalışan PhoeCord'u durdur (`phoecord stop`)
+cmd-dev-phone = PhoeCord'u aynı Wi-Fi ağındaki bir iPhone için çalıştır (deneme)
+cli-arg-dev-phone-address = Bulunan adres yanlışsa (VPN yüzünden) bu bilgisayarın yerel ağdaki adresi
+cli-arg-dev-phone-port = Telefonun bağlandığı port
+dev-phone-open =
+    Bunu aynı Wi-Fi ağındaki iPhone'da aç ve oradaki adımları izle:
+    { $link }
+    Sertifikanın SHA-256 parmak izi, iPhone'da karşılaştır:
+    { $fingerprint }
+    Bağlantıyı ilk açan cihaz, PhoeCord durana kadar telefon sayılır; bu yüzden onu bu bilgisayarda açma. Bağlantı her başlatmada yenilenir.
+    Bağlantı gizli bir anahtar içeriyor: kimseyle paylaşma. Telefonda Discord'u kullanırken bunu açık tut; durdurmak için Ctrl+C'ye bas.
+dev-phone-err-listen = { $listen } adresinde telefon beklenemiyor; bu bilgisayarın yerel ağdaki adresini --address ile ver
 
 # Launcher injection (2.1.7 prototype): `phoecord dev inject <exe>`.
 dev-inject-err-no-dll = yükleyici DLL'i bu yolda bulunamadı: { $path }

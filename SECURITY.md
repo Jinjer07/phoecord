@@ -14,14 +14,33 @@ To read API and Gateway traffic, PhoeCord terminates TLS itself and shows the cl
 | | |
 |:---|:---|
 | **Where it is created** | On your computer, on first run (`phoecord setup`). There are no prebuilt keys in the repository or in releases |
-| **Where it is sent** | Nowhere. Neither the key nor the certificate ever leaves your machine: no network, no telemetry, no developers. PhoeCord has no telemetry |
+| **Where it is sent** | Nowhere. Neither the key nor the certificate ever leaves your machine: no network, no telemetry, no developers (`phoecord dev phone` gives your own phone the certificate, never the key). PhoeCord has no telemetry |
 | **Uniqueness** | Every install has its own CA. A leak of one affects no one else |
 | **What it can sign** | Only `discord.com`, `discordapp.com`, `discord.gg` and their subdomains, enforced by an X.509 name constraint. Even a leaked key cannot impersonate your bank, your mail or any other site |
 | **Where it lives** | `ca.pem` and `ca.key` in PhoeCord's data folder. `ca.key` is written readable by its owner only |
 | **Lifetime** | 10 years; delete and recreate it at any time |
 | **How to remove it** | `phoecord untrust` removes the CA from the trust stores, then delete the data folder |
 
-All other traffic (CDN, media, voice, other sites) goes through a plain tunnel: PhoeCord does not decrypt it. The proxy accepts connections from `127.0.0.1` only and refuses everything else.
+All other traffic (CDN, media, voice, other sites) goes through a plain tunnel: PhoeCord does not decrypt it. The proxy accepts connections from `127.0.0.1` only and refuses everything else; the one exception is a command for developers, below.
+
+## A phone in the same network (`phoecord dev phone`, a trial)
+
+This command lets one iPhone use PhoeCord on this computer. It is off unless you start it, nothing else of PhoeCord starts it, and it ends with the command. It has a listener of its own on one address of the local network; the usual listener stays as it is.
+
+| | |
+|:---|:---|
+| **Who gets in** | The first address in the local network that opens the link. The link holds a random 130-bit key, new at every start, kept in memory only, compared in constant time and never logged. Every other address is refused, even with the link |
+| **What it can reach** | Discord's domains on port 443. Everything else is refused, this computer's own ports included. The dev console is not served there |
+| **What travels in the open** | The page, the certificate and the automatic proxy configuration go over plain HTTP. Discord's traffic does not: it is TLS from the phone to this computer and from here to Discord |
+
+What somebody in the same Wi-Fi can do:
+
+- **Read the link** when the phone opens it. After that it is worth nothing from another address: the phone is already in.
+- **Take the phone's address**, when the phone is gone or by faking it. They can then send their own Discord traffic through your PhoeCord, with your plugins. They do not get your token or your messages: those are in the phone's TLS connections.
+- **Change what the phone gets over HTTP**: put a certificate of their own in the place of yours, or another proxy into the configuration. With their certificate trusted they could read the phone's traffic, and not only Discord's. So compare the fingerprint on the iPhone with the one on the computer before you install it. Another proxy alone only sees which sites the phone connects to, and can block them.
+- **See** that the phone talks to this computer, and Discord's host names.
+
+Use it only in a Wi-Fi network you trust, and take the proxy setting and the certificate off the phone afterwards. The iPhone trusts the certificate for Discord's domains only, but for as long as it is installed: whoever has this computer's `ca.key` can read the phone's Discord traffic.
 
 ## The loader (UI layer)
 
@@ -102,7 +121,7 @@ In a private report, describe what you found, how to reproduce it and what it af
 
 - The CA signs anything outside Discord's domains, or the name constraint can be bypassed.
 - The CA key, a Discord token or traffic contents leave the computer or are readable by other users of the system.
-- The proxy accepts connections from anywhere but `127.0.0.1`, or decrypts hosts outside the `intercept` list.
+- The proxy accepts connections from anywhere but `127.0.0.1` (with `phoecord dev phone` running: from anything but that one phone), or decrypts hosts outside the `intercept` list.
 - A WASM plugin escapes the sandbox or receives events it did not subscribe to.
 - The loader loads code the user did not install (DLL hijacking through PhoeCord).
 

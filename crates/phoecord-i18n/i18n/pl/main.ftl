@@ -738,6 +738,17 @@ dev-record-listening = Nagrywanie na { $listen } do { $path }. Użyj konta jedno
 dev-record-done = Nagrywanie zatrzymane. Pliki w { $path } zawierają dane osobowe: oczyść je, a potem usuń folder.
 dev-record-err-in-repo = folder nagrań musi być poza repozytorium git { $path }: nagrane pliki zawierają dane osobowe
 dev-record-err-port = { $listen } jest już używany; najpierw zatrzymaj działający PhoeCord (`phoecord stop`)
+cmd-dev-phone = Uruchom PhoeCord dla iPhone'a w tej samej sieci Wi-Fi (próba)
+cli-arg-dev-phone-address = Adres tego komputera w sieci lokalnej, jeśli znaleziony jest zły (przez VPN)
+cli-arg-dev-phone-port = Port, z którym łączy się telefon
+dev-phone-open =
+    Otwórz to na iPhonie w tej samej sieci Wi-Fi i wykonaj podane tam kroki:
+    { $link }
+    Odcisk SHA-256 certyfikatu, do porównania na iPhonie:
+    { $fingerprint }
+    Pierwsze urządzenie, które otworzy link, jest telefonem do zatrzymania PhoeCord, więc nie otwieraj go na tym komputerze. Link jest nowy przy każdym uruchomieniu.
+    Link zawiera tajny klucz: nie udostępniaj go. Nie zamykaj programu, gdy używasz Discorda na telefonie; naciśnij Ctrl+C, aby zatrzymać.
+dev-phone-err-listen = nie można czekać na telefon na { $listen }; podaj adres tego komputera w sieci lokalnej przez --address
 
 # Launcher injection (2.1.7 prototype): `phoecord dev inject <exe>`.
 dev-inject-err-no-dll = nie znaleziono DLL loadera w { $path }

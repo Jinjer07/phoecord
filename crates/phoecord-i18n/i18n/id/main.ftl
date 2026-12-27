@@ -737,6 +737,17 @@ dev-record-listening = Merekam di { $listen } ke { $path }. Gunakan akun sementa
 dev-record-done = Perekaman dihentikan. File di { $path } berisi data pribadi: bersihkan dulu, lalu hapus foldernya.
 dev-record-err-in-repo = folder perekaman harus di luar repositori git { $path }: file rekaman berisi data pribadi
 dev-record-err-port = { $listen } sudah dipakai; hentikan PhoeCord yang berjalan dulu (`phoecord stop`)
+cmd-dev-phone = Jalankan PhoeCord untuk iPhone di jaringan Wi-Fi yang sama (uji coba)
+cli-arg-dev-phone-address = Alamat komputer ini di jaringan lokal, jika yang ditemukan salah (karena VPN)
+cli-arg-dev-phone-port = Port yang dihubungi ponsel
+dev-phone-open =
+    Buka ini di iPhone, di jaringan Wi-Fi yang sama, lalu ikuti langkahnya:
+    { $link }
+    Sidik jari SHA-256 sertifikat, untuk dicocokkan di iPhone:
+    { $fingerprint }
+    Perangkat pertama yang membuka tautan menjadi ponselnya sampai PhoeCord berhenti, jadi jangan buka di komputer ini. Tautannya baru setiap kali dijalankan.
+    Tautan ini berisi kunci rahasia: jangan dibagikan. Biarkan ini berjalan selama memakai Discord di ponsel; tekan Ctrl+C untuk berhenti.
+dev-phone-err-listen = tidak bisa menunggu ponsel di { $listen }; berikan alamat komputer ini di jaringan lokal dengan --address
 
 # Launcher injection (2.1.7 prototype): `phoecord dev inject <exe>`.
 dev-inject-err-no-dll = DLL loader tidak ditemukan di { $path }

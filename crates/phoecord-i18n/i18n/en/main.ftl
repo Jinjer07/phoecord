@@ -737,6 +737,17 @@ dev-record-listening = Recording on { $listen } into { $path }. Use a throwaway 
 dev-record-done = Recording stopped. The files in { $path } hold personal data: scrub them, then delete the folder.
 dev-record-err-in-repo = the recording folder must be outside the git repository { $path }: recorded files hold personal data
 dev-record-err-port = { $listen } is already in use; stop the running PhoeCord first (`phoecord stop`)
+cmd-dev-phone = Run PhoeCord for an iPhone in the same Wi-Fi network (a trial)
+cli-arg-dev-phone-address = This computer's address in the local network, when the one found is wrong (a VPN)
+cli-arg-dev-phone-port = The port the phone connects to
+dev-phone-open =
+    Open this on the iPhone, in the same Wi-Fi network, and follow the steps there:
+    { $link }
+    The certificate's SHA-256 fingerprint, to compare on the iPhone:
+    { $fingerprint }
+    The first device that opens the link is the phone until PhoeCord stops, so do not open it on this computer. The link is new at every start.
+    The link holds a secret key: do not share it. Keep this running while you use Discord on the phone; press Ctrl+C to stop.
+dev-phone-err-listen = cannot listen for the phone on { $listen }; give this computer's address in the local network with --address
 
 # Launcher injection (2.1.7 prototype): `phoecord dev inject <exe>`.
 dev-inject-err-no-dll = loader DLL not found at { $path }

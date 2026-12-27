@@ -6,7 +6,7 @@ It began on 25.12.2026 as a trial: does PhoeCord's code run inside Discord Phoen
 
 ## Status
 
-25.12.2026: **18 tasks, 15 closed.** 5.1.1 and 5.1.2 are answered; 5.1.3 (loader, patcher) and 5.2.1 (the shared code for Android) are built. 26.12.2026: **it works in an emulator.** Inside Phoenix 359.24 (Android 15, arm64, on an Apple Silicon Mac) the loader starts, the hooks are in, NoTrack answers `/science` and MessageLogger keeps deleted messages. What only a phone can tell is left of 5.1.4: nobody has run it on a real phone with Phoenix yet. **The trial ended with a yes**: stage 5.4 is the way to a version for users.
+25.12.2026: **19 tasks, 15 closed.** 5.1.1 and 5.1.2 are answered; 5.1.3 (loader, patcher) and 5.2.1 (the shared code for Android) are built. 26.12.2026: **it works in an emulator.** Inside Phoenix 359.24 (Android 15, arm64, on an Apple Silicon Mac) the loader starts, the hooks are in, NoTrack answers `/science` and MessageLogger keeps deleted messages. What only a phone can tell is left of 5.1.4: nobody has run it on a real phone with Phoenix yet. **The trial ended with a yes**: stage 5.4 is the way to a version for users.
 
 ## Decisions
 
@@ -84,3 +84,4 @@ From the trial to something a user can install.
 | Task | What | Who | Status |
 |:--|:--|:--|:--|
 | **5.5.1** | Can PhoeCord work in Discord for iPhone: is Phoenix in the app, is there a bridge as on Android, how our code gets in, which hooks iOS leaves without a jailbreak, what a user has to do. The answer: go on or stop, in [`ai/ios-facts.md`](ai/ios-facts.md) | jinjer | ✅ closed (2026-12-27): changing the app is "stop, for now"; through our proxy on a computer the untouched app works in the old client, Phoenix not tried |
+| **5.5.2** | The network way in Phoenix on the iPhone: does it connect or pin, do requests and the gateway pass, does MessageLogger work, what happens when the proxy goes away. `phoecord dev phone` is made for it | jinjer | in work: in the old client all of it works (27.12.2026); Phoenix waits for an account with full Nitro |
