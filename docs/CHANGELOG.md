@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Added
+
+- A trial for iPhone, for developers: `phoecord dev phone` lets one iPhone in the same Wi-Fi network use PhoeCord on the computer, without changing Discord on the phone. The phone opens a link with a secret key, new at every start; the first one to open it is the only one let in, and only Discord's traffic goes to the computer. Network plugins only. Seen on an iPhone with Discord's old client: MessageLogger keeps a deleted message on the screen, and with PhoeCord stopped the phone goes on without it. Not tried in Phoenix yet.
+
 ### Changed
 
 - ReadReceipts: "Sent" and "Seen" now stand under your last message in a group DM too. "Seen" comes once anyone in the group did something after it, with the avatars of up to three of them and the number of the others ("+4"); with the avatars turned off it says "Seen by 2". Who leaves the group goes out of the line, who joins later counts once they do something. Still a guess, as in a 1:1 DM, and not in servers.
@@ -49,7 +53,6 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - **BetterFolders** is back, now as in Vencord: an open server folder shows its servers in a column of its own beside the server list, and the column goes when no folder is open. Vencord's settings close the other folders when you open one, close all on Home or on a server without a folder, open a server's folder when you go to it, and more. Off by default, needs a restart of Discord. With HorizontalServerList on there is no column: the row shows an open folder's servers itself.
 - phoecord.dev has a new look: a phoenix of fire on the home and download pages, drawn in the browser. It burns down to embers as you scroll and rises again at the end. A download button burns when it is pressed and is born again, while the file already downloads. The popular plugins show what they do. A button stops the fire, with reduced motion nothing moves, and a device too slow for the fire gets a still picture.
 - Phase 5, 5.5.1: a first look at iOS, nothing to install yet. Discord's iPhone app cannot be changed on the user's side for now; its traffic can go through PhoeCord on a computer in the same network ([`ios-facts.md`](phase-5/ai/ios-facts.md)).
-- A trial for iPhone, for developers: `phoecord dev phone` lets one iPhone in the same Wi-Fi network use PhoeCord on the computer, without changing Discord on the phone. The phone opens a link with a secret key, new at every start; the first one to open it is the only one let in, and only Discord's traffic goes to the computer. Network plugins only. Seen on an iPhone with Discord's old client: MessageLogger keeps a deleted message on the screen, and with PhoeCord stopped the phone goes on without it. Not tried in Phoenix yet.
 
 ### Changed
 
