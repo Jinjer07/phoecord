@@ -8,6 +8,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 - **PinDMs**: group chats go into the categories too (#1584). Right-click a group in the DM list: "Pin DMs" is there with the same entries as for a DM. A group you left loses its pin; the pins you have stay as they are. Windows and Linux.
 
+### Changed
+
+- Phase 5, 5.5.2: seven more network plugins seen on an iPhone in Discord's old client, 31 in all ([`ios-plugins.md`](phase-5/ai/ios-plugins.md)).
+
 ### Fixed
 
 - Your own menu in the member list no longer flickers: it has no Message and no Add Note, so a redraw was not told as a user menu and PhoeCord's entries came and went. Reported by UnLedMann. Not checked live.

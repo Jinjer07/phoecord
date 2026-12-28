@@ -6,10 +6,10 @@ There are 40 network plugins to try, by [`../../PLUGINS.md`](../../PLUGINS.md) w
 
 | | Count |
 |:--|--:|
-| Seen working | 24 |
+| Seen working | 31 |
 | Seen not working | 0 |
-| Partly seen, open | 1 |
-| Not tried yet | 13 |
+| Partly seen, open | 2 |
+| Not seen yet | 5 |
 | Cannot be tried here | 3 |
 
 ## Seen working
@@ -38,6 +38,13 @@ There are 40 network plugins to try, by [`../../PLUGINS.md`](../../PLUGINS.md) w
 | ShowHiddenChannels | "No Access" channels with a lock in the list; opening one shows its kind, category and date. After a restart of Discord |
 | petpet | `/phoecord petpet` with a `user` posts the GIF; the first one took 3.7 s |
 | BetterSearch | `embedType:video` in the search of a DM finds only the message with a video embed |
+| NewGuildSettings | a server joined from the phone is muted at once, with @everyone and role mentions off |
+| OverrideForumDefaults | with `defaultLayout = 2` and `defaultSortOrder = 1` a forum's menu shows gallery and date posted as chosen, and the newer post comes before an older one with a later reply |
+| StickerPaste | a picked server sticker is held, with a note from PhoeCord; the second account sees nothing until the next text goes out, then both in one message. The free account cannot pick a sticker in a DM, so this needs a server's own sticker |
+| VoiceRejoin | Discord closed in a voice channel and opened 25 s later: back in it, still muted. The channel was empty, so `preventReconnectIfCallEnded = "none"` was set; without it the plugin saw that nobody was there and stayed out |
+| KeywordNotify | a message with the word, from a muted server, raises the notification (log). Desktop notifications were switched off for the run, so the notification itself was not seen |
+| ValidUser | a mention shown as "unknown-user" in the browser gets a placeholder with the id, since Discord refused the lookup (403). A name from a lookup that succeeds was not seen |
+| NoProfileThemes | a profile's theme colours are gone after a restart of Discord. A profile effect stays |
 
 ## Made to work
 
@@ -55,10 +62,15 @@ There are 40 network plugins to try, by [`../../PLUGINS.md`](../../PLUGINS.md) w
 | Plugin | Seen | Open |
 |:--|:--|:--|
 | OnePingPerDM | later messages of a DM marked silent (log) | the sound |
+| FixImagesQuality | pictures still load with `originalImagesInChat` on | whether the original is loaded: the phone gets pictures from the CDN directly, which the log does not show |
 
-## Not tried yet
+## Not seen yet
 
-FakeProfileThemes, FixImagesQuality, KeywordNotify, MusicRichPresence, NewGuildSettings, NoBlockedMessages, NoProfileThemes, OverrideForumDefaults, RelationshipNotifier, StickerPaste, ValidReply, ValidUser, VoiceRejoin.
+- ValidReply: switched on, but Discord sent the quoted message itself each time, so the plugin had nothing to do.
+- FakeProfileThemes: needs a profile with a theme in its description.
+- MusicRichPresence: needs a Last.fm account.
+- NoBlockedMessages: needs one test account to block the other.
+- RelationshipNotifier: needs one test account to unfriend the other.
 
 After them: all that work switched on together for a longer run.
 
