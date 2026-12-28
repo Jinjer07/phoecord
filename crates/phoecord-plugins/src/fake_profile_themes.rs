@@ -16,12 +16,18 @@
 //! Only `user_profile.bio` is read; a per-server bio does not carry a fake theme.
 //! Order matters when `no_profile_themes` is also on: it runs after this plugin and removes
 //! everyone else's colours, fake ones included, as Vencord does.
+//!
+//! On an iPhone the old client draws the hidden characters as a row of boxes behind the bio's text,
+//! so there they are taken out of other people's bios once read ([`without_theme`]). Your own bio
+//! keeps them: the client may save what it was given, and the theme would be gone for everyone.
 
+use crate::iphone::Iphone;
 use crate::no_profile_themes::{PROFILES, profile_route};
 use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
 
 pub struct FakeProfileThemes {
     manifest: Manifest,
+    iphone: Iphone,
 }
 
 impl FakeProfileThemes {
@@ -38,6 +44,7 @@ impl FakeProfileThemes {
                 m.vencord = Some("FakeProfileThemes".into());
                 m
             },
+            iphone: Iphone::default(),
         }
     }
 }
@@ -76,6 +83,79 @@ pub fn decode(bio: &str) -> Option<[i64; 2]> {
         })
 }
 
+/// `bio` without the colours hidden in it and the space [`encode`] puts before them; `None` when
+/// there are none. Other tag characters stay: the flags of England, Scotland and Wales are made of
+/// them.
+fn without_theme(bio: &str) -> Option<String> {
+    // One ASCII byte for each character, so that a position in one is a position in the other.
+    let ascii: String = bio
+        .chars()
+        .map(|c| match c as u32 {
+            tag @ 0xE0000..=0xE007F => (tag - 0xE0000) as u8 as char,
+            _ => '\0',
+        })
+        .collect();
+    let mut kept = String::with_capacity(bio.len());
+    let mut skip = 0;
+    let mut found = false;
+    for (i, c) in bio.chars().enumerate() {
+        if skip > 0 {
+            skip -= 1;
+            continue;
+        }
+        let pair = ascii[i..].strip_prefix("[#");
+        if let Some(pair) = pair.filter(|p| parse_pair(p).is_some()) {
+            // What is left of the pair after `[`: `#`, and up to its `]`.
+            skip = 1 + pair.find(']').map_or(0, |end| end + 1);
+            found = true;
+            if kept.ends_with(' ') {
+                kept.pop();
+            }
+        } else {
+            kept.push(c);
+        }
+    }
+    found.then_some(kept)
+}
+
+/// Takes the hidden colours out of each bio of a profile answer.
+fn clean_bios(body: &mut Val) -> bool {
+    let mut changed = false;
+    for part in ["user", "user_profile", "guild_member_profile"] {
+        let Some(part) = body.get_mut(part) else {
+            continue;
+        };
+        if let Some(bio) = part.str_at(&["bio"]).and_then(without_theme) {
+            part.set("bio", Val::Str(bio));
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Fills `theme_colors` from the bio. `nitro_first`: not when the profile has real ones.
+fn show_theme(body: &mut Val, nitro_first: bool) -> bool {
+    let Some(profile) = body.get_mut(PROFILES[0]) else {
+        return false;
+    };
+    let has_nitro_colors = profile
+        .get("theme_colors")
+        .is_some_and(|c| !matches!(c, Val::Null));
+    if nitro_first && has_nitro_colors {
+        return false;
+    }
+    let Some([primary, accent]) = profile.str_at(&["bio"]).and_then(decode) else {
+        return false;
+    };
+    profile.set(
+        "theme_colors",
+        Val::List(vec![Val::Int(primary), Val::Int(accent)]),
+    );
+    // Vencord's `premiumType: 2`: without Nitro the client ignores `theme_colors`.
+    body.set("premium_type", Val::Int(2));
+    true
+}
+
 /// `[#` hex `,#` hex `]`, the first occurrence.
 fn first_pair(ascii: &str) -> Option<[i64; 2]> {
     let mut rest = ascii;
@@ -111,11 +191,13 @@ impl Plugin for FakeProfileThemes {
     }
 
     fn wants(&self, event: &EventKind) -> bool {
-        matches!(event, EventKind::RestResponse { method, route }
-            if profile_route(method, route).is_some())
+        Iphone::wants(event)
+            || matches!(event, EventKind::RestResponse { method, route }
+                if profile_route(method, route).is_some())
     }
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
+        self.iphone.see(&event);
         let Event::RestResponse {
             method,
             route,
@@ -125,32 +207,23 @@ impl Plugin for FakeProfileThemes {
         else {
             return Verdict::Pass;
         };
-        if profile_route(method, route).is_none() {
+        let Some(owner) = profile_route(method, route) else {
             return Verdict::Pass;
-        }
+        };
         let nitro_first = host
             .setting("nitroFirst")
             .and_then(|v| v.as_bool())
             .unwrap_or(true);
-        let Some(profile) = body.get_mut(PROFILES[0]) else {
-            return Verdict::Pass;
-        };
-        let has_nitro_colors = profile
-            .get("theme_colors")
-            .is_some_and(|c| !matches!(c, Val::Null));
-        if nitro_first && has_nitro_colors {
-            return Verdict::Pass;
+        let mut changed = show_theme(body, nitro_first);
+        // Until the gateway says who "me" is, the bio could be your own.
+        if self.iphone.is() && host.self_id().is_some_and(|me| me != owner) {
+            changed |= clean_bios(body);
         }
-        let Some([primary, accent]) = profile.str_at(&["bio"]).and_then(decode) else {
-            return Verdict::Pass;
-        };
-        profile.set(
-            "theme_colors",
-            Val::List(vec![Val::Int(primary), Val::Int(accent)]),
-        );
-        // Vencord's `premiumType: 2`: without Nitro the client ignores `theme_colors`.
-        body.set("premium_type", Val::Int(2));
-        Verdict::Changed
+        if changed {
+            Verdict::Changed
+        } else {
+            Verdict::Pass
+        }
     }
 }
 
@@ -273,6 +346,73 @@ mod tests {
             chain.rest_response(&mut host, "GET", "/users/7/profile", 403, &mut body),
             Outcome::Untouched
         );
+    }
+
+    #[test]
+    fn only_the_hidden_colours_leave_a_bio() {
+        let theme = encode(0xff0000, 0x0000ff);
+        let clean = |bio: &str| without_theme(bio);
+        assert_eq!(clean(&format!("test{theme}")).as_deref(), Some("test"));
+        assert_eq!(clean(&format!("a{theme} b")).as_deref(), Some("a b"));
+        assert_eq!(
+            clean(&format!("a{theme}\n{theme}é")).as_deref(),
+            Some("a\né")
+        );
+        assert_eq!(clean(theme.trim_start()).as_deref(), Some(""));
+        assert_eq!(clean("plain [#ff0000,#0000ff] é"), None);
+        assert_eq!(clean(""), None);
+        // The flag of England: a black flag and the tag characters of "gbeng" and "cancel".
+        let england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
+        assert_eq!(clean(england), None);
+        assert_eq!(
+            clean(&format!("{england}{theme}")).as_deref(),
+            Some(england)
+        );
+    }
+
+    #[test]
+    fn the_hidden_colours_leave_other_peoples_bios_on_an_iphone_only() {
+        let bio = format!("test{}", encode(1, 2));
+        let shown = |p: &FakeProfileThemes, me: Option<u64>, colors: &str| {
+            let mut host = Cfg {
+                me,
+                ..Cfg::default()
+            };
+            let mut body = profile(&bio, colors);
+            body.get_mut("user")
+                .unwrap()
+                .set("bio", Val::Str(bio.as_str().into()));
+            let event = Event::RestResponse {
+                method: "GET",
+                route: "/users/7/profile",
+                status: 200,
+                body: &mut body,
+            };
+            p.on_event(&mut host, event);
+            let of = |part| body.str_at(&[part, "bio"]).unwrap().to_string();
+            assert_eq!(of("user"), of("user_profile"));
+            (
+                of("user"),
+                body.at(&["user_profile", "theme_colors"]).cloned(),
+            )
+        };
+        let fake = Some(Val::List(vec![Val::Int(1), Val::Int(2)]));
+
+        let p = FakeProfileThemes::new();
+        assert_eq!(shown(&p, Some(9), "null"), (bio.clone(), fake.clone()));
+        for os in crate::iphone::OTHERS {
+            crate::iphone::identify(&p, "iOS");
+            crate::iphone::identify(&p, os);
+            assert_eq!(shown(&p, Some(9), "null"), (bio.clone(), fake.clone()));
+        }
+        crate::iphone::identify(&p, "iOS");
+        assert_eq!(shown(&p, Some(9), "null"), ("test".into(), fake.clone()));
+        // Real Nitro colours win, and the boxes go all the same.
+        let nitro = Some(Val::List(vec![Val::Int(9), Val::Int(9)]));
+        assert_eq!(shown(&p, Some(9), "[9,9]"), ("test".into(), nitro));
+        // Your own bio, or one that could be.
+        assert_eq!(shown(&p, Some(7), "null"), (bio.clone(), fake.clone()));
+        assert_eq!(shown(&p, None, "null"), (bio.clone(), fake));
     }
 
     #[test]

@@ -45,7 +45,7 @@ There are 40 network plugins to try, by [`../../PLUGINS.md`](../../PLUGINS.md) w
 | KeywordNotify | a message with the word, from a muted server, raises the notification (log). Desktop notifications were switched off for the run, so the notification itself was not seen |
 | ValidUser | a mention shown as "unknown-user" in the browser gets a placeholder with the id, since Discord refused the lookup (403). A name from a lookup that succeeds was not seen |
 | NoProfileThemes | a profile's theme colours are gone after a restart of Discord. A profile effect stays |
-| FakeProfileThemes | a bio with a hidden `[#ff0000,#0000ff]` turns the profile red to blue. The old client on the iPhone draws the hidden characters as a row of boxes behind the bio's text |
+| FakeProfileThemes | a bio with a hidden `[#ff0000,#0000ff]` turns the profile red to blue. The old client on the iPhone drew the hidden characters as a row of boxes behind the bio's text; they are taken out there since, seen the same day. Your own bio still shows them |
 | NoBlockedMessages | a live message of a blocked account leaves no trace; with the plugin off the "1 blocked message" line comes. With `filter_history` the older ones are gone too after a restart of Discord |
 | RelationshipNotifier | unfriended by the second account: the notification goes out at once (log). Blocking and unblocking from the phone raises none. Desktop notifications were switched off for the run |
 
