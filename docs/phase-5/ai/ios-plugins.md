@@ -6,10 +6,10 @@ There are 40 network plugins to try, by [`../../PLUGINS.md`](../../PLUGINS.md) w
 
 | | Count |
 |:--|--:|
-| Seen working | 34 |
+| Seen working | 36 |
 | Seen not working | 0 |
-| Partly seen, open | 2 |
-| Not seen yet | 2 |
+| Partly seen, open | 1 |
+| Not seen yet | 1 |
 | Cannot be tried here | 3 |
 
 ## Seen working
@@ -48,6 +48,8 @@ There are 40 network plugins to try, by [`../../PLUGINS.md`](../../PLUGINS.md) w
 | FakeProfileThemes | a bio with a hidden `[#ff0000,#0000ff]` turns the profile red to blue. The old client on the iPhone drew the hidden characters as a row of boxes behind the bio's text; they are taken out there since, seen the same day. Your own bio still shows them |
 | NoBlockedMessages | a live message of a blocked account leaves no trace; with the plugin off the "1 blocked message" line comes. With `filter_history` the older ones are gone too after a restart of Discord |
 | RelationshipNotifier | unfriended by the second account: the notification goes out at once (log). Blocking and unblocking from the phone raises none. Desktop notifications were switched off for the run |
+| FixImagesQuality | with `originalImagesInChat = true` a 3000×2000 PNG in the chat comes from `cdn.discordapp.com`, all 4,133,179 bytes of the uploaded file; without it the phone connects to `media.discordapp.net`. Seen with a test build that also let the picture hosts through PhoeCord. Without the option the plugin does nothing on a phone |
+| ValidReply | opening a chat: "Message could not be loaded" over a reply becomes the message. Discord sent the message itself each time, so a test build took `referenced_message` and the original out of the page. A reply that arrives while its chat is open is not mended, see below |
 
 ## Made to work
 
@@ -60,16 +62,18 @@ There are 40 network plugins to try, by [`../../PLUGINS.md`](../../PLUGINS.md) w
 
   So the leak is real, and one save through PhoeCord with the plugin on cleans it up. Whoever stops using PhoeCord right after it keeps them in the account.
 
+## Known limit
+
+- **ValidReply, a reply arriving in an open chat**: the plugin lets it through, looks the message up and sends it in a `MESSAGE_UPDATE`. The client keeps "Message could not be loaded": it takes `referenced_message` from a new message or a loaded page, not from an update (seen on the iPhone, and read in Discord's web client, which shares its code). Opening the chat again should mend it, since the plugin knows the message by then; that was not tried. Only our test build made this happen: in every reply we saw, Discord had sent the message. Asking before the reply goes on would hold up the gateway, which plugins must not do. The same update is what Android gets for a loaded page (5.4.2), so it should fail there too; not tried.
+
 ## Partly seen
 
 | Plugin | Seen | Open |
 |:--|:--|:--|
 | OnePingPerDM | later messages of a DM marked silent (log) | the sound |
-| FixImagesQuality | pictures still load with `originalImagesInChat` on | whether the original is loaded: the phone gets pictures from the CDN directly, which the log does not show |
 
 ## Not seen yet
 
-- ValidReply: switched on, but Discord sent the quoted message itself each time, so the plugin had nothing to do.
 - MusicRichPresence: needs a Last.fm account.
 
 After them: all that work switched on together for a longer run.

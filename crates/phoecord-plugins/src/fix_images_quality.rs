@@ -14,7 +14,7 @@
 //! (task 2.3.9, `phoecord-loader` `hooks/attachment_size.rs`, in-process on Phoenix only).
 //!
 //! Not ported: the image viewer loading the original in the default mode, and images inside
-//! embeds. Unverified against a live client.
+//! embeds. Seen on an iPhone in the old client: the picture comes from the CDN as it was uploaded.
 
 use crate::state::dispatch_data_mut;
 use phoecord_core::route::lists_messages;

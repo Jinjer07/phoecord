@@ -10,7 +10,9 @@
 //! message was deleted". Replies whose `referenced_message` is already there (even `null`) are left
 //! alone. In a page of history the plugin first looks for the message in the same page, which costs
 //! no request. A gateway message does not wait for the lookup: it goes on as it is and gets the
-//! referenced message in a `MESSAGE_UPDATE` ([`crate::late`]).
+//! referenced message in a `MESSAGE_UPDATE` ([`crate::late`]). The client does not read the field
+//! from an update (seen on an iPhone in the old client), so an open chat keeps the error; the page
+//! of the chat opened again gets the message from the cache.
 //!
 //! The `around` form is used because `GET /channels/{id}/messages/{id}` is closed to user accounts.
 //!

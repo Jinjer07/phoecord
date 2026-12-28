@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Changed
+
+- Phase 5, 5.5.2: FixImagesQuality and ValidReply seen on an iPhone in Discord's old client, 36 network plugins in all ([`ios-plugins.md`](phase-5/ai/ios-plugins.md)).
+
 ### Fixed
 
 - macOS Canary 2.0.102262 and 2.0.102263: PhoeCord's own pages in Discord's settings are found again (#1606, #1610). Checked in the files of the builds, not run on a Mac.
