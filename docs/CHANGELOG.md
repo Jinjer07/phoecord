@@ -10,7 +10,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Changed
 
-- Phase 5, 5.5.2: seven more network plugins seen on an iPhone in Discord's old client, 31 in all ([`ios-plugins.md`](phase-5/ai/ios-plugins.md)).
+- Phase 5, 5.5.2: ten more network plugins seen on an iPhone in Discord's old client, 34 in all ([`ios-plugins.md`](phase-5/ai/ios-plugins.md)).
 
 ### Fixed
 
