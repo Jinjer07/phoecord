@@ -43,7 +43,7 @@ There are 40 network plugins to try, by [`../../PLUGINS.md`](../../PLUGINS.md) w
 | StickerPaste | a picked server sticker is held, with a note from PhoeCord; the second account sees nothing until the next text goes out, then both in one message. The free account cannot pick a sticker in a DM, so this needs a server's own sticker |
 | VoiceRejoin | Discord closed in a voice channel and opened 25 s later: back in it, still muted. The channel was empty, so `preventReconnectIfCallEnded = "none"` was set; without it the plugin saw that nobody was there and stayed out |
 | KeywordNotify | a message with the word, from a muted server, raises the notification (log). Desktop notifications were switched off for the run, so the notification itself was not seen |
-| ValidUser | a mention shown as "unknown-user" in the browser gets a placeholder with the id, since Discord refused the lookup (403). A name from a lookup that succeeds was not seen |
+| ValidUser | a mention shown as "unknown-user" in the browser gets a placeholder with the id, since Discord refused the lookup (403). Another one, which Discord answered, shows the name |
 | NoProfileThemes | a profile's theme colours are gone after a restart of Discord. A profile effect stays |
 | FakeProfileThemes | a bio with a hidden `[#ff0000,#0000ff]` turns the profile red to blue. The old client on the iPhone drew the hidden characters as a row of boxes behind the bio's text; they are taken out there since, seen the same day. Your own bio still shows them |
 | NoBlockedMessages | a live message of a blocked account leaves no trace; with the plugin off the "1 blocked message" line comes. With `filter_history` the older ones are gone too after a restart of Discord |
@@ -76,7 +76,15 @@ There are 40 network plugins to try, by [`../../PLUGINS.md`](../../PLUGINS.md) w
 
 - MusicRichPresence: needs a Last.fm account.
 
-After them: all that work switched on together for a longer run.
+## All together
+
+28.12.2026, about 14 minutes on the same iPhone: the 36 above, OnePingPerDM and `commands` switched on at once (debug build, log at debug level). A direct chat, a test server with a forum and a voice channel, and one server of 285,000 members, with scrolling, search, a profile, commands, a sticker, two full restarts of Discord, 45 s and 3 min in the background.
+
+- Discord did not crash and every chat opened loaded. PhoeCord's log has no warning, no error and no stopped plugin.
+- Seen at work in this run: ClearURLs, FixEmbeds, SendTimestamps, TextReplace, WriteUppercase, DeArrow, BlockKeywords, ImageLink, MessageLogger, OnePingPerDM (log), ValidUser, VoiceRejoin, FriendInvites, StickerPaste, ShowHiddenChannels, FavoriteEmojiFirst (log), NoTrack (log). The others were on, but nothing in the run called for them or it was not looked at.
+- A link put in by a TextReplace rule went out with its `utm_source` and as `x.com`: ClearURLs and FixEmbeds did not act on it. Sent again as ordinary text it was cleaned.
+- PhoeCord's process stayed between 44 and 52 MB. The longest waits a plugin caused: 700 ms on opening a chat (ValidUser asking Discord for two users), 254 ms on `view-friend-invites`, 137 ms on opening a chat (DeArrow asking for titles).
+- The log has 21 debug lines "invalid HTTP method parsed", mostly three at a time: something on the phone sends the proxy what is not HTTP. Nothing visible went wrong with it; what sends it was not looked into.
 
 ## Cannot be tried here
 

@@ -7,6 +7,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 ### Changed
 
 - Phase 5, 5.5.2: FixImagesQuality and ValidReply seen on an iPhone in Discord's old client, 36 network plugins in all ([`ios-plugins.md`](phase-5/ai/ios-plugins.md)).
+- Phase 5, 5.5.2: the network plugins that work on an iPhone, all switched on together for about 14 minutes in Discord's old client: no crash, no error in the log ([`ios-plugins.md`](phase-5/ai/ios-plugins.md)).
 
 ### Fixed
 
