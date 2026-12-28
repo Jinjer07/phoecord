@@ -1,14 +1,14 @@
 # The network plugins on an iPhone (5.5.2)
 
-An interim result of 28.12.2026: the tests go on. `phoecord dev phone` of #1497 (debug build) on a Mac, an iPhone with iOS 18.1.1, Discord's **old client**. A second account in a browser sent and read the messages. Phoenix was not tried.
+An interim result of 29.12.2026: the tests go on. `phoecord dev phone` of #1497 (debug build) on a Mac, an iPhone with iOS 18.1.1, Discord's **old client**. A second account in a browser sent and read the messages. Phoenix was not tried.
 
 There are 40 network plugins to try, by [`../../PLUGINS.md`](../../PLUGINS.md) without TrustMeBro (not built) and CustomRPC (archived), and MessageLogger, which draws on the desktop but works over the network alone.
 
 | | Count |
 |:--|--:|
-| Seen working | 36 |
+| Seen working | 37 |
 | Seen not working | 0 |
-| Partly seen, open | 1 |
+| Partly seen, open | 0 |
 | Not seen yet | 1 |
 | Cannot be tried here | 3 |
 
@@ -50,6 +50,7 @@ There are 40 network plugins to try, by [`../../PLUGINS.md`](../../PLUGINS.md) w
 | RelationshipNotifier | unfriended by the second account: the notification goes out at once (log). Blocking and unblocking from the phone raises none. Desktop notifications were switched off for the run |
 | FixImagesQuality | with `originalImagesInChat = true` a 3000×2000 PNG in the chat comes from `cdn.discordapp.com`, all 4,133,179 bytes of the uploaded file; without it the phone connects to `media.discordapp.net`. Seen with a test build that also let the picture hosts through PhoeCord. Without the option the plugin does nothing on a phone |
 | ValidReply | opening a chat: "Message could not be loaded" over a reply becomes the message. Discord sent the message itself each time, so a test build took `referenced_message` and the original out of the page. A reply that arrives while its chat is open is not mended, see below |
+| OnePingPerDM | Discord open on another channel, three messages in a row in a DM that was read: the banner comes for the first one only, the next two are marked silent (log) and show none. With the plugin off each of two messages brings its banner. In the old client these banners made no sound here, with the plugin off either, though the iPhone's and Discord's notification settings allow it; the phone's own silent switch was not checked. The push that comes while Discord is closed is Discord's, the plugin does not reach it |
 
 ## Made to work
 
@@ -66,19 +67,13 @@ There are 40 network plugins to try, by [`../../PLUGINS.md`](../../PLUGINS.md) w
 
 - **ValidReply, a reply arriving in an open chat**: the plugin lets it through, looks the message up and sends it in a `MESSAGE_UPDATE`. The client keeps "Message could not be loaded": it takes `referenced_message` from a new message or a loaded page, not from an update (seen on the iPhone, and read in Discord's web client, which shares its code). Opening the chat again should mend it, since the plugin knows the message by then; that was not tried. Only our test build made this happen: in every reply we saw, Discord had sent the message. Asking before the reply goes on would hold up the gateway, which plugins must not do. The same update is what Android gets for a loaded page (5.4.2), so it should fail there too; not tried.
 
-## Partly seen
-
-| Plugin | Seen | Open |
-|:--|:--|:--|
-| OnePingPerDM | later messages of a DM marked silent (log) | the sound |
-
 ## Not seen yet
 
 - MusicRichPresence: needs a Last.fm account.
 
 ## All together
 
-28.12.2026, about 14 minutes on the same iPhone: the 36 above, OnePingPerDM and `commands` switched on at once (debug build, log at debug level). A direct chat, a test server with a forum and a voice channel, and one server of 285,000 members, with scrolling, search, a profile, commands, a sticker, two full restarts of Discord, 45 s and 3 min in the background.
+28.12.2026, about 14 minutes on the same iPhone: the 37 above and `commands` switched on at once (debug build, log at debug level). A direct chat, a test server with a forum and a voice channel, and one server of 285,000 members, with scrolling, search, a profile, commands, a sticker, two full restarts of Discord, 45 s and 3 min in the background.
 
 - Discord did not crash and every chat opened loaded. PhoeCord's log has no warning, no error and no stopped plugin.
 - Seen at work in this run: ClearURLs, FixEmbeds, SendTimestamps, TextReplace, WriteUppercase, DeArrow, BlockKeywords, ImageLink, MessageLogger, OnePingPerDM (log), ValidUser, VoiceRejoin, FriendInvites, StickerPaste, ShowHiddenChannels, FavoriteEmojiFirst (log), NoTrack (log). The others were on, but nothing in the run called for them or it was not looked at.

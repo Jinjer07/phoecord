@@ -12,6 +12,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 - Phase 5, 5.5.2: FixImagesQuality and ValidReply seen on an iPhone in Discord's old client, 36 network plugins in all ([`ios-plugins.md`](phase-5/ai/ios-plugins.md)).
 - Phase 5, 5.5.2: the network plugins that work on an iPhone, all switched on together for about 14 minutes in Discord's old client: no crash, no error in the log ([`ios-plugins.md`](phase-5/ai/ios-plugins.md)).
+- Phase 5, 5.5.2: OnePingPerDM seen on an iPhone in Discord's old client: only the first unread message of a DM brings a banner in the open app. 37 network plugins in all ([`ios-plugins.md`](phase-5/ai/ios-plugins.md)).
 - Theme editor: an animated background picture (GIF, animated WebP, APNG) stays animated after "Save to PhoeCord". The file is saved as it is, so blur and brightness are not applied to it; over 32 MB or 4K its first frame is saved as a still picture. It moves on Windows only.
 
 ### Fixed
