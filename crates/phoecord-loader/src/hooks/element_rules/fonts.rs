@@ -25,7 +25,7 @@
 //!
 //! Third-party code (EUPL-1.2): see LICENSES/.
 
-use crate::hook::{Hook as Detour, HookSet};
+use crate::hook::{Hook as Detour, HookError, HookSet};
 use crate::log::Logger;
 use crate::theme::elements::{Face, Src};
 use phoecord_core::FontUpdate;
@@ -379,10 +379,10 @@ fn hook(wanted: bool) -> Result<(), String> {
         ORIGINAL.store(hook.original() as usize, Ordering::Release);
         let name = NAME.load(Ordering::Acquire);
         if name != 0 {
-            // SAFETY: the function as the structural locator found it, `(out, style, size, cx) ->
-            // out`, which the detour takes and passes on unchanged.
-            match unsafe { set.add(name as *const (), on_name_font as *const ()) } {
-                Ok(hook) => NAME_ORIGINAL.store(hook.original() as usize, Ordering::Release),
+            // SAFETY: the function as the structural locator found it, `(style, size, cx)` with a
+            // return slot, as `NameFn` says.
+            match unsafe { add_name_font(&mut set, name) } {
+                Ok(original) => NAME_ORIGINAL.store(original, Ordering::Release),
                 Err(why) => crate::log::Logger::from_env().log(&format!(
                     "element rules: names keep the widths of the font they were first drawn in \
                      ({why})"
@@ -398,6 +398,25 @@ fn hook(wanted: bool) -> Result<(), String> {
         set.uninstall_all()
     }
     .map_err(|e| e.to_string())
+}
+
+/// Adds [`on_name_font`]'s detour on `name` to `set` and gives the original as a [`NameFn`].
+///
+/// arm64 passes the return slot in `x8` and the style in `x0`, so there both go through a stub
+/// that moves them ([`crate::macos::call`]).
+///
+/// # Safety
+/// `name` is what picks a display name's font, of [`NameFn`]'s arguments and result.
+unsafe fn add_name_font(set: &mut HookSet, name: usize) -> Result<usize, HookError> {
+    let detour = on_name_font as *const () as usize;
+    #[cfg(target_os = "macos")]
+    let detour = crate::macos::call::sret_entry(detour).map_err(HookError::from)?;
+    // SAFETY: the caller's function, whose arguments the detour takes and passes on unchanged.
+    let hook = unsafe { set.add(name as *const (), detour as *const ()) }?;
+    let original = hook.original() as usize;
+    #[cfg(target_os = "macos")]
+    let original = crate::macos::call::sret_thunk(original).map_err(HookError::from)?;
+    Ok(original)
 }
 
 /// Reads the font file `url`, inside one of `roots`, reloading if size or mtime changed.
@@ -727,6 +746,51 @@ pub(crate) mod tests {
         assert_eq!(named(), "DM Mono");
         *THEME.write().unwrap() = ("", "");
         assert_eq!(named(), "gg sans");
+    }
+
+    /// On arm64 the font comes back through `x8` and the style is the first argument: the real
+    /// detour, on a function of that shape, hands every argument on and writes where the caller
+    /// asked.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_names_font_is_the_themes_on_arm64_too() {
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct Font {
+            family: [usize; 3],
+            rest: [usize; 3],
+        }
+        #[inline(never)]
+        extern "C" fn discords(style: usize, size: usize, cx: usize) -> Font {
+            let family = std::hint::black_box("gg sans");
+            Font {
+                family: [0x18, family.as_ptr() as usize, family.len()],
+                rest: [style, size, cx],
+            }
+        }
+        let _guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let call = std::hint::black_box(discords as extern "C" fn(usize, usize, usize) -> Font);
+        let asked = || {
+            let font = call(5, 16, 0x77);
+            let [_, ptr, len] = font.family;
+            // SAFETY: the static string `discords` or the detour wrote.
+            let family = unsafe {
+                std::str::from_utf8(std::slice::from_raw_parts(ptr as *const u8, len)).unwrap()
+            };
+            (family, font.rest)
+        };
+        let mut set = HookSet::new();
+        // SAFETY: `discords` has the arguments and the return slot of `NameFn`.
+        let original = unsafe { add_name_font(&mut set, call as usize) }.unwrap();
+        NAME_ORIGINAL.store(original, Ordering::Release);
+        set.install_all().unwrap();
+        *THEME.write().unwrap() = ("DM Mono", "");
+        let themed = asked();
+        *THEME.write().unwrap() = ("", "");
+        let plain = asked();
+        set.uninstall_all().unwrap();
+        assert_eq!(themed, ("DM Mono", [5, 16, 0x77]));
+        assert_eq!(plain, ("gg sans", [5, 16, 0x77]));
     }
 
     #[test]

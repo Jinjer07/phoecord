@@ -13,6 +13,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - macOS: BetterGifPicker can be tried with `PHOECORD_MAC_TRY=gif_picker_start`: the GIF picker opens on your favourites (#1657). Without the variable it stays off on a Mac, as before. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 - macOS: LoadingQuotes can be tried with `PHOECORD_MAC_TRY=loading_tip`: the tip on the connecting screen is one of your quotes (#1657). Without the variable it stays off on a Mac, as before. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 
+### Fixed
+
+- macOS: a theme with its own fonts (`@font-face`) and FontLoader no longer make PhoeCord write to a wrong address when Discord picks the font of a display name, which could close Discord. The function returns its result another way on Apple silicon than PhoeCord expected. Read in the files of Stable 2.0.102170 and Canary 2.0.102275 and checked on a stand-in, not tried live.
+
 ## [1.6.21] - 2026-12-29
 
 ### Added
