@@ -1665,3 +1665,138 @@ mod composer_walk_tests {
         assert!(entity_get_called_by(&mem, at).is_none());
     }
 }
+
+/// A field drawn through the thunks macOS calls the client with, over stand-ins with the client's
+/// own arm64 shapes (read from Stable 2.0.102170 and Canary 2.0.102275): what is larger than two
+/// words comes back through `x8`.
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+mod mac_tests {
+    use super::stand_in::All;
+    use super::*;
+    use crate::hooks::element::returns_through_slot;
+    use std::cell::RefCell;
+
+    /// The client's text input, by value.
+    #[repr(C)]
+    struct Element([u8; TEXT_INPUT_LEN]);
+
+    /// The first bytes of a `FieldState`: `pending_value` at 0x40, the text at 0x98.
+    type State = [u64; 0x20];
+
+    thread_local! {
+        static STATE: RefCell<Option<&'static mut State>> = const { RefCell::new(None) };
+        static SHOWN: RefCell<String> = const { RefCell::new(String::new()) };
+        static FREED: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+    }
+
+    const APP: usize = 0xA99;
+    const WINDOW: usize = 0x317;
+
+    fn state() -> usize {
+        STATE.with(|s| s.borrow().as_ref().unwrap().as_ptr() as usize)
+    }
+
+    /// The user types `text`: a string of the client's own, counted by an `Arc`.
+    fn type_text(text: &str) {
+        let mut arc = vec![0u64; (COUNTS + text.len()).div_ceil(8)];
+        (arc[0], arc[1]) = (1, 1);
+        let arc = Box::leak(arc.into_boxed_slice()).as_mut_ptr();
+        // SAFETY: the allocation has room for the text behind the counts.
+        unsafe {
+            std::ptr::copy_nonoverlapping(text.as_ptr(), arc.cast::<u8>().add(COUNTS), text.len())
+        };
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            let s = s.as_mut().unwrap();
+            (s[0x13], s[0x14], s[0x15]) = (u64::from(HEAP), arc as u64, text.len() as u64);
+        });
+    }
+
+    extern "C-unwind" fn new(app: usize, window: usize) -> Entity {
+        assert_eq!((app, window), (APP, WINDOW));
+        let mut state = Box::new([0u64; 0x20]);
+        state[8] = 0xff;
+        STATE.with(|s| *s.borrow_mut() = Some(Box::leak(state)));
+        Entity([7, 0x11, 0x1D, 0x2D])
+    }
+
+    extern "C-unwind" fn read(entity: &Entity, app: usize) -> usize {
+        assert_eq!((entity.0, app), ([7, 0x11, 0x1D, 0x2D], APP));
+        state()
+    }
+
+    extern "C-unwind" fn value(state: &State) -> Shared {
+        let mut out = [0; 24];
+        for (word, bytes) in state[0x13..0x16].iter().zip(out.as_chunks_mut::<8>().0) {
+            *bytes = word.to_le_bytes();
+        }
+        Shared(out)
+    }
+
+    extern "C-unwind" fn bar(entity: &Entity) -> Element {
+        assert_eq!(entity.0[0], 7);
+        let mut element = Element([0; TEXT_INPUT_LEN]);
+        element.0[0] = 0xB4;
+        element.0[TEXT_INPUT_LEN - 1] = 0xB5;
+        element.0[PLACEHOLDER] = 0xff;
+        element
+    }
+
+    extern "C-unwind" fn into_any(element: &Element) -> Any {
+        assert_eq!((element.0[0], element.0[TEXT_INPUT_LEN - 1]), (0xB4, 0xB5));
+        let word = |at: usize| usize::from_le_bytes(*element.0[at..].first_chunk().unwrap());
+        // SAFETY: the placeholder PhoeCord wrote, a `'static` text.
+        let shown = unsafe {
+            std::slice::from_raw_parts(word(PLACEHOLDER + 8) as *const u8, word(PLACEHOLDER + 16))
+        };
+        SHOWN.with(|s| *s.borrow_mut() = String::from_utf8(shown.to_vec()).unwrap());
+        Any([0x1B, 0x2B, 0x3B, 0x4B])
+    }
+
+    unsafe extern "C-unwind" fn dealloc(_: usize, size: usize, _: usize) {
+        FREED.with(|f| f.borrow_mut().push(size));
+    }
+
+    #[test]
+    fn a_field_is_drawn_given_its_value_and_read_through_the_thunks() {
+        // SAFETY: the stand-ins above, those that return through `x8` behind a thunk.
+        let inputs = unsafe {
+            Inputs::at(
+                returns_through_slot(new as *const () as usize),
+                returns_through_slot(bar as *const () as usize),
+                returns_through_slot(into_any as *const () as usize),
+                read as *const () as usize,
+                returns_through_slot(value as *const () as usize),
+                dealloc as *const () as usize,
+                TEXT_INPUT_LEN,
+            )
+        };
+        let mut fields = Fields::default();
+        let at = Draw {
+            app: APP,
+            window: WINDOW,
+        };
+        let mut draw = |given: &str| {
+            let mut said = None;
+            // SAFETY: the stand-ins are the client.
+            let drawn = unsafe {
+                inputs.draw(&All, &mut fields, at, 1, given, "Search", None, |text| {
+                    said = Some(text.to_owned())
+                })
+            };
+            assert_eq!(drawn, Some([0x1B, 0x2B, 0x3B, 0x4B]));
+            said
+        };
+        assert_eq!(draw("old"), None);
+        SHOWN.with(|s| assert_eq!(*s.borrow(), "Search"));
+        // The value waits in the state for the client's draw.
+        // SAFETY: the state is this test's own.
+        let pending = unsafe { ((state() + PENDING_VALUE) as *const [usize; 3]).read() };
+        assert_eq!(pending[2], 3);
+        // The user's text comes back whole, and its string is given back to the client.
+        let typed = "a text too long for an inline string";
+        type_text(typed);
+        assert_eq!(draw("old").as_deref(), Some(typed));
+        FREED.with(|f| assert_eq!(*f.borrow(), [(COUNTS + typed.len()).next_multiple_of(8)]));
+    }
+}

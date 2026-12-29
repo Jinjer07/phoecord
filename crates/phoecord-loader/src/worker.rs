@@ -2929,34 +2929,11 @@ pub fn prepare_macos_settings(
             builders
         }
     };
-    // Text fields: the field's constructor (`cx.new`, `(app, window)` with the entity out in
-    // `x8`), the element over it, its `into_any_element` and `FieldState::value` all return
-    // through the slot, so each is called through a thunk; `Entity::read` returns a pointer and
-    // `__rust_dealloc` nothing, so they are called as they are.
-    let inputs = crate::hooks::input::bar_len_for_build(build)
-        // The calls are written for arm64, but no field was drawn on a Mac yet: labels until then.
-        .filter(|_| !cfg!(target_os = "macos"))
-        .ok_or_else(|| "the text field's size is not known on this build".to_owned())
-        .and_then(|len| {
-            scan.element_input()
-                .map(|input| (input, len))
-                .map_err(|e| e.to_string())
-        });
-    let builders = match inputs {
-        // SAFETY: each address is the unique match of that function's locator in this image, or
-        // a thunk calling it the arm64 way.
-        Ok((input, bar_len)) => builders.with_inputs(unsafe {
-            crate::hooks::input::Inputs::at(
-                thunk(input.rva),
-                thunk(input.target.bar_rva),
-                thunk(input.target.into_any_rva),
-                abs(input.target.read_rva),
-                thunk(input.target.value_rva),
-                abs(input.target.dealloc_rva),
-                bar_len,
-            )
-            .with_area(text_area(log, &thunk))
-        }),
+    let builders = match text_inputs(scan, base) {
+        Ok(inputs) => {
+            log.log("settings page: text fields on, not run on a Mac before");
+            builders.with_inputs(inputs.with_area(text_area(log, &thunk)))
+        }
         Err(e) => {
             log.log(&format!("settings page: no text fields ({e})"));
             builders
@@ -3551,6 +3528,41 @@ pub fn install_linux_tweaks(log: &Logger, base: usize, image: std::ops::Range<us
     on
 }
 
+/// The client's text field, or why it is a label on this launch. On macOS it is one until a live
+/// test ([`crate::hooks::skip`], `text_fields`).
+///
+/// The field's constructor (`cx.new`, `(app, window)` with the entity out), the element over it,
+/// its `into_any_element` and `FieldState::value` return through the slot, which arm64 passes in
+/// `x8`: each is called through a thunk there. `Entity::read` returns a pointer and
+/// `__rust_dealloc` nothing, so they are called as they are.
+fn text_inputs(
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+) -> Result<crate::hooks::input::Inputs, String> {
+    #[cfg(target_os = "macos")]
+    if let Some(why) = crate::hooks::skip::not_run_on_mac("text_fields") {
+        return Err(why);
+    }
+    let bar_len = crate::hooks::input::bar_len_for_build(Some(scan.build))
+        .ok_or("the text field's size is not known on this build")?;
+    let input = scan.element_input().map_err(|e| e.to_string())?;
+    let abs = |rva: u32| base + rva as usize;
+    let slot = |rva: u32| crate::hooks::element::returns_through_slot(abs(rva));
+    // SAFETY: each address is the unique match of that function's locator in this image, or a
+    // thunk calling it the arm64 way.
+    Ok(unsafe {
+        crate::hooks::input::Inputs::at(
+            slot(input.rva),
+            slot(input.target.bar_rva),
+            slot(input.target.into_any_rva),
+            abs(input.target.read_rva),
+            slot(input.target.value_rva),
+            abs(input.target.dealloc_rva),
+            bar_len,
+        )
+    })
+}
+
 /// The modals plugins open (2.3.12): registered in an in-process launch, when the style and click
 /// functions it draws with are found (the text field and the frame functions are optional: without
 /// them a field is only a label, and Escape is seen at the next render of the root view).
@@ -3598,30 +3610,8 @@ pub fn modal_surface(
             abs(clicks.target.alloc_rva),
         ))
     };
-    let inputs = crate::hooks::input::bar_len_for_build(Some(scan.build))
-        // The text field's calls are not checked on arm64 yet: its windows show labels.
-        .filter(|_| !cfg!(target_os = "macos"))
-        .ok_or_else(|| "the search bar's size is not known on this build".to_owned())
-        .and_then(|len| {
-            scan.element_input()
-                .map(|input| (input, len))
-                .map_err(|e| e.to_string())
-        });
-    match inputs {
-        // SAFETY: as above.
-        Ok((input, bar_len)) => {
-            builders = builders.with_inputs(unsafe {
-                crate::hooks::input::Inputs::at(
-                    abs(input.rva),
-                    abs(input.target.bar_rva),
-                    abs(input.target.into_any_rva),
-                    abs(input.target.read_rva),
-                    abs(input.target.value_rva),
-                    abs(input.target.dealloc_rva),
-                    bar_len,
-                )
-            })
-        }
+    match text_inputs(scan, base) {
+        Ok(inputs) => builders = builders.with_inputs(inputs),
         Err(e) => log.log(&format!("modal: no text fields ({e})")),
     }
     match located_images(scan, base) {
