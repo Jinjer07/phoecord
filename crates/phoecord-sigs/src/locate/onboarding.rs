@@ -7,7 +7,8 @@
 //! NoOnboardingDelay turns the web client's `3e3` delay into `0`). The timer
 //! helper answers ready at once for a zero duration. The patch changes just
 //! the low byte of the seconds argument: `push 3` or, since Stable 2.0.101652,
-//! `mov r8d, 3` on Win64, and `mov edx, 3` on Linux x86-64.
+//! `mov r8d, 3` on Win64, and `mov edx, 3` on Linux x86-64. On macOS arm64 it
+//! changes the whole instruction, `mov w1, #3`.
 
 use crate::{
     Found,
@@ -41,32 +42,49 @@ const SYSV_ZERO: &[u8] = &[
     0x48, 0x85, 0xd2, 0x0f, 0x94, 0xc0, 0x85, 0xc9, 0x40, 0x0f, 0x94, 0xc7, 0x40, 0x84, 0xf8, 0x74,
 ];
 
+/// On macOS: `mov w1, #3`, the seconds, which becomes `mov w1, #0`, and `mov w2, #0`, the nanos.
+const ARM64_SECS: u32 = 0x5280_0061;
+const ARM64_NONE: [u8; 4] = 0x5280_0001_u32.to_le_bytes();
+const ARM64_NANOS: u32 = 0x5280_0002;
+
+/// `cbnz x1, wait; cbnz w2, wait; mov w9, #0x100; strh w9, [x8]; ret`: the timer that is ready at
+/// once.
+const ARM64_ZERO: &[u8] = &[
+    0xA1, 0, 0, 0xB5, 0x82, 0, 0, 0x35, 0x09, 0x20, 0x80, 0x52, 0x09, 0x01, 0, 0x79, 0xC0, 0x03,
+    0x5F, 0xD6,
+];
+
 /// Both three-second waits made immediate, in address order.
 pub fn delay_patches(ix: &Index<'_>) -> Found<[CodePatch; 2]> {
-    let (head_len, zero_test): (usize, &[u8]) = match (ix.isa, ix.image.format) {
-        (Isa::X86_64 { win64: true }, _) => (16, &TESTS_SECS),
-        (Isa::X86_64 { win64: false }, Format::Elf) => (32, SYSV_ZERO),
-        _ => return Err("the onboarding delay needs Windows or Linux x86-64".into()),
+    let (head_len, zero_test, none): (usize, &[u8], &[u8]) = match (ix.isa, ix.image.format) {
+        (Isa::X86_64 { win64: true }, _) => (16, &TESTS_SECS, &[0]),
+        (Isa::X86_64 { win64: false }, Format::Elf) => (32, SYSV_ZERO, &[0]),
+        (Isa::Aarch64, Format::MachO) => (ARM64_ZERO.len(), ARM64_ZERO, &ARM64_NONE),
+        _ => return Err("the onboarding delay needs Windows, Linux x86-64 or macOS arm64".into()),
     };
     let mut sites = Vec::new();
     for source in SOURCES {
         for func in ix.source(source).iter() {
-            if ix.isa == (Isa::X86_64 { win64: false }) {
+            if ix.isa == Isa::Aarch64 {
+                sites.extend(arm64_waits(ix, &func.steps()));
+            } else if ix.isa == (Isa::X86_64 { win64: false }) {
                 sites.extend(sysv_waits(ix, &func.steps()));
             } else if let Some(code) = ix.image.read(func.start, func.end - func.start) {
                 sites.extend(waits(code, func.start));
             }
         }
     }
-    patches(ix, sites, head_len, zero_test)
+    patches(ix, sites, head_len, zero_test, none)
 }
 
-/// The patches of `sites`: where each wait's seconds byte is and the helper it calls.
+/// The patches of `sites`: where each wait's seconds are, which `none` replaces, and the helper it
+/// calls.
 fn patches(
     ix: &Index<'_>,
     mut sites: Vec<(usize, usize)>,
     head_len: usize,
     zero_test: &[u8],
+    none: &[u8],
 ) -> Found<[CodePatch; 2]> {
     sites.sort_unstable();
     sites.dedup();
@@ -91,8 +109,8 @@ fn patches(
         ));
     }
     Ok([
-        CodePatch::at(ix, first, &[0])?,
-        CodePatch::at(ix, second, &[0])?,
+        CodePatch::at(ix, first, none)?,
+        CodePatch::at(ix, second, none)?,
     ])
 }
 
@@ -122,6 +140,20 @@ fn sysv_waits(ix: &Index<'_>, steps: &[Step]) -> Vec<(usize, usize)> {
                 && w[1].op == Op::Imm { reg: 1, value: 0 }
                 && w[2..4].iter().all(spill))
             .then_some((w[0].at + 1, timer))
+        })
+        .collect()
+}
+
+/// macOS 2.0.102170 and 2.0.102275: the seconds, the nanos and the call, one after the other.
+fn arm64_waits(ix: &Index<'_>, steps: &[Step]) -> Vec<(usize, usize)> {
+    let is = |step: &Step, word: u32| ix.image.read(step.at, 4) == Some(&word.to_le_bytes()[..]);
+    steps
+        .windows(3)
+        .filter_map(|w| match w[2].op {
+            Op::Call(timer) if is(&w[0], ARM64_SECS) && is(&w[1], ARM64_NANOS) => {
+                Some((w[0].at, timer))
+            }
+            _ => None,
         })
         .collect()
 }
@@ -217,7 +249,7 @@ mod tests {
             let isa = Isa::X86_64 { win64: false };
             let ix = Index::new(&img, isa);
             let steps = op::decode(&img, isa, BASE, end);
-            patches(&ix, sysv_waits(&ix, &steps), 32, SYSV_ZERO)
+            patches(&ix, sysv_waits(&ix, &steps), 32, SYSV_ZERO, &[0])
         };
         let pair = check(code.clone()).unwrap();
         assert_eq!(pair.map(|p| p.site), [BASE + 1, BASE + 23]);
@@ -229,6 +261,49 @@ mod tests {
             let mut wrong = code.clone();
             wrong[at] ^= 1;
             assert!(check(wrong).is_err(), "byte {at}");
+        }
+    }
+
+    #[test]
+    fn macos_waits_become_a_zero_duration() {
+        use crate::index::test_image::{BASE, arm64_functions};
+        const TIMER: u32 = 16;
+        let bl = |at: u32| 0x9400_0000 | (TIMER - at);
+        let mut words = vec![0xD503_201F; 32];
+        // The page: a wait, one of a second, and the other wait.
+        words[..9].copy_from_slice(&[
+            ARM64_SECS,
+            ARM64_NANOS,
+            bl(2),
+            0x5280_0021, // mov w1, #1
+            ARM64_NANOS,
+            bl(5),
+            ARM64_SECS,
+            ARM64_NANOS,
+            bl(8),
+        ]);
+        words[9] = 0xD65F_03C0; // ret
+        for (n, word) in ARM64_ZERO.chunks(4).enumerate() {
+            words[TIMER as usize + n] = u32::from_le_bytes(word.try_into().unwrap());
+        }
+        let check = |words: &[u32]| {
+            arm64_functions(words, &[0, TIMER as usize], |ix| {
+                let steps = ix.func(BASE).unwrap().steps();
+                let sites = arm64_waits(ix, &steps);
+                patches(ix, sites, ARM64_ZERO.len(), ARM64_ZERO, &ARM64_NONE)
+            })
+        };
+        let pair = check(&words).unwrap();
+        assert_eq!(pair.map(|p| p.site), [BASE, BASE + 24]);
+        for p in pair {
+            assert_eq!(p.shipped[..p.len], ARM64_SECS.to_le_bytes());
+            assert_eq!(p.patched[..p.len], ARM64_NONE);
+        }
+        // Another time, a third wait or a timer that does not ask for zero.
+        for (at, word) in [(0, 0x5280_0041), (3, ARM64_SECS), (16, 0xD503_201F)] {
+            let mut wrong = words.clone();
+            wrong[at] = word;
+            assert!(check(&wrong).is_err(), "word {at}");
         }
     }
 }

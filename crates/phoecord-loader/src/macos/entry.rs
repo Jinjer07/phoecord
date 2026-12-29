@@ -294,7 +294,8 @@ fn patch_const(
 /// (as `patch_access` does the gate), checked against the shipped bytes first and read back after.
 ///
 /// AlwaysAnimate's three getters, NoAnimations' two message-fade call sites (a `bl` that becomes
-/// `mov w0, #1`) and ShowAllRoles' read and `csel` are located on arm64 so far; any other
+/// `mov w0, #1`), ShowAllRoles' read and `csel` and NoOnboardingDelay's two durations are located
+/// on arm64 so far; any other
 /// switch's patches are `Err` on this build and it is logged off and skipped, so porting a
 /// locator later turns its switch on here with no change. Every site of a switch is checked for
 /// its shipped bytes before any is written, so a switch whose sites have moved is left whole.
@@ -315,9 +316,12 @@ fn patch_tweaks(log: &Logger, base: usize, targets: &phoecord_sigs::targets::Tar
         }
     };
     for switch in wanted {
-        if switch == tweaks::Switch::ExpandRoles
-            && let Some(why) = crate::hooks::skip::not_run_on_mac("expand_roles")
-        {
+        let part = match switch {
+            tweaks::Switch::ExpandRoles => "expand_roles",
+            tweaks::Switch::NoOnboardingDelay => "onboarding_delay",
+            _ => "",
+        };
+        if let Some(why) = crate::hooks::skip::not_run_on_mac(part) {
             log.log(&format!(
                 "{}: {} off ({why})",
                 switch.plugin(),
@@ -405,6 +409,7 @@ fn apply_tweak(base: usize, patch: &phoecord_sigs::targets::Patch) -> Result<(),
     // length that reads no argument and returns a value the getter's callers already expect, so it
     // is a complete stand-in for the function. At a call site (the message fades) it is a `mov
     // w0, #1` over the `bl`, the answer its caller branches on, with the call's clobbers skipped.
+    // At an onboarding wait it is another constant in the same register.
     unsafe { crate::macos::detour::patch_code(at, want) }
         .map_err(|e| format!("rva {:#x}: {e:?}", patch.site))?;
     let mut back = [0u8; 8];
