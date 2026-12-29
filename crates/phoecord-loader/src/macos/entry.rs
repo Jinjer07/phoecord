@@ -605,6 +605,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let colours = prepare_name_colours(log, &mut set, scan, base, rows);
     let gifs = prepare_gif_picker(log, &mut set, scan, base);
     let quotes = prepare_loading_quotes(log, &mut set, base);
+    let split = prepare_split_messages(log, &mut set, base);
     if views.is_empty()
         && settings.is_none()
         && theme.is_none()
@@ -618,6 +619,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && colours.is_none()
         && !gifs
         && quotes.is_none()
+        && split.is_none()
     {
         log.log("UI hooks: none went in; the client runs untouched");
         return false;
@@ -670,7 +672,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                     "{IRC}: names coloured in the message headers ({authors}), not run on a Mac before"
                 ));
             }
-            if let Some(on) = quotes {
+            for on in [quotes, split].into_iter().flatten() {
                 log.log(&format!("{on}, not run on a Mac before"));
             }
             if gifs {
@@ -1154,6 +1156,28 @@ fn prepare_loading_quotes(
     }
     // SAFETY: the structural locators ran on the client's image, which is at `base`.
     unsafe { loading_tip::prepare_configured(log, set, base, &config) }
+}
+
+/// SplitLargeMessages, if the user switched it on (#1657): the detours that let a text over the
+/// limit through the message box's check; the proxy cuts it. What to log once they are installed.
+/// Out until a live test (`skip::not_run_on_mac`).
+fn prepare_split_messages(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{send_limit, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || !config.is_enabled(send_limit::ID) {
+        return None;
+    }
+    if let Some(why) = skip::not_run_on_mac("send_limit") {
+        log.log(&format!("{}: off ({why})", send_limit::ID));
+        return None;
+    }
+    // SAFETY: the structural locators ran on the client's image, which is at `base`.
+    unsafe { send_limit::prepare_configured(log, set, base, &config) }
 }
 
 /// ForceOwnerCrown's id, also its name in `skip::NOT_RUN_ON_MAC`.

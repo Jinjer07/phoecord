@@ -24,7 +24,8 @@ const NITRO: u64 = 4000;
 /// Most bytes and first steps of the limit's function.
 const SIZE: usize = 0x40;
 const HEAD: usize = 12;
-/// Where `compose` takes the text, and the most arguments the loader's hook passes on.
+/// Where `compose` takes the text, and the most arguments the loader's hook passes on, the out
+/// pointer included.
 const TEXT: usize = 3;
 pub const ARGS: usize = 12;
 /// Where the check of a sent message takes the text; its length follows, and nothing after it.
@@ -58,7 +59,7 @@ pub fn send_limit(ix: &Index<'_>) -> Found<SendLimit> {
         .filter(|f| crate::locate::places(ix, f).is_some_and(|n| n > text + 1))
         .one("composed message")?;
     let args = crate::locate::places(ix, &compose).unwrap_or(0);
-    if args > ARGS {
+    if args > ARGS - slot {
         return Err(format!("{compose:?} takes {args} arguments"));
     }
     // It asks for the limit itself, or through the small function that also counts the text.

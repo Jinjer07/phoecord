@@ -14,7 +14,8 @@
 //! The message then leaves with its whole text, and the plugin cuts it on the way
 //! (`phoecord_plugins::split_large_messages`).
 //!
-//! x86-64, Windows and Linux. `[plugins.split_large_messages]`, off by default: `enabled` is read
+//! x86-64, Windows and Linux; macOS on arm64 (#1657), where the account's tier is not known here
+//! and the client's own answer counts. `[plugins.split_large_messages]`, off by default: `enabled` is read
 //! when the client starts, and it and `maxParts` again after each edit of the settings page.
 
 use phoecord_plugins::character_counter::limit_for;
@@ -28,10 +29,16 @@ pub const ID: &str = split::PLUGIN_ID;
 
 /// What the message box is told instead: more than any text the plugin may split. The client
 /// counts the text with its emoji and mentions written out, which is longer than what is typed.
-#[cfg_attr(not(all(native_hooks, target_arch = "x86_64")), allow(dead_code))]
+#[cfg_attr(
+    not(all(native_hooks, any(target_arch = "x86_64", target_os = "macos"))),
+    allow(dead_code)
+)]
 const HIGH: usize = 1_000_000;
 /// The longest text looked at, in bytes.
-#[cfg_attr(not(all(native_hooks, target_arch = "x86_64")), allow(dead_code))]
+#[cfg_attr(
+    not(all(native_hooks, any(target_arch = "x86_64", target_os = "macos"))),
+    allow(dead_code)
+)]
 const MAX_TEXT: usize = 1 << 20;
 
 /// The most messages of one text; 0 with the plugin off.
@@ -73,14 +80,15 @@ fn fits(text: &str, limit: usize, max: usize) -> Option<usize> {
         .flatten()
 }
 
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 pub use install::prepare_configured;
 
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 mod install {
     use super::{HIGH, ID, MAX_TEXT};
-    use crate::hook::HookSet;
+    use crate::hook::{HookError, HookSet};
     use crate::log::Logger;
+    use phoecord_sigs::locate::send_limit::SendLimit;
     use phoecord_transport::config::Config;
     use std::cell::Cell;
     use std::panic::{self, AssertUnwindSafe};
@@ -179,44 +187,62 @@ mod install {
         let before = set.len();
         // SAFETY: the unique matches of their locator in this image, which checked how many
         // arguments they take.
-        let hooks = unsafe {
-            set.add(
-                (base + found.limit) as *const (),
-                limit as LimitFn as *const (),
-            )
-            .and_then(|limit| {
-                let compose = set.add(
-                    (base + found.compose) as *const (),
-                    compose as ComposeFn as *const (),
-                )?;
-                let expand = set.add(
-                    (base + found.expand) as *const (),
-                    expand as ExpandFn as *const (),
-                )?;
-                let sent = set.add(
-                    (base + found.sent) as *const (),
-                    sent as SentFn as *const (),
-                )?;
-                Ok((limit, compose, expand, sent))
-            })
-        };
-        match hooks {
-            Ok((limit, compose, expand, sent)) => {
-                LIMIT.store(limit.original() as usize, Ordering::Release);
-                COMPOSE.store(compose.original() as usize, Ordering::Release);
-                EXPAND.store(expand.original() as usize, Ordering::Release);
-                SENT.store(sent.original() as usize, Ordering::Release);
-                Some(format!(
-                    "{ID}: on (limit rva {:#x}, compose rva {:#x}, expand rva {:#x}, \
-                     sent rva {:#x})",
-                    found.limit, found.compose, found.expand, found.sent
-                ))
-            }
+        match unsafe { hook(set, base, found) } {
+            Ok(()) => Some(format!(
+                "{ID}: on (limit rva {:#x}, compose rva {:#x}, expand rva {:#x}, sent rva {:#x})",
+                found.limit, found.compose, found.expand, found.sent
+            )),
             Err(e) => {
                 let _ = set.roll_back(before);
                 off(&e.to_string())
             }
         }
+    }
+
+    /// Puts the four detours on the functions `found` names in the image at `base`.
+    ///
+    /// arm64 returns what `compose`, `expand` and `sent` make through `x8`: their detours are
+    /// entered, and the originals called, the way they are written, the return slot first.
+    /// `compose` takes words on the stack there too.
+    ///
+    /// # Safety
+    /// They must be those functions in this process.
+    pub(super) unsafe fn hook(
+        set: &mut HookSet,
+        base: usize,
+        found: SendLimit,
+    ) -> Result<(), HookError> {
+        #[cfg(target_os = "macos")]
+        use crate::macos::call::{sret_entry, sret_entry_wide, sret_thunk, sret_thunk_wide};
+        let mut put = |rva: usize, detour: usize| {
+            // SAFETY: the caller's contract; each detour below has its function's signature.
+            unsafe { set.add((base + rva) as *const (), detour as *const ()) }
+                .map(|hook| hook.original() as usize)
+        };
+        let compose = compose as ComposeFn as *const () as usize;
+        let expand = expand as ExpandFn as *const () as usize;
+        let sent = sent as SentFn as *const () as usize;
+        #[cfg(target_os = "macos")]
+        let (compose, expand, sent) = (
+            sret_entry_wide(compose)?,
+            sret_entry(expand)?,
+            sret_entry(sent)?,
+        );
+        let limit = put(found.limit, limit as LimitFn as *const () as usize)?;
+        let compose = put(found.compose, compose)?;
+        let expand = put(found.expand, expand)?;
+        let sent = put(found.sent, sent)?;
+        #[cfg(target_os = "macos")]
+        let (compose, expand, sent) = (
+            sret_thunk_wide(compose)?,
+            sret_thunk(expand)?,
+            sret_thunk(sent)?,
+        );
+        LIMIT.store(limit, Ordering::Release);
+        COMPOSE.store(compose, Ordering::Release);
+        EXPAND.store(expand, Ordering::Release);
+        SENT.store(sent, Ordering::Release);
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -307,6 +333,105 @@ mod install {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the client's functions give back here: the limit they were told, and what they took.
+    #[cfg(target_os = "macos")]
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct Made {
+        limit: usize,
+        given: [usize; 10],
+    }
+
+    /// The client's four functions in their arm64 shapes.
+    #[cfg(target_os = "macos")]
+    mod client {
+        use super::Made;
+        use std::hint::black_box;
+
+        pub type Limit = extern "C-unwind" fn(usize) -> usize;
+        pub type Few = extern "C-unwind" fn(usize, usize, usize, usize) -> Made;
+        pub type Sent = extern "C-unwind" fn(usize, usize, usize) -> Made;
+        #[rustfmt::skip]
+        pub type Compose = extern "C-unwind" fn(
+            usize, usize, usize, usize, usize, usize, usize, usize, usize, usize,
+        ) -> Made;
+
+        fn told() -> usize {
+            black_box(limit as Limit)(0)
+        }
+
+        #[inline(never)]
+        pub extern "C-unwind" fn limit(ctx: usize) -> usize {
+            2000 + black_box(ctx)
+        }
+
+        #[inline(never)]
+        #[rustfmt::skip]
+        #[allow(clippy::too_many_arguments)]
+        pub extern "C-unwind" fn compose(
+            a: usize, b: usize, c: usize, d: usize, e: usize,
+            f: usize, g: usize, h: usize, i: usize, j: usize,
+        ) -> Made {
+            Made { limit: told(), given: [a, b, c, d, e, f, g, h, i, j] }
+        }
+
+        #[inline(never)]
+        pub extern "C-unwind" fn expand(a: usize, b: usize, c: usize, d: usize) -> Made {
+            Made {
+                limit: told(),
+                given: [a, b, c, d, 0, 0, 0, 0, 0, 1],
+            }
+        }
+
+        #[inline(never)]
+        pub extern "C-unwind" fn sent(a: usize, b: usize, c: usize) -> Made {
+            Made {
+                limit: told(),
+                given: [a, b, c, 0, 0, 0, 0, 0, 0, 2],
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_is_told_a_high_limit_only_for_a_text_that_fits() {
+        use std::hint::black_box;
+        let mut set = crate::hook::HookSet::new();
+        let found = phoecord_sigs::locate::send_limit::SendLimit {
+            limit: client::limit as client::Limit as usize,
+            compose: client::compose as client::Compose as usize,
+            expand: client::expand as client::Few as usize,
+            sent: client::sent as client::Sent as usize,
+        };
+        // SAFETY: the stand-ins have the shapes of the client's functions.
+        set.install_new(|set| unsafe { install::hook(set, 0, found) })
+            .unwrap();
+        // Called through pointers the optimizer does not follow, as the client's code would.
+        let compose = black_box(client::compose as client::Compose);
+        let expand = black_box(client::expand as client::Few);
+        let sent = black_box(client::sent as client::Sent);
+        let calls = |text: &str| {
+            let (at, len) = (text.as_ptr() as usize, text.len());
+            // Other tests take settings of their own meanwhile.
+            MAX_PARTS.store(5, Ordering::Relaxed);
+            let made = [
+                compose(1, 2, at, len, 5, 6, 7, 8, 9, 10),
+                expand(1, 2, at, len),
+                sent(1, at, len),
+            ];
+            assert_eq!(made[0].given, [1, 2, at, len, 5, 6, 7, 8, 9, 10]);
+            assert_eq!(made[1].given, [1, 2, at, len, 0, 0, 0, 0, 0, 1]);
+            assert_eq!(made[2].given, [1, at, len, 0, 0, 0, 0, 0, 0, 2]);
+            made.map(|m| m.limit)
+        };
+        let fits = "word ".repeat(1000);
+        assert!((0..1000).any(|_| calls(&fits) == [HIGH; 3]));
+        assert_eq!(calls(&"word ".repeat(20_000)), [2000; 3], "too many parts");
+        assert_eq!(calls("hi"), [2000; 3]);
+        // The counter asks outside them.
+        assert_eq!(black_box(client::limit as client::Limit)(0), 2000);
+    }
 
     /// Without the process's settings, which other tests set at the same time.
     #[test]
