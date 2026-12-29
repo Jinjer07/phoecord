@@ -5,7 +5,7 @@
 //! `div` that takes the click ([`Builders::clickable`], as 2.4.16 does for avatars). The `div`'s
 //! listener gets GPUI's `ClickEvent`, so the click count and Ctrl/Shift come from the client's
 //! own click ([`crate::hooks::click::last_click`]); Backspace is not part of a click, so it is
-//! the keyboard's state at that moment (`GetAsyncKeyState`; Vencord tracks the same thing with
+//! the keyboard's state at that moment (`GetAsyncKeyState`, `CGEventSourceKeyState`; Vencord tracks the same thing with
 //! its own key listener). When the event cannot be read (a layout the loader does not know) the
 //! count comes from the time between clicks on the row and the system's double click time, and
 //! Ctrl and Shift from the keyboard.
@@ -73,7 +73,35 @@ pub fn held(vk: u16) -> bool {
     }
 }
 
-#[cfg(not(windows))]
+/// macOS' key codes of the keys behind `vk`, a [`VK_BACK`]-like code: both sides of a modifier.
+#[cfg(target_os = "macos")]
+fn mac_keys(vk: u16) -> &'static [u16] {
+    match vk {
+        VK_BACK => &[51],
+        VK_SHIFT => &[56, 60],
+        VK_CONTROL => &[59, 62],
+        _ => &[],
+    }
+}
+
+/// The keyboard's state, for real. Whether macOS answers it for the client without the user's
+/// "Input Monitoring" permission is not tried; without an answer no key is down, and nothing is
+/// deleted.
+#[cfg(target_os = "macos")]
+pub fn held(vk: u16) -> bool {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventSourceKeyState(state: i32, key: u16) -> bool;
+    }
+    /// `kCGEventSourceStateCombinedSessionState`.
+    const SESSION: i32 = 0;
+    // SAFETY: a plain query of the key state.
+    mac_keys(vk)
+        .iter()
+        .any(|&key| unsafe { CGEventSourceKeyState(SESSION, key) })
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn held(_vk: u16) -> bool {
     false
 }
@@ -353,6 +381,17 @@ mod tests {
     use std::collections::HashMap;
 
     const MESSAGE: u64 = 715_548_813_896_581_222;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_macs_keyboard_can_be_asked() {
+        for vk in [VK_BACK, VK_SHIFT, VK_CONTROL] {
+            assert!(!mac_keys(vk).is_empty());
+            // Whatever is held now: the call links and returns.
+            let _ = held(vk);
+        }
+        assert!(!held(0xffff), "a key the hook does not read");
+    }
 
     fn nothing_held(_: u16) -> bool {
         false

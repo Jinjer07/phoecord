@@ -795,6 +795,8 @@ fn mac_message_rows(
         layout.render, layout.id
     ));
     message_row_surface(hooks, scan, base, log);
+    // After it, so that the click takes the row as that surface left it.
+    message_click_surface(hooks, scan, base, log);
     Some(layout.render)
 }
 
@@ -4097,6 +4099,10 @@ pub fn message_click_surface(
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
     if !config.is_enabled("message_click_actions") {
         return;
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(why) = crate::hooks::skip::not_run_on_mac("message_clicks") {
+        return log.log(&format!("message row clicks: off ({why})"));
     }
     let found = (|| {
         let builders = scan.element_builders().map_err(|e| e.to_string())?;

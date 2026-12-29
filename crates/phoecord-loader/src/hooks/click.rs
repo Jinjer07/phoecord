@@ -159,9 +159,12 @@ unsafe fn event_fields(event: usize) -> Option<(Detail, Option<(f32, f32)>)> {
     if let Some(detail) = decode(first, mods) {
         return Some((detail, position(second)));
     }
-    // Linux Stable 2.0.101652 puts the position first. Only trust that alternative when
-    // both the position and the count/modifiers are plausible.
-    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    // Linux Stable 2.0.101652 puts the position first; which one macOS has is not read. Only
+    // trust that alternative when both the position and the count/modifiers are plausible.
+    if cfg!(any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        target_os = "macos"
+    )) {
         return Some((decode(second, mods)?, Some(position(first)?)));
     }
     None
@@ -693,7 +696,7 @@ mod tests {
         assert!(data.0 == before, "the first id stays");
     }
 
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64"), target_os = "macos"))]
     #[test]
     fn a_position_first_linux_click_keeps_its_count_and_modifiers() {
         let mut event = [0u8; 0x18];
