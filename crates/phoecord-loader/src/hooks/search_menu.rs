@@ -17,11 +17,14 @@
 //! The rows' texts live as long as the client and are handed over with a capacity of zero, which
 //! Rust never frees; a list that has to grow moves to a new buffer of the client's allocator.
 //!
-//! x86-64, Windows and Linux, Discord 2.0.x. The functions come from
+//! x86-64, Windows and Linux, and arm64 macOS, Discord 2.0.x. The functions come from
 //! `phoecord_sigs::locate::search_menu`; a build where they are not found keeps its own menu, and
 //! the filters can still be typed.
 
-#![cfg_attr(not(all(native_hooks, target_arch = "x86_64")), allow(dead_code))]
+#![cfg_attr(
+    not(all(native_hooks, any(target_arch = "x86_64", target_os = "macos"))),
+    allow(dead_code)
+)]
 
 use phoecord_plugins::better_search::{answers, keys};
 use std::sync::LazyLock;
@@ -221,10 +224,10 @@ unsafe fn without_icon(nodes: *mut usize) -> Option<usize> {
     }
 }
 
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 pub use install::{Parts, prepare};
 
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 mod install {
     use super::{GO_ON, ID, add_rows, chosen, entry, ours, without_icon};
     use crate::hook::{HookError, HookSet};
@@ -309,13 +312,31 @@ mod install {
         // SAFETY: forwarded from the caller's contract; each detour has the signature of the
         // function it covers and passes every argument on.
         unsafe {
-            let hook = set.add(parts.rows as *const (), rows as RowsFn as *const ())?;
-            ROWS.store(hook.original() as usize, Ordering::Release);
-            let hook = set.add(parts.draw as *const (), draw as DrawFn as *const ())?;
-            DRAW.store(hook.original() as usize, Ordering::Release);
-            let hook = set.add(parts.choose as *const (), choose as ChooseFn as *const ())?;
-            CHOOSE.store(hook.original() as usize, Ordering::Release);
+            add_slot(set, parts.rows, rows as RowsFn as *const (), &ROWS)?;
+            add_slot(set, parts.draw, draw as DrawFn as *const (), &DRAW)?;
+            add_slot(set, parts.choose, choose as ChooseFn as *const (), &CHOOSE)
         }
+    }
+
+    /// Hooks `target`, which writes its result where its first argument says. arm64 passes that in
+    /// `x8`: the detour is entered, and the original called, the way they are written.
+    ///
+    /// # Safety
+    /// `target` must be a function `detour` stands in for.
+    unsafe fn add_slot(
+        set: &mut HookSet,
+        target: usize,
+        detour: *const (),
+        original: &AtomicUsize,
+    ) -> Result<(), HookError> {
+        #[cfg(target_os = "macos")]
+        let detour = crate::macos::call::sret_entry(detour as usize)? as *const ();
+        // SAFETY: forwarded from the caller's contract.
+        let hook = unsafe { set.add(target as *const (), detour) }?;
+        let own = hook.original() as usize;
+        #[cfg(target_os = "macos")]
+        let own = crate::macos::call::sret_thunk(own)?;
+        original.store(own, Ordering::Release);
         Ok(())
     }
 
@@ -422,6 +443,153 @@ mod install {
         unsafe {
             let original: ChooseFn = std::mem::transmute(CHOOSE.load(Ordering::Acquire));
             original(out, menu, row, text, len)
+        }
+    }
+
+    /// The three detours over functions with the client's arm64 shapes.
+    #[cfg(all(test, target_os = "macos"))]
+    mod on_macos {
+        use super::super::{ENTRY, GROUP, MORE_FILTERS, ROW, Row};
+        use super::*;
+        use std::hint::black_box;
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicPtr;
+
+        /// A `Vec` of the client's: capacity, pointer, length.
+        #[repr(C)]
+        struct List([usize; 3]);
+        /// What a choice returns: its tag, then what it goes on with.
+        #[repr(C)]
+        struct Choice([usize; 7]);
+        type Rows = extern "C-unwind" fn(usize, *const u8, usize) -> List;
+        type Draw = extern "C-unwind" fn(usize, usize, *const usize, usize, usize) -> List;
+        type Choose = extern "C-unwind" fn(usize, *const usize, *const u8, usize) -> Choice;
+
+        /// The text the drawing was last given, and the node that was dropped.
+        static DRAWN: AtomicPtr<u8> = AtomicPtr::new(std::ptr::null_mut());
+        static DROPPED: AtomicUsize = AtomicUsize::new(0);
+
+        fn list<T>(of: Vec<T>) -> List {
+            let mut of = std::mem::ManuallyDrop::new(of);
+            List([of.capacity(), of.as_mut_ptr() as usize, of.len()])
+        }
+
+        /// One group of one row, "More filters".
+        #[inline(never)]
+        extern "C-unwind" fn client_rows(menu: usize, _: *const u8, len: usize) -> List {
+            assert_eq!(black_box((menu, len)), (11, 4));
+            let mut row = [0; ROW];
+            row[0] = MORE_FILTERS;
+            let mut group = [0; GROUP];
+            group[..3].copy_from_slice(&list(vec![row]).0);
+            list(vec![group])
+        }
+
+        /// A clock (0x10) and the row's text (0x20).
+        #[inline(never)]
+        extern "C-unwind" fn client_draw(
+            menu: usize,
+            a2: usize,
+            row: *const usize,
+            a4: usize,
+            cx: usize,
+        ) -> List {
+            assert_eq!(black_box((menu, a2, a4, cx)), (11, 12, 14, 15));
+            // SAFETY: the test's own row.
+            let text = unsafe { row.add(2).read() };
+            DRAWN.store(text as *mut u8, Ordering::Relaxed);
+            list(vec![0x10usize, 0x20])
+        }
+
+        #[inline(never)]
+        extern "C-unwind" fn client_choose(
+            menu: usize,
+            row: *const usize,
+            _: *const u8,
+            len: usize,
+        ) -> Choice {
+            // SAFETY: the test's own row.
+            let tag = unsafe { row.read() };
+            Choice([2, black_box(menu), tag, len, 0, 0, 0])
+        }
+
+        /// As the client's: drops what is from `ptr` to `end`, then a buffer of `cap`.
+        unsafe extern "C-unwind" fn client_free(left: *mut [usize; 4]) {
+            // SAFETY: the detour's own iterator.
+            unsafe {
+                let [_, ptr, cap, end] = *left;
+                assert_eq!((end - ptr, cap), (size_of::<usize>(), 0));
+                DROPPED.store((ptr as *const usize).read(), Ordering::Relaxed);
+            }
+        }
+
+        unsafe extern "C" fn alloc(size: usize, align: usize) -> *mut u8 {
+            // SAFETY: a size that is not 0 and a type's alignment.
+            unsafe { std::alloc::alloc(std::alloc::Layout::from_size_align(size, align).unwrap()) }
+        }
+
+        unsafe extern "C" fn dealloc(ptr: *mut u8, size: usize, align: usize) {
+            let layout = std::alloc::Layout::from_size_align(size, align).unwrap();
+            // SAFETY: what a `Vec` above or `alloc` made with this layout.
+            unsafe { std::alloc::dealloc(ptr, layout) }
+        }
+
+        #[test]
+        fn a_filter_is_listed_drawn_and_chosen() {
+            let parts = Parts {
+                rows: client_rows as Rows as usize,
+                draw: client_draw as Draw as usize,
+                choose: client_choose as Choose as usize,
+                free: client_free as FreeFn as usize,
+                allocator: (
+                    alloc as unsafe extern "C" fn(usize, usize) -> *mut u8 as usize,
+                    dealloc as unsafe extern "C" fn(*mut u8, usize, usize) as usize,
+                ),
+            };
+            let mut set = HookSet::new();
+            // SAFETY: the stand-ins have the shapes of the client's functions.
+            set.install_new(|set| unsafe { prepare(set, parts, Arc::new(|_: &str| {})) })
+                .unwrap();
+            // Called through pointers the optimizer does not follow, as the client's code would.
+            let rows = black_box(client_rows as Rows);
+            let draw = black_box(client_draw as Draw);
+            let choose = black_box(client_choose as Choose);
+            let text = "cats";
+
+            let List(groups) = rows(11, text.as_ptr(), text.len());
+            assert_eq!(groups[2], 1);
+            // SAFETY: the group the stand-in made, with the rows the detour put into it.
+            let made = unsafe {
+                let group = &*(groups[1] as *const [usize; GROUP]);
+                std::slice::from_raw_parts(group[1] as *const Row, group[2])
+            };
+            assert_eq!((made.len(), made[10][0]), (11, MORE_FILTERS));
+            let first = made[0].as_ptr();
+            // SAFETY: an added row.
+            let key = unsafe { ours(first) }.unwrap();
+            assert_eq!(key, "includeNsfw:");
+
+            // The clock is taken out and dropped, and the drawing got the text without the mark.
+            let List(nodes) = draw(11, 12, first, 14, 15);
+            // SAFETY: the stand-in's list of nodes.
+            assert_eq!(
+                (unsafe { *(nodes[1] as *const usize) }, nodes[2]),
+                (0x20, 1)
+            );
+            assert_eq!(DROPPED.swap(0, Ordering::Relaxed), 0x10);
+            assert_eq!(DRAWN.load(Ordering::Relaxed).cast_const(), key.as_ptr());
+
+            let Choice(next) = choose(11, first, text.as_ptr(), text.len());
+            // SAFETY: the `String` the detour wrote.
+            let on = unsafe { std::slice::from_raw_parts(next[2] as *const u8, next[3]) };
+            assert_eq!((next[0], on), (GO_ON, &b"cats includeNsfw:"[..]));
+
+            // The client's own history entry goes through as it is.
+            let own = entry("dogs");
+            assert_eq!(draw(11, 12, own.as_ptr(), 14, 15).0[2], 2);
+            assert_eq!(DROPPED.load(Ordering::Relaxed), 0);
+            let Choice(next) = choose(11, own.as_ptr(), text.as_ptr(), text.len());
+            assert_eq!(next[..4], [2, 11, ENTRY, 4]);
         }
     }
 }

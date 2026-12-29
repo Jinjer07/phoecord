@@ -9,7 +9,8 @@
 //! under SpotifyControls' card), `hover_bar` (Translate's button in the client's message toolbar),
 //! `member_header` and `voice_colours` (RoleColorEverywhere's role headers and voice users),
 //! `dm_name` (UserVoiceShow's badge in the DM list), `send_limit` (SplitLargeMessages' way past the
-//! length check), `format_bar` (FormattingBar's buttons), `phones` (PlatformIndicators' phone in
+//! length check), `format_bar` (FormattingBar's buttons), `search_menu` (BetterSearch's filters in
+//! the search box's menu), `phones` (PlatformIndicators' phone in
 //! every status), `voice_marks` (the hint and the click of UserVoiceShow's badge) and `picture_urls`
 //! (on macOS, the picture URL hook).
 
@@ -30,7 +31,7 @@ pub fn skipped(part: &str) -> bool {
 /// stay out there until a live test, which names them in [`TRY`]; one that passed it leaves this
 /// list.
 #[cfg(any(target_os = "macos", test))]
-const NOT_RUN_ON_MAC: [&str; 17] = [
+const NOT_RUN_ON_MAC: [&str; 18] = [
     "call_timer_stack",
     "ctrl_enter_send",
     "expand_roles",
@@ -43,6 +44,7 @@ const NOT_RUN_ON_MAC: [&str; 17] = [
     "pin_dms",
     "quest_card",
     "radial_status",
+    "search_menu",
     "send_limit",
     "text_fields",
     "user_voice_show",
@@ -94,6 +96,8 @@ mod tests {
         assert!(held_back("gif_picker_start", "gif_picker_start").is_none());
         assert!(held_back("loading_tip", "").is_some());
         assert!(held_back("loading_tip", "loading_tip").is_none());
+        assert!(held_back("search_menu", "").is_some());
+        assert!(held_back("search_menu", "search_menu").is_none());
         assert!(held_back("send_limit", "").is_some());
         assert!(held_back("send_limit", "send_limit").is_none());
         assert!(held_back("irc_colors", "").is_some());

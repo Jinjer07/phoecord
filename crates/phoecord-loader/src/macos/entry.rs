@@ -606,6 +606,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let gifs = prepare_gif_picker(log, &mut set, scan, base);
     let quotes = prepare_loading_quotes(log, &mut set, base);
     let split = prepare_split_messages(log, &mut set, base);
+    let search = prepare_search_menu(log, &mut set, scan, base);
     if views.is_empty()
         && settings.is_none()
         && theme.is_none()
@@ -620,6 +621,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && !gifs
         && quotes.is_none()
         && split.is_none()
+        && search.is_none()
     {
         log.log("UI hooks: none went in; the client runs untouched");
         return false;
@@ -672,7 +674,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                     "{IRC}: names coloured in the message headers ({authors}), not run on a Mac before"
                 ));
             }
-            for on in [quotes, split].into_iter().flatten() {
+            for on in [quotes, split, search].into_iter().flatten() {
                 log.log(&format!("{on}, not run on a Mac before"));
             }
             if gifs {
@@ -1178,6 +1180,60 @@ fn prepare_split_messages(
     }
     // SAFETY: the structural locators ran on the client's image, which is at `base`.
     unsafe { send_limit::prepare_configured(log, set, base, &config) }
+}
+
+/// BetterSearch's filters in the search box's menu, if the user switched the plugin on (#1657).
+/// What to log once the detours are installed; the filters can be typed without them. Out until a
+/// live test (`skip::not_run_on_mac`).
+fn prepare_search_menu(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{search_menu, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let id = search_menu::ID;
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || skip::skipped("search_menu") || !config.is_enabled(id) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{id}: its filters are not in the menu ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac("search_menu") {
+        return off(&why);
+    }
+    let found = match crate::structural::layouts().map(|l| &l.search_menu) {
+        Some(Ok(found)) => *found,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural locators on this build"),
+    };
+    let allocator = match scan.allocator() {
+        Ok(a) => (base + a.rva as usize, base + a.target.dealloc_rva as usize),
+        Err(e) => return off(&e.to_string()),
+    };
+    let parts = search_menu::Parts {
+        rows: base + found.rows,
+        draw: base + found.draw,
+        choose: base + found.choose,
+        free: base + found.free,
+        allocator,
+    };
+    let say = std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    let before = set.len();
+    // SAFETY: every function is the unique match of its locator in the image at `base`, and the
+    // allocator is that image's own.
+    match unsafe { search_menu::prepare(set, parts, say) } {
+        Ok(()) => Some(format!(
+            "{id}: its filters are in the search menu ({found:x?})"
+        )),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e.to_string())
+        }
+    }
 }
 
 /// ForceOwnerCrown's id, also its name in `skip::NOT_RUN_ON_MAC`.

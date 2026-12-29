@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Added
+
+- macOS: BetterSearch's filters in the search box's menu can be tried with `PHOECORD_MAC_TRY=search_menu` (#1657). Without the variable the menu stays as Discord made it; typed filters work either way. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
+
 ## [1.6.22] - 2026-12-30
 
 ### Added

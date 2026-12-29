@@ -13,11 +13,12 @@
 //!   the row around it do, and hands them to a function only it calls.
 //!
 //! Linux x86-64 (2.0.101989 to 2.0.102198) has the same functions, with the same arguments, rows
-//! and nodes; only what drops the leftover nodes is told in another way ([`node_drop`]).
+//! and nodes; only what drops the leftover nodes is told in another way ([`node_drop`]). So has
+//! macOS arm64 (2.0.102170 and 2.0.102275), which returns the lists and the choice through `x8`.
 
 use crate::{
     Found,
-    index::{Func, Index, Isa, Op, Step},
+    index::{Func, Index, Isa, Op, Step, flow},
 };
 
 /// The element id only the row's drawing loads.
@@ -147,13 +148,24 @@ fn choice(ix: &Index<'_>, draw: &Func<'_>, row: &Func<'_>) -> Found<usize> {
 /// which all of `drawing` use. That one walks the nodes, so it calls one helper twice or more, and
 /// what it ends with is small and used all over the client. A Linux build has a copy of its own for
 /// each crate, so there it is told by running in the cleanup after a panic too, as only a drop does.
+/// A macOS build has the cleanup inside the function, after its `ret`, and ends it with the call
+/// that reports a panic in the cleanup itself: there it is the last call before the `ret`, and it
+/// has to read a whole `vec::IntoIter` ([`takes_iter`]).
 fn node_drop(ix: &Index<'_>, drawing: [&Func<'_>; 3]) -> Found<usize> {
     let mut found = Vec::new();
     for callee in common(&drawing) {
         let Some(children) = ix.function(callee) else {
             continue;
         };
-        let calls = children.calls();
+        let mut calls = children.calls_at();
+        if ix.isa == Isa::Aarch64 {
+            let steps = children.steps();
+            let Some(end) = steps.iter().find(|step| step.op == Op::Ret) else {
+                continue;
+            };
+            calls.retain(|&(site, _)| site < end.at);
+        }
+        let calls: Vec<usize> = calls.into_iter().map(|(_, callee)| callee).collect();
         let Some(&last) = calls.last() else {
             continue;
         };
@@ -166,18 +178,49 @@ fn node_drop(ix: &Index<'_>, drawing: [&Func<'_>; 3]) -> Found<usize> {
             .iter()
             .any(|step| matches!(step.op, Op::Branch(to) if to < step.at && to >= children.start));
         let sites = ix.call_sites(last);
-        let (size, dropped) = if ix.isa == (Isa::X86_64 { win64: false }) {
+        let (size, dropped) = if ix.isa != (Isa::X86_64 { win64: true }) {
             let here = |&&site: &&usize| (children.start..children.end).contains(&site);
             (0x90, sites.iter().filter(here).count() >= 2)
         } else {
             (0x70, sites.len() > 20)
         };
-        let small = ix.function(last).is_some_and(|func| func.size() <= size);
+        let small = ix.function(last).is_some_and(|func| {
+            func.size() <= size && (ix.isa != Isa::Aarch64 || takes_iter(ix, &func))
+        });
         if walks && jumps_back && small && dropped {
             found.push(last);
         }
     }
     crate::only(found, "node drop")
+}
+
+/// Whether `func` reads the four words of the `vec::IntoIter` its first argument points at: the
+/// buffer, the next element, the capacity and the end. arm64 only.
+fn takes_iter(ix: &Index<'_>, func: &Func<'_>) -> bool {
+    let mut read = [false; 4];
+    flow::follow(ix.isa, &func.steps(), 0, |step, holds| {
+        let (base, from, words) = match step.op {
+            Op::Load {
+                base,
+                offset,
+                size: 8,
+                ..
+            } => (base, offset, 1),
+            Op::LoadPair {
+                base,
+                offset,
+                size: 8,
+                ..
+            } => (base, offset, 2),
+            _ => return,
+        };
+        if holds(base) {
+            for (word, read) in (0..).step_by(8).zip(&mut read) {
+                *read |= (from..from + words * 8).contains(&word);
+            }
+        }
+    });
+    read == [true; 4]
 }
 
 #[cfg(test)]
@@ -187,7 +230,7 @@ mod tests {
         image::{Format, Segment, test_eh_frame},
         index::{
             op,
-            test_image::{BASE, image},
+            test_image::{BASE, arm64_functions, image},
         },
     };
     use std::borrow::Cow;
@@ -280,5 +323,73 @@ mod tests {
     fn the_node_drop_is_told_by_the_cleanup_on_linux() {
         assert_eq!(dropped(SYSV, true, 0), Ok(0x300));
         assert!(dropped(SYSV, false, 30).is_err());
+    }
+
+    /// [`dropped`] on macOS, where the children's function ends in a call of `0x1C0`, the report
+    /// of a panic in the cleanup. `dropper` is the body of what is called before the `ret`.
+    fn dropped_on_mac(dropper: &[u32], cleanup: bool) -> Found<usize> {
+        const CHILDREN: u32 = 16;
+        const HELPER: u32 = 32;
+        const OTHER: u32 = 48;
+        const DROP: u32 = 64;
+        const REPORT: u32 = 112;
+        const ENTER: u32 = 0xA9BF_7BFD; // stp x29, x30, [sp, #-0x10]!
+        const LEAVE: u32 = 0xA8C1_7BFD; // ldp x29, x30, [sp], #0x10
+        const RET: u32 = 0xD65F_03C0;
+        let bl = |at: u32, to: u32| 0x9400_0000 | (to.wrapping_sub(at) & 0x03FF_FFFF);
+        let mut words = vec![0xD503_201F; 128];
+        let mut put = |at: u32, code: &[u32]| {
+            words[at as usize..at as usize + code.len()].copy_from_slice(code);
+        };
+        for at in [0, 5, 10] {
+            put(at, &[ENTER, bl(at + 1, CHILDREN), LEAVE, RET]);
+        }
+        let at = |n: u32| CHILDREN + n;
+        put(
+            CHILDREN,
+            &[
+                ENTER,
+                bl(at(1), HELPER),
+                bl(at(2), HELPER),
+                bl(at(3), OTHER),
+                0x54FF_FFA1, // b.ne, three back
+                bl(at(5), DROP),
+                LEAVE,
+                RET,
+                bl(at(8), if cleanup { DROP } else { OTHER }),
+                bl(at(9), REPORT),
+            ],
+        );
+        for at in [HELPER, OTHER, REPORT] {
+            put(at, &[ENTER, bl(at + 1, at), LEAVE, RET]);
+        }
+        put(DROP, dropper);
+        let starts = [0, 5, 10, 16, 32, 48, 64, 96, 112];
+        arm64_functions(&words, &starts, |ix| {
+            let [a, b, c] = [0, 5, 10].map(|n| ix.func(BASE + 4 * n).unwrap());
+            node_drop(ix, [&a, &b, &c]).map(|at| (at - BASE) / 4)
+        })
+    }
+
+    #[test]
+    fn the_node_drop_is_the_last_call_before_the_return_on_macos() {
+        // `mov x19, x0; ldr x0, [x0, #8]; ldr x8, [x19, #0x18]; bl <itself>; ldr x8, [x19];
+        // ldr x9, [x19, #0x10]`, as 2.0.102170 reads the iterator.
+        let mut drops = [
+            0xA9BF_7BFD,
+            0xAA00_03F3,
+            0xF940_0400,
+            0xF940_0E68,
+            0x97FF_FFFC,
+            0xF940_0268,
+            0xF940_0A69,
+            0xA8C1_7BFD,
+            0xD65F_03C0,
+        ];
+        assert_eq!(dropped_on_mac(&drops, true), Ok(64));
+        // Called only on the way out, or without the end read, it is no such drop.
+        assert!(dropped_on_mac(&drops, false).is_err());
+        drops[3] = 0xD503_201F;
+        assert!(dropped_on_mac(&drops, true).is_err());
     }
 }
