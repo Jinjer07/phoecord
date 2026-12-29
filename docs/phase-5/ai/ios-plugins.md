@@ -77,7 +77,7 @@ There are 40 network plugins to try, by [`../../PLUGINS.md`](../../PLUGINS.md) w
 
 - Discord did not crash and every chat opened loaded. PhoeCord's log has no warning, no error and no stopped plugin.
 - Seen at work in this run: ClearURLs, FixEmbeds, SendTimestamps, TextReplace, WriteUppercase, DeArrow, BlockKeywords, ImageLink, MessageLogger, OnePingPerDM (log), ValidUser, VoiceRejoin, FriendInvites, StickerPaste, ShowHiddenChannels, FavoriteEmojiFirst (log), NoTrack (log). The others were on, but nothing in the run called for them or it was not looked at.
-- A link put in by a TextReplace rule went out with its `utm_source` and as `x.com`: ClearURLs and FixEmbeds did not act on it. Sent again as ordinary text it was cleaned.
+- A link put in by a TextReplace rule went out with its `utm_source` and as `x.com`: ClearURLs and FixEmbeds did not act on it. Sent again as ordinary text it was cleaned. Fixed since: TextReplace runs before both now (unit test only, not seen again on the iPhone).
 - PhoeCord's process stayed between 44 and 52 MB. The longest waits a plugin caused: 700 ms on opening a chat (ValidUser asking Discord for two users), 254 ms on `view-friend-invites`, 137 ms on opening a chat (DeArrow asking for titles).
 - The log has 21 debug lines "invalid HTTP method parsed", mostly three at a time: something on the phone sends the proxy what is not HTTP. Nothing visible went wrong with it; what sends it was not looked into.
 

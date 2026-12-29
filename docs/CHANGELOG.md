@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Fixed
+
+- TextReplace: a link that one of your rules writes is now cleaned by ClearURLs and rewritten by FixEmbeds, as a link you type is. The rules ran after both, so it went out with its `utm_source` and as `x.com`. The rules now run before every other plugin that changes the text you send.
+
 ## [1.6.20] - 2026-12-29
 
 ### Added

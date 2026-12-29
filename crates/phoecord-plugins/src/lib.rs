@@ -4935,6 +4935,9 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(silent_typing::SilentTyping::with_on(
             silent_typing::shared_on(),
         )),
+        // Before every other plugin that changes the text you send: a rule may write a link, an emoji
+        // or a code of its own, and they handle it as if you had typed it.
+        Box::new(text_replace::TextReplace::new()),
         Box::new(clear_urls::ClearUrls::new()),
         Box::new(unindent::Unindent::new()),
         Box::new(game_activity_toggle::GameActivityToggle::new()),
@@ -4962,8 +4965,6 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         // Before no_reply_mention, which then sees QuickReply's reply and may still decide.
         Box::new(quick_reply::QuickReply::new()),
         Box::new(no_reply_mention::NoReplyMention::new()),
-        Box::new(text_replace::TextReplace::new()),
-        // After TextReplace, whose rules may write a link or a code of their own.
         Box::new(normalize_message_links::NormalizeMessageLinks::new()),
         Box::new(ansi_colors::AnsiColors::new()),
         Box::new(send_timestamps::SendTimestamps::new()),
@@ -5295,6 +5296,28 @@ mod tests {
         let click = UiEvent::ChatBarAction { entry: &button };
         deafen.on_event(&mut h, Event::Ui(click));
         assert_eq!(deafen.menu_label(&button), Some("menu-off"));
+    }
+
+    /// What a TextReplace rule writes goes through the plugins that clean and rewrite links, as
+    /// typed text does (seen on an iPhone, 28.12.2026: the link went out as the rule had it).
+    #[test]
+    fn a_link_from_a_text_replace_rule_is_cleaned_and_fixed() {
+        use crate::testutil::{Cfg, j};
+        const TEXT: [&str; 4] = ["text_replace", "clear_urls", "fix_embeds", "unindent"];
+        let mut plugins = super::builtin();
+        plugins.retain(|p| TEXT.contains(&p.manifest().id.as_str()));
+        assert_eq!(plugins.len(), TEXT.len());
+        let chain = phoecord_plugin_runtime::Chain::new(plugins);
+        let mut h = Cfg::default().with(
+            "string_rules",
+            j(r#"[{"find":"mylink","replace":"https://x.com/a/status/1?utm_source=b"}]"#),
+        );
+        let mut body = j(r#"{"content":"see mylink"}"#);
+        chain.rest_request(&mut h, "POST", "/channels/9/messages", Some(&mut body));
+        assert_eq!(
+            body.str_at(&["content"]),
+            Some("see https://fixupx.com/a/status/1")
+        );
     }
 
     /// Every built-in entry of a context menu names one of the client's icons (issue #497), so
