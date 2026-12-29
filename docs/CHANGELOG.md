@@ -11,6 +11,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - macOS: HideNitroClutter's `questCard` can be tried with `PHOECORD_MAC_TRY=quest_card`: the quest card above the account panel is not drawn (#1657). Without the variable the card stays on a Mac, as before. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 - macOS: VoiceDownload's button on the player of a voice message can be tried with `PHOECORD_MAC_TRY=voice_download`: a click opens the file in the browser, which saves it (#1657). Without the variable there is no button on a Mac, as before; the message menu's entry does not change. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 - macOS: BetterGifPicker can be tried with `PHOECORD_MAC_TRY=gif_picker_start`: the GIF picker opens on your favourites (#1657). Without the variable it stays off on a Mac, as before. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
+- macOS: LoadingQuotes can be tried with `PHOECORD_MAC_TRY=loading_tip`: the tip on the connecting screen is one of your quotes (#1657). Without the variable it stays off on a Mac, as before. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 
 ## [1.6.21] - 2026-12-29
 
