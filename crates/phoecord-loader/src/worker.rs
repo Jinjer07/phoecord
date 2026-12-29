@@ -7293,6 +7293,91 @@ pub fn plugin_flag(
         .unwrap_or(default)
 }
 
+/// PinDMs' saved pins, read when the list hooks go in (2.4.25): in an in-process launch `READY`
+/// goes past before the plugin sees any event, so without this the pinned DMs would move up only
+/// after the first menu click. The plugin's own first read is then skipped.
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+pub fn seed_pins(log: &Logger) {
+    use phoecord_plugins::pin_dms::{
+        KV_CATEGORIES, KV_PINNED, PLUGIN_ID, SETTING_PINNED, shared_pins,
+    };
+    use phoecord_transport::config::{Config, Paths};
+    let paths = Paths::resolve();
+    let mut store = phoecord_transport::host::KvStore::new(paths.data.join("plugins"));
+    let categories = store.get(PLUGIN_ID, KV_CATEGORIES);
+    let kv = store.get(PLUGIN_ID, KV_PINNED);
+    let setting = Config::load(&paths.config).ok().and_then(|cfg| {
+        let v = cfg.plugins.get(PLUGIN_ID)?.get(SETTING_PINNED)?;
+        Some(phoecord_core::Val::from_json(serde_json::to_value(v).ok()?))
+    });
+    let pins = shared_pins();
+    if pins.load_saved(categories, kv, setting) {
+        log.log(&format!(
+            "pin_dms: {} saved pin(s) read in {} categor(y/ies)",
+            pins.pinned().len(),
+            pins.categories().len()
+        ));
+    }
+}
+
+/// Re-reads PinDMs' categories every second (every 100 ms for a few seconds after a click on a
+/// dialog or a header, [`crate::hooks::lists::expect_change`]): through the proxy the menu's clicks and the
+/// category dialog are handled in the proxy's process, which writes the store this process's
+/// list hooks read.
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+pub fn watch_pins() {
+    use phoecord_plugins::pin_dms::{KV_CATEGORIES, KV_PINNED, PLUGIN_ID, shared_pins};
+    use phoecord_transport::config::Paths;
+    let dir = Paths::resolve().data.join("plugins");
+    let _ = std::thread::Builder::new()
+        .name("phoecord-pins".into())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(crate::hooks::lists::read_every());
+                let mut store = phoecord_transport::host::KvStore::new(dir.clone());
+                let read = shared_pins().refresh(
+                    store.get(PLUGIN_ID, KV_CATEGORIES),
+                    store.get(PLUGIN_ID, KV_PINNED),
+                );
+                note_pins_read(read);
+                shared_pins().refresh_dms(store.get(PLUGIN_ID, phoecord_plugins::pin_dms::KV_DMS));
+            }
+        });
+}
+
+/// Logs once each way a store read met a click applied in the loader: kept over a read the
+/// proxy had not written yet (expected after a header click), or given up after the hold.
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+fn note_pins_read(read: phoecord_plugins::pin_dms::Refreshed) {
+    use phoecord_plugins::pin_dms::Refreshed;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static KEPT: AtomicBool = AtomicBool::new(false);
+    static EXPIRED: AtomicBool = AtomicBool::new(false);
+    let (flag, line) = match read {
+        Refreshed::KeptClick => (
+            &KEPT,
+            "pin_dms: a store read older than the click was skipped (the click stays)",
+        ),
+        Refreshed::ClickExpired => (
+            &EXPIRED,
+            "pin_dms: the store never showed the click within the hold; took the store's",
+        ),
+        Refreshed::Took | Refreshed::Nothing => return,
+    };
+    if !flag.swap(true, Ordering::Relaxed) {
+        Logger::from_env().log(line);
+    }
+}
+
 /// Which list plugins (2.3.19) are on at start.
 pub fn lists_on() -> crate::ui::lists::On {
     use phoecord_transport::config::{Config, Paths};

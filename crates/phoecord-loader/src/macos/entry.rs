@@ -596,6 +596,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let calls = prepare_no_accidental_calls(log, &mut set, scan, base);
     let voice = prepare_voice_join(log, &mut set, scan, base);
     let enter = prepare_ctrl_enter_send(log, &mut set, scan, base);
+    let pins = prepare_pin_dms(log, &mut set, scan, base);
     if views.is_empty()
         && settings.is_none()
         && theme.is_none()
@@ -603,6 +604,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && !calls
         && voice.is_none()
         && !enter
+        && pins.is_none()
     {
         log.log("UI hooks: none went in; the client runs untouched");
         return false;
@@ -635,6 +637,13 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                 log.log(&format!(
                     "{}: Enter starts a new line and Ctrl+Enter sends in the message box",
                     crate::hooks::ctrl_enter::ID
+                ));
+            }
+            if let Some(sync) = pins {
+                crate::hooks::lists::mac::enable(sync);
+                crate::worker::watch_pins();
+                log.log(&format!(
+                    "pin_dms: pinned DMs first in the DM list (forced sync: {sync}), not run on a Mac before"
                 ));
             }
             // The plugins run in the proxy: the rows draw its MessageLogger's marks
@@ -777,6 +786,48 @@ fn prepare_ctrl_enter_send(
             false
         }
     }
+}
+
+/// PinDMs' order of the DM list, if the user switched it on (#1657): the detour on the list's ids
+/// and, where found, the one that makes the list take a new order at once. `Some(sync)` when
+/// prepared. Out until a live test (`skip::not_run_on_mac`).
+fn prepare_pin_dms(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> Option<bool> {
+    use crate::hooks::{lists::mac, skip};
+    if skip::skipped("patches") || !crate::worker::lists_on().pin_dms {
+        return None;
+    }
+    if let Some(why) = skip::not_run_on_mac("pin_dms") {
+        log.log(&format!("pin_dms: off ({why})"));
+        return None;
+    }
+    let before = set.len();
+    let order = scan.dm_list_ids().map_err(|e| e.to_string());
+    // SAFETY: the target is the unique match of its locator in this image, at `base`.
+    let order = order.and_then(|found| {
+        unsafe { mac::prepare_order(set, base + found.rva as usize) }.map_err(|e| e.to_string())
+    });
+    if let Err(e) = order {
+        let _ = set.roll_back(before);
+        log.log(&format!("pin_dms: DM order off ({e})"));
+        return None;
+    }
+    let before = set.len();
+    let sync = scan.dm_list_sync().map_err(|e| e.to_string());
+    // SAFETY: as above.
+    let sync = sync.and_then(|found| {
+        unsafe { mac::prepare_sync(set, base + found.rva as usize) }.map_err(|e| e.to_string())
+    });
+    if let Err(e) = &sync {
+        let _ = set.roll_back(before);
+        log.log(&format!("pin_dms: forced DM list sync off ({e})"));
+    }
+    crate::worker::seed_pins(log);
+    Some(sync.is_ok())
 }
 
 /// VoiceChatDoubleClick, if the user switched it on, from the structural `voice_join` target.

@@ -5376,82 +5376,6 @@ fn phones_surface(base: usize, log: &Logger) {
 #[cfg(all(not(windows), target_arch = "x86_64"))]
 fn phones_surface(_base: usize, _log: &Logger) {}
 
-/// PinDMs' saved pins, read when the list hooks go in (2.4.25): in an in-process launch `READY`
-/// goes past before the plugin sees any event, so without this the pinned DMs would move up only
-/// after the first menu click. The plugin's own first read is then skipped.
-#[cfg(target_arch = "x86_64")]
-fn seed_pins(log: &Logger) {
-    use phoecord_plugins::pin_dms::{
-        KV_CATEGORIES, KV_PINNED, PLUGIN_ID, SETTING_PINNED, shared_pins,
-    };
-    use phoecord_transport::config::{Config, Paths};
-    let paths = Paths::resolve();
-    let mut store = phoecord_transport::host::KvStore::new(paths.data.join("plugins"));
-    let categories = store.get(PLUGIN_ID, KV_CATEGORIES);
-    let kv = store.get(PLUGIN_ID, KV_PINNED);
-    let setting = Config::load(&paths.config).ok().and_then(|cfg| {
-        let v = cfg.plugins.get(PLUGIN_ID)?.get(SETTING_PINNED)?;
-        Some(phoecord_core::Val::from_json(serde_json::to_value(v).ok()?))
-    });
-    let pins = shared_pins();
-    if pins.load_saved(categories, kv, setting) {
-        log.log(&format!(
-            "pin_dms: {} saved pin(s) read in {} categor(y/ies)",
-            pins.pinned().len(),
-            pins.categories().len()
-        ));
-    }
-}
-
-/// Re-reads PinDMs' categories every second (every 100 ms for a few seconds after a click on a
-/// dialog or a header, [`crate::hooks::lists::expect_change`]): through the proxy the menu's clicks and the
-/// category dialog are handled in the proxy's process, which writes the store this process's
-/// list hooks read.
-#[cfg(target_arch = "x86_64")]
-fn watch_pins() {
-    use phoecord_plugins::pin_dms::{KV_CATEGORIES, KV_PINNED, PLUGIN_ID, shared_pins};
-    use phoecord_transport::config::Paths;
-    let dir = Paths::resolve().data.join("plugins");
-    let _ = std::thread::Builder::new()
-        .name("phoecord-pins".into())
-        .spawn(move || {
-            loop {
-                std::thread::sleep(crate::hooks::lists::read_every());
-                let mut store = phoecord_transport::host::KvStore::new(dir.clone());
-                let read = shared_pins().refresh(
-                    store.get(PLUGIN_ID, KV_CATEGORIES),
-                    store.get(PLUGIN_ID, KV_PINNED),
-                );
-                note_pins_read(read);
-                shared_pins().refresh_dms(store.get(PLUGIN_ID, phoecord_plugins::pin_dms::KV_DMS));
-            }
-        });
-}
-
-/// Logs once each way a store read met a click applied in the loader: kept over a read the
-/// proxy had not written yet (expected after a header click), or given up after the hold.
-#[cfg(target_arch = "x86_64")]
-fn note_pins_read(read: phoecord_plugins::pin_dms::Refreshed) {
-    use phoecord_plugins::pin_dms::Refreshed;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    static KEPT: AtomicBool = AtomicBool::new(false);
-    static EXPIRED: AtomicBool = AtomicBool::new(false);
-    let (flag, line) = match read {
-        Refreshed::KeptClick => (
-            &KEPT,
-            "pin_dms: a store read older than the click was skipped (the click stays)",
-        ),
-        Refreshed::ClickExpired => (
-            &EXPIRED,
-            "pin_dms: the store never showed the click within the hold; took the store's",
-        ),
-        Refreshed::Took | Refreshed::Nothing => return,
-    };
-    if !flag.swap(true, Ordering::Relaxed) {
-        Logger::from_env().log(line);
-    }
-}
-
 /// The DM list's order (2.3.19), for PinDMs when on at start. Returns whether it is installed.
 fn install_list_order(
     log: &Logger,
@@ -5473,7 +5397,7 @@ fn install_list_order(
             return false;
         }
         if on.pin_dms {
-            seed_pins(log);
+            crate::worker::seed_pins(log);
         }
         let scan = crate::hooks::found::Scan {
             sigs,
@@ -5607,7 +5531,7 @@ fn install_list_order(
             names.push("DM header lines");
         }
         if dm {
-            watch_pins();
+            crate::worker::watch_pins();
         }
         log.log(&format!("lists: order on ({})", names.join(", ")));
         true
