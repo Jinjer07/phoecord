@@ -885,6 +885,7 @@ pub fn prepare_macos_views(
     prepare_mac_panel_stack(set, scan, base, log);
     title_bar_surface(&mut hooks, scan, base, log);
     call_timer_surface(&mut hooks, scan, base, log);
+    radial_status_surface(&mut hooks, Some(&mut *set), scan, base, log);
     let skip = std::env::var(crate::hooks::skip::VAR).unwrap_or_default();
     hooks.skip(|view| crate::hooks::skip::names(&skip, view.signature()));
     if hooks.is_empty() {
@@ -1741,7 +1742,8 @@ pub fn avatar_surface(
 /// `Avatar` (`radial_status::VIEWS`: the `RefCell` one ViewIcons hooks and the two plain-cell
 /// ones the lists draw through on Windows Stable 2.0.101321). Without the avatar's status byte
 /// the ring is drawn and the client's dot stays. `set` is the hook set the caller holds and
-/// installs (Linux); without one the detours go into the global set at once.
+/// installs (Linux, macOS); without one the detours go into the global set at once. On macOS all
+/// of it waits for its first run on a Mac (`skip::not_run_on_mac`).
 pub fn radial_status_surface(
     hooks: &mut crate::hooks::view_wrap::ViewHooks,
     set: Option<&mut crate::hook::HookSet>,
@@ -1754,6 +1756,10 @@ pub fn radial_status_surface(
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
     if !config.is_enabled(phoecord_plugins::radial_status::PLUGIN_ID) {
         return;
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(why) = crate::hooks::skip::not_run_on_mac("radial_status") {
+        return log.log(&format!("radial status: off ({why})"));
     }
     let found = (|| {
         let builders = scan.element_builders().map_err(|e| e.to_string())?;
@@ -1826,11 +1832,6 @@ fn radial_status_bubble_box(
     log: &Logger,
     out: crate::hooks::guard::LogFn,
 ) -> bool {
-    // The box and the node's `style_mut` (`node_style_mut`) are found on arm64, the detour has
-    // never run there: off until it was tried on a Mac.
-    if cfg!(target_os = "macos") {
-        return false;
-    }
     let Some(found) = crate::structural::current() else {
         return false;
     };
@@ -1840,6 +1841,13 @@ fn radial_status_bubble_box(
     let Some(Ok(target)) = found.rva("status_bubble_box") else {
         return false;
     };
+    // arm64 reads the node's `style_mut` off the box itself, x86-64 off the message header.
+    #[cfg(target_arch = "aarch64")]
+    let style_mut = found
+        .rva("node_style_mut")
+        .and_then(Result::ok)
+        .map(|rva| rva as usize);
+    #[cfg(not(target_arch = "aarch64"))]
     let style_mut = crate::structural::layouts()
         .and_then(|layouts| layouts.member_nodes.as_ref().ok())
         .and_then(|nodes| nodes.style);
@@ -1847,9 +1855,9 @@ fn radial_status_bubble_box(
         log.log("radial status: the status bubble's box is found, but not the node style");
         return false;
     };
-    // SAFETY: both are the unique matches of their structural locators in this image, x86-64
-    // only: the box's builder was seen to take two arguments, and `style_mut` is the function the
-    // member rows' nodes are styled with.
+    // SAFETY: both are the matches of their structural locators in this image: the box's builder
+    // was seen to take two arguments and to return the node in the return register, and
+    // `style_mut` is the client's own function that the setters of a node's style go through.
     let prepare = |set: &mut crate::hook::HookSet| unsafe {
         crate::hooks::radial_status::bubble_box::prepare(
             set,

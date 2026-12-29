@@ -29,7 +29,7 @@ pub fn skipped(part: &str) -> bool {
 /// stay out there until a live test, which names them in [`TRY`]; one that passed it leaves this
 /// list.
 #[cfg(any(target_os = "macos", test))]
-const NOT_RUN_ON_MAC: [&str; 2] = ["call_timer_stack", "expand_roles"];
+const NOT_RUN_ON_MAC: [&str; 3] = ["call_timer_stack", "expand_roles", "radial_status"];
 
 /// The environment variable that lets parts of [`NOT_RUN_ON_MAC`] in for one launch, a list as
 /// [`VAR`]'s.
@@ -65,6 +65,8 @@ mod tests {
         assert!(held_back("expand_roles", "").is_some());
         assert!(held_back("expand_roles", "call_timer_stack").is_some());
         assert!(held_back("expand_roles", "call_timer_stack, expand_roles").is_none());
+        assert!(held_back("radial_status", "expand_roles").is_some());
+        assert!(held_back("radial_status", "radial_status").is_none());
         assert!(held_back("app_render", "").is_none());
     }
 }

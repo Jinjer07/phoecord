@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Added
+
+- macOS: RadialStatus can be tried with `PHOECORD_MAC_TRY=radial_status`: the ring and, on Canary 2.0.102250 and later, the status bubble without its small circles (#1581). Without the variable it stays off on a Mac, as before. Not tried live.
+
 ## [1.6.17] - 2026-12-29
 
 ### Fixed
