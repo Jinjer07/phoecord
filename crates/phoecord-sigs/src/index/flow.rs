@@ -61,6 +61,8 @@ pub type Regs = [Val; 32];
 pub(crate) fn imm_of(value: Value, regs: &Regs) -> Option<u64> {
     match value {
         Value::Imm(imm) => Some(imm),
+        // arm64's `xzr`: as a value 31 is never `sp`, and no other ISA has a register 31.
+        Value::Reg(31) => Some(0),
         Value::Reg(reg) => match regs[usize::from(reg)] {
             Val::Imm(imm) => Some(imm),
             _ => None,

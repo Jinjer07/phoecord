@@ -16,6 +16,7 @@ style offsets
 img builders
 icon names
 native modal
+header text
 build expiry
 media fetch
 spotify auto pause
@@ -23,6 +24,7 @@ spotify idle activity
 gpui builders
 composer buttons
 message header
+node style
 header name color
 composer gift
 native text fields
@@ -120,6 +122,7 @@ sidebar captures
 view layout
 text field
 element writes
+member nodes
 row owners
 header nodes
 message body colors
@@ -207,4 +210,5 @@ view app_render
 view dm_row_render
 view video_player_render
 check menu record layout
+check member list
 plugin access_gate

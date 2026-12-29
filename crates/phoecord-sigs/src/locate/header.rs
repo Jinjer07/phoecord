@@ -948,7 +948,9 @@ fn straight_calls(ix: &Index<'_>, func: usize) -> Vec<(usize, usize)> {
 /// first call and sets the node's color from that slot with its second, as
 /// the child pushes convert their argument before pushing it.
 fn converts_color(ix: &Index<'_>, func: usize, push_child: usize) -> bool {
-    let (Some(node), Some(color)) = (ix.isa.arg(0), ix.isa.arg(1)) else {
+    // The conversion returns through a slot, which arm64 passes beside its arguments (`x8`).
+    let (Some(color), Some(slot), Some(taken)) = (ix.isa.arg(1), ix.isa.slot(), ix.isa.slot_arg(0))
+    else {
         return false;
     };
     let calls = straight_calls(ix, func);
@@ -964,16 +966,17 @@ fn converts_color(ix: &Index<'_>, func: usize, push_child: usize) -> bool {
     let (Some(convert), Some(set)) = (at(*convert), at(*set)) else {
         return false;
     };
-    let into = regs[convert][usize::from(node)];
-    carries(ix.isa, &steps, convert, color, color)
+    let into = regs[convert][usize::from(slot)];
+    carries(ix.isa, &steps, convert, color, taken)
         && matches!(into, Val::Stack(_))
         && regs[set][usize::from(color)] == into
 }
 
-/// Whether `func` loads through its argument `index` in its first steps, as a pointer.
-fn derefs_arg(ix: &Index<'_>, func: usize, index: usize) -> bool {
+/// Whether the conversion `func`, returning through a slot, loads through the value it converts in
+/// its first steps, as a pointer.
+fn derefs_converted(ix: &Index<'_>, func: usize) -> bool {
     const HEAD: usize = 16;
-    let (Some(arg), Ok(func)) = (ix.isa.arg(index), ix.func(func)) else {
+    let (Some(arg), Ok(func)) = (ix.isa.slot_arg(0), ix.func(func)) else {
         return false;
     };
     let mut derefs = false;
@@ -1094,7 +1097,7 @@ pub fn node_text(ix: &Index<'_>, header: &MessageHeader) -> Found<NodeText> {
         shared.retain(|&func| {
             straight_calls(ix, func)
                 .first()
-                .is_some_and(|&(_, convert)| !derefs_arg(ix, convert, 1))
+                .is_some_and(|&(_, convert)| !derefs_converted(ix, convert))
         });
     }
     let color = only(shared, "node text_color")?;
@@ -1192,11 +1195,11 @@ fn tagged_pushes(ix: &Index<'_>, steps: &[Step], tag: u64) -> Vec<usize> {
     for (at, step) in steps.iter().enumerate() {
         match step.op {
             Op::Store {
-                value: Value::Imm(value),
+                value,
                 base,
                 offset,
                 size: 4,
-            } if value == tag => {
+            } if flow::imm_of(value, &regs[at]) == Some(tag) => {
                 if let Val::Stack(sp) = regs[at][usize::from(base)] {
                     tagged.push(sp + offset);
                 }
@@ -1426,6 +1429,53 @@ mod tests {
     use crate::image::{Image, Segment};
     use crate::index::Isa;
     use crate::index::test_image::{BASE, arm64_functions, image};
+
+    /// How macOS's `child_node` tags its child: 0 stored from `xzr`.
+    #[test]
+    fn arm64_pushes_a_child_tagged_by_the_zero_register() {
+        let pushes = |store: u32| {
+            let words = [
+                store,
+                0xF900_1FF3, // str x19, [sp, #0x38]
+                0x9100_C3E1, // add x1, sp, #0x30
+                0x9400_0002, // bl <push>
+                0xD65F_03C0, // ret
+                0xD65F_03C0, // push: ret
+            ];
+            arm64_functions(&words, &[0, 5], |ix| {
+                tagged_pushes(ix, &ix.func(BASE).unwrap().steps(), 0)
+            })
+        };
+        assert_eq!(pushes(0xB900_33FF), [BASE + 5 * 4]); // str wzr, [sp, #0x30]
+        assert!(pushes(0xB900_33F4).is_empty()); // str w20, [sp, #0x30]
+    }
+
+    /// The color setter of macOS 2.0.102170: the conversion's slot is in `x8`.
+    #[test]
+    fn arm64_converts_a_color_into_a_slot_and_sets_it() {
+        let converts = |slot: u32, taken: u32| {
+            let words = [
+                0xD101_03FF, // sub sp, sp, #0x40
+                0xAA00_03F3, // mov x19, x0
+                slot,
+                taken,
+                0x9400_0005, // bl <convert>
+                0x9100_43E1, // add x1, sp, #0x10
+                0xAA13_03E0, // mov x0, x19
+                0x9400_0003, // bl <set>
+                0xD65F_03C0, // ret
+                0xD65F_03C0, // convert: ret
+                0xD65F_03C0, // set: ret
+            ];
+            arm64_functions(&words, &[0, 9, 10], |ix| converts_color(ix, BASE, 0))
+        };
+        // add x8, sp, #0x10; mov x0, x1
+        assert!(converts(0x9100_43E8, 0xAA01_03E0));
+        // Another slot than the one set.
+        assert!(!converts(0x9100_63E8, 0xAA01_03E0));
+        // mov x0, x2: not the color.
+        assert!(!converts(0x9100_43E8, 0xAA02_03E0));
+    }
 
     /// How macOS 2.0.102263 styles a name, with fewer steps in between.
     #[test]

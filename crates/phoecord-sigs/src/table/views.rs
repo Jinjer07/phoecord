@@ -804,6 +804,10 @@ pub struct MemberNodes {
     pub sites: Vec<usize>,
     /// The `call rel32`s adding the built name to its row, `add(row, &parts) -> row`.
     pub adds: Vec<usize>,
+    /// On arm64, where a hook goes on a function's entry: the functions `adds` call. Empty where
+    /// one of them has another caller or an entry (the builders' too) cannot be hooked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub add_funcs: Vec<usize>,
     /// `child_node(node, child) -> node`.
     pub child_node: usize,
     /// `node_new() -> node`.
@@ -843,7 +847,10 @@ pub fn member_nodes(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<Membe
     };
     let header = locate::header::message_header(ix)?;
     let text = locate::header::node_text(ix, &header)?;
+    let builders: Vec<usize> = std::iter::once(row.func).chain(copies.clone()).collect();
+    let add_funcs = hooked_adds(ix, &builders, &adds);
     Ok(MemberNodes {
+        add_funcs: add_funcs.into_iter().map(rva).collect(),
         builder: rva(row.func),
         copies: copies.into_iter().map(rva).collect(),
         stack_args,
@@ -873,6 +880,27 @@ pub fn member_nodes(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<Membe
             })
             .collect(),
     })
+}
+
+/// [`MemberNodes::add_funcs`] of the calls `adds`.
+fn hooked_adds(ix: &Index<'_>, builders: &[usize], adds: &[usize]) -> Vec<usize> {
+    if ix.isa != crate::index::Isa::Aarch64 {
+        return Vec::new();
+    }
+    let mut funcs: Vec<usize> = ix
+        .all_calls()
+        .filter(|(site, _)| adds.contains(site))
+        .map(|(_, func)| func)
+        .collect();
+    funcs.sort_unstable();
+    funcs.dedup();
+    let sites = funcs.iter().flat_map(|&func| ix.call_sites(func));
+    let mut hooked = builders.iter().chain(&funcs);
+    if sites.count() == adds.len() && hooked.all(|&func| locate::entry_hookable(ix, func).is_ok()) {
+        funcs
+    } else {
+        Vec::new()
+    }
 }
 
 /// [`locate::rows::row_owners`] of the rows calling the member name builder or its copy, the
