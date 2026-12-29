@@ -15,7 +15,8 @@
 //! ```
 //!
 //! On 2.0.x the audio engine (`discord_media_core.dll`) caps the gain at 200 % once more; that
-//! cap is raised too (`hooks::media_gain`). **Not checked live.**
+//! cap is raised too (`hooks::media_gain`). On macOS (arm64) the ceilings stand in the instructions
+//! themselves (`macos::volume`, [`percent_word`], [`gain_word`]). **Not checked live.**
 
 use phoecord_transport::config::Config;
 
@@ -44,6 +45,32 @@ pub fn ceiling(cfg: &Config) -> Option<f32> {
         .clamp(1.0, MAX_MULTIPLIER);
     let ceiling = NATIVE_CEILING * multiplier as f32;
     (ceiling > NATIVE_CEILING).then_some(ceiling)
+}
+
+/// arm64: `movz wN, #0x4348, lsl #16`, the client's 200.0, with `ceiling` in its place, `None`
+/// when `word` is another instruction. An immediate holds the upper half of the `f32`, so a
+/// ceiling is rounded down to one with nothing below it (less than 1 %; every whole multiplier
+/// is exact), and one that is 200 again is `None` too.
+pub fn percent_word(word: u32, ceiling: f32) -> Option<u32> {
+    const MOVZ: u32 = 0x52A0_0000;
+    let upper = |value: f32| value.to_bits() >> 16;
+    (word & !0x1F == MOVZ | upper(NATIVE_CEILING) << 5 && upper(ceiling) > upper(NATIVE_CEILING))
+        .then(|| MOVZ | upper(ceiling) << 5 | word & 0x1F)
+}
+
+/// arm64: `fmov sN, #2.0`, the engine's highest gain, with at least `gain` in its place, `None`
+/// when `word` is another instruction or `gain` is out of its reach (31). The immediate has four
+/// bits after the leading one; rounded up, since the volume was capped before.
+pub fn gain_word(word: u32, gain: f32) -> Option<u32> {
+    const FMOV_2: u32 = 0x1E20_1000;
+    if word & !0x1F != FMOV_2 {
+        return None;
+    }
+    // The immediates from 0 on are 2.0, 2.125, ... 31.0 in order.
+    let value = |imm: u32| (1.0 + (imm & 0xF) as f32 / 16.0) * (2u32 << (imm >> 4)) as f32;
+    (0..0x40)
+        .find(|&imm| value(imm) >= gain)
+        .map(|imm| word | imm << 13)
 }
 
 /// The whole instruction: four bytes of opcode and `disp32`.
@@ -99,6 +126,33 @@ mod tests {
         // Not a number: the default.
         assert_eq!(ceiling(&config(Some("\"loud\""), true)), Some(400.0));
         assert_eq!(ceiling(&config(Some("nan"), true)), Some(400.0));
+    }
+
+    #[test]
+    fn arm64_makes_the_ceiling_in_the_instruction() {
+        // movz w8, #0x43c8, lsl #16; movz w9, #0x44fa, lsl #16.
+        assert_eq!(percent_word(0x52A8_6908, 400.0), Some(0x52A8_7908));
+        assert_eq!(percent_word(0x52A8_6909, 2000.0), Some(0x52A8_9F49));
+        // Steps of 2 between 256 and 512.
+        let word = percent_word(0x52A8_6908, 333.3).unwrap();
+        assert_eq!(f32::from_bits((word >> 5 & 0xFFFF) << 16), 332.0);
+        // Nothing above 200 left; 100.0; another instruction.
+        assert_eq!(percent_word(0x52A8_6908, 200.5), None);
+        assert_eq!(percent_word(0x52A8_5908, 400.0), None);
+        assert_eq!(percent_word(0xD503_201F, 400.0), None);
+    }
+
+    #[test]
+    fn arm64_makes_the_gain_in_the_instruction() {
+        // fmov s1, #4.0; fmov s0, #10.0; fmov s0, #20.0.
+        assert_eq!(gain_word(0x1E20_1001, 4.0), Some(0x1E22_1001));
+        assert_eq!(gain_word(0x1E20_1000, 10.0), Some(0x1E24_9000));
+        assert_eq!(gain_word(0x1E20_1000, 20.0), Some(0x1E26_9000));
+        // 3.333 is rounded up to 3.375.
+        assert_eq!(gain_word(0x1E20_1000, 3.333), Some(0x1E21_7000));
+        assert_eq!(gain_word(0x1E20_1000, 32.0), None);
+        // fmov s0, #1.0.
+        assert_eq!(gain_word(0x1E2E_1000, 4.0), None);
     }
 
     #[test]

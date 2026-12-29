@@ -517,6 +517,7 @@ fn worker(gate_only: bool, launched: Option<Launched>) {
         build: &build,
     };
     let ui = install_ui(&log, &scan, header, header + image_len);
+    crate::macos::volume::install(&log, &scan, header);
     report_to_proxy(
         &log,
         &Report {

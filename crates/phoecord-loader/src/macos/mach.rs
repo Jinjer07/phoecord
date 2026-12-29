@@ -68,6 +68,11 @@ unsafe extern "C" {
     pub fn _dyld_image_count() -> u32;
     pub fn _dyld_get_image_header(index: u32) -> *const libc::c_void;
     pub fn _dyld_get_image_vmaddr_slide(index: u32) -> isize;
+    /// Calls `func` with the header and the slide of every image there is, then of every one loaded
+    /// later, before its initializers run.
+    pub fn _dyld_register_func_for_add_image(
+        func: unsafe extern "C" fn(*const libc::c_void, isize),
+    );
     pub fn _dyld_get_image_name(index: u32) -> *const libc::c_char;
 }
 

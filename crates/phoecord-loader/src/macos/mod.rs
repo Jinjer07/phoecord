@@ -33,3 +33,6 @@ pub mod memory;
 /// Holding the other threads while code is patched.
 #[cfg(target_os = "macos")]
 pub mod suspend;
+/// VolumeBooster: the 200 % ceilings of the client and of its media engine (#1657).
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "dll"))]
+pub mod volume;
