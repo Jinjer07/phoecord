@@ -886,6 +886,15 @@ pub fn prepare_macos_views(
     title_bar_surface(&mut hooks, scan, base, log);
     call_timer_surface(&mut hooks, scan, base, log);
     radial_status_surface(&mut hooks, Some(&mut *set), scan, base, log);
+    // PinDMs' pin or categories' headers, with the order `macos::entry` prepares (#1657). Only
+    // where the row's render is found: registered without it, a collapsed category would send
+    // its DMs to the end of the list with no header to open it by.
+    if lists_on().pin_dms && crate::hooks::skip::not_run_on_mac("pin_dms").is_none() {
+        match scan.view_render(crate::found::View::DmRow) {
+            Ok(_) => dm_pin_surface(&mut hooks, scan, base, log),
+            Err(e) => log.log(&format!("pin_dms: headers and pins on DM rows off ({e})")),
+        }
+    }
     let skip = std::env::var(crate::hooks::skip::VAR).unwrap_or_default();
     hooks.skip(|view| crate::hooks::skip::names(&skip, view.signature()));
     if hooks.is_empty() {

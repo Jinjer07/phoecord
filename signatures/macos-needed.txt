@@ -202,8 +202,7 @@ table server_tooltip_render
 table reaction_add
 table reaction_command_step
 view app_render
-view rail_folder_render
+view dm_row_render
 view video_player_render
-view video_view_render
 check menu record layout
 plugin access_gate

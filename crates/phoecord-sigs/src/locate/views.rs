@@ -425,6 +425,9 @@ const INTO_ANY_MAX: usize = 0x40;
 /// loader of the name.
 pub fn view_render(ix: &Index<'_>, type_name: &[u8], into_any: usize) -> Found<usize> {
     let what = String::from_utf8_lossy(type_name).into_owned();
+    if ix.isa == crate::index::Isa::Aarch64 && !ARM64_READ.contains(&what.as_str()) {
+        return Err(format!("{what} render: not read on arm64 yet"));
+    }
     let mut found = view_render_candidates(ix, type_name, into_any);
     if found.len() > 1
         && let Some((_, text)) = DRAWN.iter().find(|(name, _)| name.as_bytes() == type_name)
@@ -515,6 +518,14 @@ pub(super) fn moved_names(ix: &Index<'_>, type_name: &[u8]) -> Vec<Vec<u8>> {
     names.dedup();
     names
 }
+
+/// The views whose find on arm64 was read in the client's code (macOS Stable 2.0.102170 and
+/// Canary 2.0.102275). The search answers for most of the others there too, but not always with
+/// the render: for `DiscordApp` it gives a helper of 0xa0 bytes the wrapper calls first, for
+/// `GuildHeaderView` and `TypingIndicator` on that Canary GPUI's own code generic over the view.
+/// A name goes in here once its function was read.
+const ARM64_READ: &[&str] =
+    &["discord_desktop_private_channels::ui::sidebar::dm_row_view::DmRowView"];
 
 /// Views whose closures call another function the same way as their render, with a text only the
 /// render loads: `(the name in [`VIEW_TYPES`], the text)`. From Canary 2.0.101584 a helper building
@@ -624,10 +635,12 @@ fn render_candidates(
                 if wrapper.size() > WRAPPER || borrows < 2 {
                     continue;
                 }
+                // The return slot and the element: the first two arguments on x86-64, `x8` and
+                // `x0` on arm64.
                 if let Some(render) = ix
                     .isa
-                    .arg(0)
-                    .zip(ix.isa.arg(1))
+                    .slot()
+                    .zip(ix.isa.slot_arg(0))
                     .and_then(|regs| wrapped_render(ix, &wrapper, into_any, regs, render_min))
                 {
                     found.push((render, plain(ix, &wrapper, render_min)));
@@ -826,6 +839,18 @@ mod tests {
         assert_eq!(moved_names(&ix, old.as_bytes()), [moved.into_bytes()]);
         let other = b"discord_desktop_guild_rail::rail::view::RailView";
         assert!(moved_names(&ix, other).is_empty());
+    }
+
+    #[test]
+    fn arm64_answers_only_for_the_views_read_there() {
+        for read in ARM64_READ {
+            assert!(VIEW_TYPES.iter().any(|(_, view)| view == read), "{read}");
+        }
+        crate::index::test_image::arm64(&[0xD65F_03C0], |ix| {
+            let asked = |name: &str| view_render(ix, name.as_bytes(), BASE).unwrap_err();
+            assert!(asked("discord_desktop::app::DiscordApp").ends_with("not read on arm64 yet"));
+            assert!(asked(ARM64_READ[0]).ends_with("matched 0 times"));
+        });
     }
 
     #[test]

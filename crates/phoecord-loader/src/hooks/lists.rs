@@ -759,8 +759,8 @@ mod order {
 
 /// The two detours on macOS (#1657): the ids' order and the forced sync. arm64 returns the slice
 /// in `x0:x1` and passes the sync step's seven arguments in registers, so both are plain
-/// functions, with no stub. The categories' headers are not drawn there: they need the DM row's
-/// render and the window's stack of views, which the arm64 searches do not find.
+/// functions, with no stub. An open category's header is a chip over its first DM there, as on Linux: a
+/// line of its own needs the window's stack of views, which the arm64 search does not find.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub mod mac {
     use super::order::{answer, set_on};
