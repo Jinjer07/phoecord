@@ -608,6 +608,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let split = prepare_split_messages(log, &mut set, base);
     let search = prepare_search_menu(log, &mut set, scan, base);
     let viewer = prepare_avatar_viewer(log, &mut set, base);
+    let format = prepare_format_bar(log, &mut set, scan, base);
     if views.is_empty()
         && settings.is_none()
         && theme.is_none()
@@ -624,6 +625,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && split.is_none()
         && search.is_none()
         && viewer.is_none()
+        && format.is_none()
     {
         log.log("UI hooks: none went in; the client runs untouched");
         return false;
@@ -676,7 +678,10 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                     "{IRC}: names coloured in the message headers ({authors}), not run on a Mac before"
                 ));
             }
-            for on in [quotes, split, search, viewer].into_iter().flatten() {
+            for on in [quotes, split, search, viewer, format]
+                .into_iter()
+                .flatten()
+            {
                 log.log(&format!("{on}, not run on a Mac before"));
             }
             if gifs {
@@ -1285,6 +1290,32 @@ fn prepare_avatar_viewer(
             off(&e.to_string())
         }
     }
+}
+
+/// FormattingBar, if the user switched it on (#1657): which buttons the bar over selected text
+/// has, and a code block's. What to log once the detours are installed. Out until a live test
+/// (`skip::not_run_on_mac`).
+fn prepare_format_bar(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{format_bar, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || !config.is_enabled(format_bar::ID) {
+        return None;
+    }
+    if let Some(why) = skip::not_run_on_mac("format_bar") {
+        log.log(&format!("{}: off ({why})", format_bar::ID));
+        return None;
+    }
+    let alloc = scan.allocator().map(|a| base + a.rva as usize);
+    let alloc = alloc.map_err(|e| e.to_string());
+    // SAFETY: the structural locators ran on the client's image, which is at `base`, and the
+    // allocator is their answer for it.
+    unsafe { format_bar::prepare_configured(log, set, base, &config, alloc) }
 }
 
 /// ForceOwnerCrown's id, also its name in `skip::NOT_RUN_ON_MAC`.

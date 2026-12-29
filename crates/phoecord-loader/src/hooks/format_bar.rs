@@ -15,7 +15,7 @@
 //! when all four are hooked, and only after the shapes of what they write were seen to be the
 //! ones known here ([`install`]). Without them the settings still pick the client's own buttons.
 //!
-//! x86-64, Windows and Linux. `[plugins.formatting_bar]`, off by default: `enabled` is read when
+//! x86-64, Windows and Linux; macOS on arm64 (#1657). `[plugins.formatting_bar]`, off by default: `enabled` is read when
 //! the client starts, and it and the buttons again after each edit of the settings page.
 
 use phoecord_plugins::formatting_bar::{self, BUTTONS};
@@ -51,7 +51,10 @@ pub fn apply(config: &Config) {
 }
 
 /// What the bar shows in place of the client's `tags`; `None` for the client's own.
-#[cfg_attr(not(all(native_hooks, target_arch = "x86_64")), allow(dead_code))]
+#[cfg_attr(
+    not(all(native_hooks, any(target_arch = "x86_64", target_os = "macos"))),
+    allow(dead_code)
+)]
 fn arranged(tags: &[u8], block: bool) -> Option<Vec<u8>> {
     let bits = SHOWN.load(Ordering::Relaxed);
     if bits & ON == 0 {
@@ -65,10 +68,10 @@ fn arranged(tags: &[u8], block: bool) -> Option<Vec<u8>> {
     })
 }
 
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 pub use install::prepare_configured;
 
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 mod install {
     use super::ID;
     use crate::hook::{HookError, HookSet};
@@ -144,6 +147,26 @@ mod install {
         alloc: usize,
         /// `None`: the inline code's icon stays.
         icon: Option<u16>,
+        /// The label where no engine runs in this process to ask (macOS: the plugins run in the
+        /// proxy), in the language of the start.
+        label: Option<String>,
+    }
+
+    /// The button's label among the plugin's strings.
+    const LABEL_KEY: &str = "formatting-bar-code-block";
+
+    /// The button's label in the language `config` asks for, without an engine.
+    #[cfg(target_os = "macos")]
+    fn own_text(config: &Config) -> Option<String> {
+        let strings = phoecord_i18n::PluginStrings::new();
+        phoecord_plugins::register_strings(&strings);
+        let lang = crate::ui::settings::language(config);
+        Some(strings.t(ID, &lang, LABEL_KEY, &[])).filter(|text| text != LABEL_KEY)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn own_text(_: &Config) -> Option<String> {
+        None
     }
 
     /// Prepares the detours in `set` when `config` switches the plugin on, from the structural
@@ -176,7 +199,7 @@ mod install {
         };
         super::apply(config);
         // SAFETY: forwarded from the caller's contract.
-        if let Err(e) = unsafe { add(set, base + found.list, list as ListFn as *const (), &LIST) } {
+        if let Err(e) = unsafe { list_hook(set, base + found.list) } {
             return off(&e.to_string());
         }
         let before = set.len();
@@ -189,7 +212,8 @@ mod install {
             Ok(alloc) => {
                 let icons = layouts.and_then(|l| l.menu_icon.as_ref().ok());
                 let icon = icons.and_then(|i| ICONS.iter().find_map(|name| i.id(name)));
-                let _ = BLOCK.set(Block { alloc, icon });
+                let label = own_text(config);
+                let _ = BLOCK.set(Block { alloc, icon, label });
                 format!("{ID}: on, with a code block button (icon {icon:?}, {found:x?})")
             }
             Err(e) => {
@@ -200,6 +224,15 @@ mod install {
                 )
             }
         })
+    }
+
+    /// Hooks the list of the bar's buttons.
+    ///
+    /// # Safety
+    /// `target` must be the function that makes it.
+    unsafe fn list_hook(set: &mut HookSet, target: usize) -> Result<(), HookError> {
+        // SAFETY: forwarded from the caller's contract.
+        unsafe { add_slot(set, target, list as ListFn as *const (), &LIST) }
     }
 
     /// Hooks what a code block's tag goes through.
@@ -213,7 +246,7 @@ mod install {
     ) -> Result<(), HookError> {
         // SAFETY: the unique matches of their locator, which checked their arguments.
         unsafe {
-            add(
+            add_slot(
                 set,
                 base + found.label,
                 label as LabelFn as *const (),
@@ -225,7 +258,7 @@ mod install {
                 active as ActiveFn as *const (),
                 &ACTIVE,
             )?;
-            add(set, base + found.wrap, wrap as WrapFn as *const (), &WRAP)
+            add_slot(set, base + found.wrap, wrap as WrapFn as *const (), &WRAP)
         }
     }
 
@@ -240,6 +273,29 @@ mod install {
         // SAFETY: forwarded from the caller's contract.
         let hook = unsafe { set.add(target as *const (), detour) }?;
         original.store(hook.original() as usize, Ordering::Release);
+        Ok(())
+    }
+
+    /// [`add`] for a function that writes its result where its first argument says. arm64 passes
+    /// that in `x8`: the detour is entered, and the original called, the way they are written.
+    ///
+    /// # Safety
+    /// As [`add`].
+    unsafe fn add_slot(
+        set: &mut HookSet,
+        target: usize,
+        detour: *const (),
+        original: &AtomicUsize,
+    ) -> Result<(), HookError> {
+        #[cfg(target_os = "macos")]
+        let detour = crate::macos::call::sret_entry(detour as usize)? as *const ();
+        // SAFETY: forwarded from the caller's contract.
+        unsafe { add(set, target, detour, original) }?;
+        #[cfg(target_os = "macos")]
+        original.store(
+            crate::macos::call::sret_thunk(original.load(Ordering::Acquire))?,
+            Ordering::Release,
+        );
         Ok(())
     }
 
@@ -366,8 +422,10 @@ mod install {
             let form = unsafe { (&raw const button.label).cast::<u8>().read() };
             // A label that owns memory would never be freed.
             if form != OWNED
-                && let Some(engine) = crate::start::engine()
-                && let Some(text) = intern(&engine.plugin_text(ID, "formatting-bar-code-block"))
+                && let Some(text) = crate::start::engine()
+                    .map(|engine| engine.plugin_text(ID, LABEL_KEY))
+                    .or_else(|| BLOCK.get()?.label.clone())
+                && let Some(text) = intern(&text)
             {
                 button.label = SharedString::of(text);
             }
@@ -464,6 +522,155 @@ mod install {
         unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), ptr, len) };
         Some(Bytes { cap: len, ptr, len })
     }
+
+    /// The four detours over functions with the client's arm64 shapes.
+    #[cfg(all(test, target_os = "macos"))]
+    pub(super) mod on_macos {
+        use super::*;
+        use phoecord_plugins::formatting_bar::DIVIDER;
+        use std::hint::black_box;
+
+        type List = extern "C-unwind" fn(bool) -> Bytes;
+        type Labels = extern "C-unwind" fn(u8) -> Label;
+        type Active = extern "C-unwind" fn(*const u8, usize, usize, usize, u8) -> bool;
+        type Wrap = extern "C-unwind" fn(*const u8, usize, usize, usize, u8) -> Wrapped;
+
+        fn bytes(of: &[u8], cap: usize) -> Bytes {
+            let mut v = Vec::with_capacity(cap);
+            v.extend_from_slice(of);
+            let mut v = std::mem::ManuallyDrop::new(v);
+            Bytes {
+                cap: v.capacity(),
+                ptr: v.as_mut_ptr(),
+                len: v.len(),
+            }
+        }
+
+        #[inline(never)]
+        extern "C-unwind" fn client_list(more: bool) -> Bytes {
+            let tags = [0, 1, 2, 3, DIVIDER, 0xFF, CODE, 5];
+            bytes(if black_box(more) { &tags } else { &tags[..5] }, 10)
+        }
+
+        #[inline(never)]
+        extern "C-unwind" fn client_label(tag: u8) -> Label {
+            let name = if black_box(tag) == CODE {
+                CODE_NAME
+            } else {
+                b"bold"
+            };
+            Label {
+                name: name.as_ptr(),
+                name_len: name.len(),
+                icon: 0x20b,
+                label: SharedString::of("own"),
+            }
+        }
+
+        #[inline(never)]
+        extern "C-unwind" fn client_active(
+            _: *const u8,
+            len: usize,
+            start: usize,
+            end: usize,
+            tag: u8,
+        ) -> bool {
+            black_box((len, start, end, tag)) == (2, 0, 1, 1)
+        }
+
+        #[inline(never)]
+        extern "C-unwind" fn client_wrap(
+            text: *const u8,
+            len: usize,
+            start: usize,
+            end: usize,
+            tag: u8,
+        ) -> Wrapped {
+            // SAFETY: the tests' own text.
+            let text = unsafe { std::slice::from_raw_parts(text, len) };
+            let mark: &[u8] = if black_box(tag) == CODE { b"`" } else { b"*" };
+            let new = [&text[..start], mark, &text[start..end], mark, &text[end..]].concat();
+            Wrapped {
+                text: bytes(&new, new.len()),
+                start: start + 1,
+                end: end + 1,
+            }
+        }
+
+        unsafe extern "C" fn alloc(size: usize, align: usize) -> *mut u8 {
+            // SAFETY: a size that is not 0 and the alignment of bytes.
+            unsafe { std::alloc::alloc(std::alloc::Layout::from_size_align(size, align).unwrap()) }
+        }
+
+        fn said(b: &Bytes) -> &[u8] {
+            // SAFETY: what the functions above or the detours made, never freed.
+            unsafe { std::slice::from_raw_parts(b.ptr, b.len) }
+        }
+
+        /// With the plugin on and every button shown.
+        pub fn the_code_block_goes_through() {
+            let mut set = HookSet::new();
+            let config = Config {
+                language: Some("en".into()),
+                ..Config::default()
+            };
+            let _ = BLOCK.set(Block {
+                alloc: alloc as unsafe extern "C" fn(usize, usize) -> *mut u8 as usize,
+                icon: Some(7),
+                label: own_text(&config),
+            });
+            let found = FormatBar {
+                list: client_list as List as usize,
+                label: client_label as Labels as usize,
+                active: client_active as Active as usize,
+                wrap: client_wrap as Wrap as usize,
+            };
+            // SAFETY: the stand-ins have the shapes of the client's functions.
+            set.install_new(|set| unsafe {
+                list_hook(set, found.list)?;
+                block_hooks(set, 0, &found)
+            })
+            .unwrap();
+            // Called through pointers the optimizer does not follow, as the client's code would.
+            let list = black_box(client_list as List);
+            let label = black_box(client_label as Labels);
+            let active = black_box(client_active as Active);
+            let wrap = black_box(client_wrap as Wrap);
+            assert_eq!(
+                said(&list(true)),
+                [0, 1, 2, 3, DIVIDER, 0xFF, CODE, CODE_BLOCK, 5]
+            );
+
+            let button = label(CODE_BLOCK);
+            // SAFETY: the detour's own static name.
+            let name = unsafe { std::slice::from_raw_parts(button.name, button.name_len) };
+            assert_eq!((name, button.icon), (NAME.as_bytes(), 7));
+            assert_eq!(BLOCK.get().unwrap().label.as_deref(), Some("Code block"));
+            let button = label(0);
+            assert_eq!((button.name_len, button.icon), (4, 0x20b), "the client's");
+
+            let text = "ab";
+            let at = text.as_ptr();
+            assert!(active(at, 2, 0, 1, 1) && !active(at, 2, 0, 1, 2));
+            assert!(!active(at, 2, 0, 2, CODE_BLOCK));
+            let bold = wrap(at, 2, 0, 1, 1);
+            assert_eq!(
+                (said(&bold.text), bold.start, bold.end),
+                (&b"*a*b"[..], 1, 2)
+            );
+            let block = wrap(at, 2, 0, 2, CODE_BLOCK);
+            let (new, start, end) = toggle_block(text, 0, 2).unwrap();
+            assert_eq!(said(&block.text), new.as_bytes());
+            assert_eq!((block.start, block.end), (start, end));
+            assert!(active(
+                block.text.ptr,
+                block.text.len,
+                block.start,
+                block.end,
+                CODE_BLOCK
+            ));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -484,6 +691,8 @@ mod tests {
             Some(vec![0, 1, DIVIDER, 0xFF, CODE, CODE_BLOCK, 5])
         );
         assert_eq!(arranged(&own, false), None);
+        #[cfg(target_os = "macos")]
+        install::on_macos::the_code_block_goes_through();
         apply("[plugins.formatting_bar]\nenabled = true\nbold = false\ncodeBlock = false");
         assert_eq!(arranged(&own, true), Some(vec![1, DIVIDER, 0xFF, CODE, 5]));
     }
