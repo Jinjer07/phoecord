@@ -2478,27 +2478,33 @@ impl crate::hooks::menu_sink::MenuSink for InProcessMenu {
 }
 
 /// The client's image functions (2.4.12), for the surfaces that draw pictures. An error where the
-/// client's own image element is not located, and on macOS: the surface then says so and draws a
-/// link, a glyph or nothing. GPUI's `img` is no stand-in there, as it takes the app, which only the
-/// background has ([`background_images`]).
+/// client's own image element is not located, and on macOS until a live test
+/// ([`crate::hooks::skip`], `pictures`): the surface then says so and draws a link, a glyph or
+/// nothing. GPUI's `img` is no stand-in there, as it takes the app, which only the background has
+/// ([`background_images`]).
+///
+/// The constructor and `into_any_element` return through the slot, which arm64 passes in `x8`:
+/// each is called through a thunk there. The source's maker returns a pointer and is called as it
+/// is.
 pub fn located_images(
     scan: &crate::hooks::found::Scan<'_>,
     base: usize,
 ) -> Result<crate::hooks::image::Images, String> {
-    // The constructor returns through `x8` there, which `Images::at` calls without a thunk, and no
-    // picture was drawn on a Mac yet.
-    if cfg!(target_os = "macos") {
-        return Err("the client's image element is not tried on macOS yet".to_owned());
+    #[cfg(target_os = "macos")]
+    if let Some(why) = crate::hooks::skip::not_run_on_mac("pictures") {
+        return Err(why);
     }
     let found = scan.element_image().map_err(|e| e.to_string())?;
     let abs = |rva: u32| base + rva as usize;
-    // SAFETY: each address is the unique match of that function's locator in this image, and the
-    // constructor's style default was checked to be the located `element_layout`.
+    let slot = |rva: u32| crate::hooks::element::returns_through_slot(abs(rva));
+    // SAFETY: each address is the unique match of that function's locator in this image, or a
+    // thunk calling it the arm64 way, and the constructor's style default was checked to be the
+    // located `element_layout`.
     Ok(unsafe {
         crate::hooks::image::Images::at(
             abs(found.target.source_rva),
-            abs(found.rva),
-            abs(found.target.into_any_rva),
+            slot(found.rva),
+            slot(found.target.into_any_rva),
         )
     })
 }
