@@ -16,7 +16,8 @@
 //! the signed-in user's avatar, and the detour hands the original the picture's link instead.
 //!
 //! Off until `[plugins.view_icons] enabled = true` (or BetterRoleContext is on); read when the client starts, so a change
-//! needs a client restart. Any miss (the locator, the hook) is a line in `loader.log` and
+//! needs a client restart. Windows x86-64; macOS on arm64 (#1657), without BetterRoleContext's
+//! part, as the client's opener is not located there. Any miss (the locator, the hook) is a line in `loader.log` and
 //! leaves the client's viewer as it is.
 
 use phoecord_transport::config::Config;
@@ -94,9 +95,18 @@ pub unsafe fn draw_at(start: *mut u8, layout: Layout, side: u32) {
 }
 
 #[cfg(all(windows, target_arch = "x86_64"))]
-pub use install::{prepare, show};
+pub use install::show;
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(native_hooks, target_os = "macos")
+))]
+pub use install::prepare;
+
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(native_hooks, target_os = "macos")
+))]
 mod install {
     use super::{Layout, draw_at, open_up};
     use crate::hook::{HookError, HookSet};
@@ -104,10 +114,12 @@ mod install {
     use std::sync::OnceLock;
 
     /// `build(out, url, len, animated, options) -> out`, Win64. The small arguments ride in
-    /// whole registers or stack slots, so they pass through as words.
+    /// whole registers or stack slots, so they pass through as words. arm64 takes `out` in `x8`:
+    /// the stubs of `macos::call` give and take this shape.
     type BuildFn = unsafe extern "C" fn(*mut u8, usize, usize, usize, usize) -> *mut u8;
 
     /// `open(user, in_server, server, window, app)`.
+    #[cfg(windows)]
     type OpenFn = unsafe extern "C-unwind" fn(u64, usize, u64, usize, usize);
 
     struct State {
@@ -116,6 +128,7 @@ mod install {
         /// ViewIcons is on: an avatar can be copied and saved.
         unlock: bool,
         /// The client's function that opens the viewer with an avatar.
+        #[cfg_attr(not(windows), allow(dead_code))]
         open: Option<usize>,
     }
 
@@ -138,11 +151,17 @@ mod install {
         unlock: bool,
         open: Option<usize>,
     ) -> Result<(), HookError> {
-        // SAFETY: forwarded from the caller's contract; `build` has the signature and ABI of the
-        // function it replaces.
-        let hook = unsafe { set.add(target as *const (), build as BuildFn as *const ()) }?;
+        let detour = build as BuildFn as *const () as usize;
+        #[cfg(target_os = "macos")]
+        let detour = crate::macos::call::sret_entry(detour).map_err(HookError::from)?;
+        // SAFETY: forwarded from the caller's contract; `build` has the signature of the function
+        // it replaces, and on macOS the stub gives it that function's ABI.
+        let hook = unsafe { set.add(target as *const (), detour as *const ()) }?;
+        let original = hook.original() as usize;
+        #[cfg(target_os = "macos")]
+        let original = crate::macos::call::sret_thunk(original).map_err(HookError::from)?;
         // SAFETY: the trampoline runs the original with its signature.
-        let original = unsafe { std::mem::transmute::<*const (), BuildFn>(hook.original()) };
+        let original = unsafe { std::mem::transmute::<usize, BuildFn>(original) };
         // A second `prepare` keeps the first state: the hook set holds one detour per target.
         let _ = STATE.set(State {
             original,
@@ -160,6 +179,7 @@ mod install {
     /// # Safety
     /// On the client's UI thread, in a click; `window` and `app` are its `&mut Window` and
     /// `&mut App`.
+    #[cfg(windows)]
     pub unsafe fn show(url: &str, side: u32, me: u64, window: usize, app: usize) -> bool {
         let Some(open) = STATE.get().and_then(|state| state.open) else {
             return false;
@@ -270,6 +290,62 @@ mod tests {
             let want: Vec<u8> = now.iter().flat_map(|v| v.to_ne_bytes()).collect();
             assert_eq!(size(&item), want);
         }
+    }
+
+    /// A `ViewerStart` as arm64 returns it, through `x8`, with the item behind its pointer.
+    #[cfg(target_os = "macos")]
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Start {
+        capacity: usize,
+        item: *mut [u8; 0x30],
+        len: usize,
+        given: [usize; 4],
+        flags: [u8; 8],
+    }
+
+    #[cfg(target_os = "macos")]
+    #[inline(never)]
+    extern "C-unwind" fn build(url: usize, len: usize, animated: usize, options: usize) -> Start {
+        let mut item = [0u8; 0x30];
+        item[0x20] = 1;
+        Start {
+            capacity: 1,
+            item: Box::into_raw(Box::new(std::hint::black_box(item))),
+            len: 1,
+            given: [url, len, animated, options],
+            flags: [0, 1, 0, 9, 9, 9, 9, 9],
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_macos_avatar_can_be_copied_and_saved() {
+        type Build = extern "C-unwind" fn(usize, usize, usize, usize) -> Start;
+        let flags = std::mem::offset_of!(Start, flags) as isize;
+        let layout = Layout {
+            items: std::mem::offset_of!(Start, item) as isize,
+            hide_options: flags + 1,
+            copy: 0x21,
+            save: 0x22,
+            size: None,
+        };
+        let mut set = crate::hook::HookSet::new();
+        // SAFETY: the stand-in above has the builder's arm64 shape and this layout.
+        set.install_new(|set| unsafe { prepare(set, build as Build as usize, layout, true, None) })
+            .unwrap();
+        // Called through a pointer the optimizer does not follow, as the client's code would.
+        let made = std::hint::black_box(build as Build)(11, 12, 1, 14);
+        assert_eq!((made.capacity, made.len), (1, 1));
+        assert_eq!(made.given, [11, 12, 1, 14]);
+        assert_eq!(
+            made.flags,
+            [0, 0, 0, 9, 9, 9, 9, 9],
+            "the options are shown"
+        );
+        // SAFETY: the stand-in made the box, and nothing else frees it.
+        let item = unsafe { Box::from_raw(made.item) };
+        assert_eq!(item[0x20..0x24], [1, 1, 1, 0], "copy and save are on");
     }
 
     #[test]

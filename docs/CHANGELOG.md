@@ -9,6 +9,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - macOS: MessageClickActions can be tried with `PHOECORD_MAC_TRY=message_clicks`: a double click on a message replies to it or edits it, a click with Backspace held deletes it (#1657). Without the variable nothing changes on a Mac. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 - macOS: BetterSearch's filters in the search box's menu can be tried with `PHOECORD_MAC_TRY=search_menu` (#1657). Without the variable the menu stays as Discord made it; typed filters work either way. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 - macOS: TypingTweaks and NoTypingAnimation can be tried with `PHOECORD_MAC_TRY=typing_tweaks`: the typing line shows names in their role colours, or stands still (#1657). The avatars need `pictures` in the same list. The names, colours and settings come from PhoeCord's proxy, so Discord's own line can show for a moment first. Without the variable the line is Discord's on a Mac, as before. Found in the files of Stable 2.0.102170 only, not in Canary 2.0.102275, where it stays off. Not tried live.
+- macOS: ViewIcons' copy and save of an avatar in Discord's own viewer can be tried with `PHOECORD_MAC_TRY=avatar_viewer` (#1657). Without the variable the viewer stays as Discord made it. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 
 ### Fixed
 

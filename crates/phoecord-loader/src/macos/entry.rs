@@ -607,6 +607,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let quotes = prepare_loading_quotes(log, &mut set, base);
     let split = prepare_split_messages(log, &mut set, base);
     let search = prepare_search_menu(log, &mut set, scan, base);
+    let viewer = prepare_avatar_viewer(log, &mut set, base);
     if views.is_empty()
         && settings.is_none()
         && theme.is_none()
@@ -622,6 +623,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && quotes.is_none()
         && split.is_none()
         && search.is_none()
+        && viewer.is_none()
     {
         log.log("UI hooks: none went in; the client runs untouched");
         return false;
@@ -674,7 +676,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                     "{IRC}: names coloured in the message headers ({authors}), not run on a Mac before"
                 ));
             }
-            for on in [quotes, split, search].into_iter().flatten() {
+            for on in [quotes, split, search, viewer].into_iter().flatten() {
                 log.log(&format!("{on}, not run on a Mac before"));
             }
             if gifs {
@@ -1228,6 +1230,55 @@ fn prepare_search_menu(
     match unsafe { search_menu::prepare(set, parts, say) } {
         Ok(()) => Some(format!(
             "{id}: its filters are in the search menu ({found:x?})"
+        )),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e.to_string())
+        }
+    }
+}
+
+/// ViewIcons' copy and save of an avatar in the client's own viewer, if the user switched the
+/// plugin on (#1657). What to log once the detour is installed. Out until a live test
+/// (`skip::not_run_on_mac`).
+fn prepare_avatar_viewer(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{avatar_viewer, skip};
+    use phoecord_transport::config::{Config, Paths};
+    const NAME: &str = "view_icons viewer";
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || !avatar_viewer::wanted(&config) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{NAME}: off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac("avatar_viewer") {
+        return off(&why);
+    }
+    let v = match crate::structural::current().map(|s| &s.targets.avatar_viewer) {
+        Some(Ok(v)) => *v,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural locators on this build"),
+    };
+    let layout = avatar_viewer::Layout {
+        items: v.items,
+        hide_options: v.hide_options,
+        copy: v.copy,
+        save: v.save,
+        size: v.size,
+    };
+    let before = set.len();
+    // SAFETY: the builder is the unique match of the structural locator in the image at `base`,
+    // and the layout is what it read for the `ViewerStart` it builds.
+    match unsafe { avatar_viewer::prepare(set, base + v.build, layout, true, None) } {
+        Ok(()) => Some(format!(
+            "{NAME}: patched (items +{:#x}, hide options +{:#x}, copy +{:#x}, save +{:#x})",
+            v.items, v.hide_options, v.copy, v.save
         )),
         Err(e) => {
             let _ = set.roll_back(before);
