@@ -409,6 +409,17 @@ pub fn serve_connection<R: BufRead, W: Write>(
                     break format!("write failed: {e}");
                 }
             }
+            Msg::TypingGet {
+                id,
+                guild,
+                users,
+                plain,
+            } => {
+                let parts = typing_line(guild, &users, plain);
+                if let Err(e) = reply_to(&mut writer, &Msg::TypingValue { id, parts }) {
+                    break format!("write failed: {e}");
+                }
+            }
             Msg::FavoritesGet { id } => {
                 let account = UI.get().and_then(|ui| ui.account_id()).unwrap_or(0);
                 let emojis = phoecord_plugins::favorite_emoji_first::shared_favorites().of(account);
@@ -686,6 +697,7 @@ pub fn serve_connection<R: BufRead, W: Write>(
             | Msg::NamesValue { .. }
             | Msg::OwnerValue { .. }
             | Msg::MembersValue { .. }
+            | Msg::TypingValue { .. }
             | Msg::FavoritesValue { .. }
             | Msg::CallValue { .. }
             | Msg::ModalOp { .. }
@@ -1250,6 +1262,31 @@ const TRACK_TEXT: usize = 300;
 
 /// The most artists sent with their links, more than the card has room for.
 const TRACK_ARTISTS: usize = 20;
+
+/// The typing line for `users` on `guild`: TypingTweaks' with the plugin's settings, or
+/// NoTypingAnimation's `plain` one. `None` while one of them is not known.
+fn typing_line(guild: Option<u64>, users: &[u64], plain: bool) -> Option<Vec<ipc::WireTyping>> {
+    use phoecord_plugins::typing_tweaks::Part;
+    let names = phoecord_plugins::names::shared_names();
+    let parts = if plain {
+        phoecord_plugins::no_typing_animation::shared_still().line(&names, guild, users)
+    } else {
+        phoecord_plugins::typing_tweaks::shared_typing().line(&names, guild, users)
+    }?;
+    let wire = parts.into_iter().map(|part| match part {
+        Part::Person {
+            name,
+            color,
+            avatar,
+        } => ipc::WireTyping::Person {
+            name,
+            color,
+            avatar,
+        },
+        Part::Text(text) => ipc::WireTyping::Text(text),
+    });
+    Some(wire.collect())
+}
 
 /// `track` on the wire: of its cover's link only the hash goes.
 fn wire_track(track: &phoecord_plugins::spotify_controls::Track) -> ipc::WireTrack {
@@ -1971,6 +2008,38 @@ mod tests {
         // The first push of nothing still says the copy is empty.
         let empty = LoggerPusher::default().next(&Vec::new());
         assert!(matches!(&empty[..], [Msg::LoggerPush { reset: true, .. }]));
+    }
+
+    #[test]
+    fn a_mac_loader_gets_the_typing_line_the_plugins_would_draw() {
+        use phoecord_loader::ipc::WireTyping;
+        const G: u64 = 1_324_239_354_154_975_252;
+        const ANN: u64 = 168_290_535_847_493_632;
+        let guild = serde_json::json!({
+            "id": G.to_string(), "owner_id": ANN.to_string(),
+            "roles": [{ "id": "301", "color": 0xFF0000, "position": 2 }],
+            "members": [{
+                "user": { "id": ANN.to_string(), "username": "ann" },
+                "nick": "Annie", "roles": ["301"],
+            }],
+        });
+        phoecord_plugins::names::shared_names()
+            .observe("GUILD_CREATE", &phoecord_core::Val::from_json(guild));
+        let line = |color, avatar| {
+            let name = "Annie".into();
+            let person = WireTyping::Person {
+                name,
+                color,
+                avatar,
+            };
+            Some(vec![person, WireTyping::Text(" is typing…".into())])
+        };
+        let picture = phoecord_plugins::typing_tweaks::avatar_url(ANN, None);
+        let ask = |users: &[u64], plain| super::typing_line(Some(G), users, plain);
+        assert_eq!(ask(&[ANN], false), line(Some(0xFF0000), Some(picture)));
+        assert_eq!(ask(&[ANN], true), line(None, None));
+        // Someone nobody has seen: the client's own line stays.
+        assert_eq!(ask(&[ANN, ANN + 1], false), None);
     }
 
     #[test]

@@ -800,6 +800,27 @@ fn mac_message_rows(
     Some(layout.render)
 }
 
+/// macOS: [`typing_surface`], held back until it has run on a Mac, where the typing view's render is
+/// found (Stable 2.0.102170; Canary 2.0.102275 has none that `phoecord sigs` finds).
+#[cfg(target_os = "macos")]
+fn mac_typing_surface(
+    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+) {
+    if let Some(why) = crate::hooks::skip::not_run_on_mac("typing_tweaks") {
+        return log.log(&format!("typing line: off ({why})"));
+    }
+    if let Err(e) = scan.view_render(crate::found::View::Typing) {
+        return log.log(&format!("typing line: off ({e})"));
+    }
+    if !crate::hooks::view_layout::set_typing_shift() {
+        return log.log("typing line: off (the typing view's fields are not known on this build)");
+    }
+    typing_surface(hooks, scan, base, log);
+}
+
 /// macOS: the panel stack hooks go into the set [`prepare_macos_views`] fills, which its caller
 /// installs. Only when the call time is switched on (the one thing drawn there on macOS).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -915,6 +936,7 @@ pub fn prepare_macos_views(
     radial_status_surface(&mut hooks, Some(&mut *set), scan, base, log);
     quest_card_surface(&mut hooks, scan, base, log);
     media_buttons_surface(&mut hooks, scan, base, log);
+    mac_typing_surface(&mut hooks, scan, base, log);
     // PinDMs' pin or categories' headers, with the order `macos::entry` prepares (#1657). Only
     // where the row's render is found: registered without it, a collapsed category would send
     // its DMs to the end of the list with no header to open it by.
@@ -5188,16 +5210,26 @@ pub fn typing_surface(
         if images && tweaks { "on" } else { "off" },
         if still { "still" } else { "moving" }
     ));
+    // The plugins run in the proxy on macOS, and so does what they know: the line is asked of it.
+    #[cfg(target_os = "macos")]
+    let line = match crate::hooks::typing_feed::line(
+        !tweaks,
+        |ask| pipe::request(&pipe::current_pipe_name().ok()?, ask).ok(),
+        crate::hooks::element_rules::refresh::want_frame,
+    ) {
+        Ok(line) => line,
+        Err(e) => {
+            return log.log(&format!(
+                "typing line: off, no thread to ask the proxy ({e})"
+            ));
+        }
+    };
+    #[cfg(not(target_os = "macos"))]
+    let line = typing::plugin_line;
     // SAFETY: the builders are the client's own, and `add` puts the hook on `TypingIndicator`'s
     // render only.
     unsafe {
-        typing::add(
-            hooks,
-            crate::hooks::ProcessMemory,
-            builders,
-            images,
-            typing::plugin_line,
-        );
+        typing::add(hooks, crate::hooks::ProcessMemory, builders, images, line);
     }
 }
 

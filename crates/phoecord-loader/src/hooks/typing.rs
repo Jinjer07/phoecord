@@ -345,7 +345,7 @@ where
         }
         let Some(parts) = (self.line)(guild, &ids) else {
             self.said.once(format!(
-                "not drawn, {} typing in {} and the plugin has no line (a typer its names model has never seen, or the plugin is off): {}",
+                "not drawn, {} typing in {} and the plugin has no line (a typer its names model has never seen, the plugin is off, or on macOS the proxy has not answered yet): {}",
                 ids.len(),
                 guild.map_or("a DM".to_string(), |g| format!("server {g}")),
                 ids.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")

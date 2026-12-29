@@ -29,7 +29,7 @@ pub struct Asked<K, V> {
     paused: Mutex<Option<Instant>>,
 }
 
-impl<K: Copy + Eq + Hash, V: Copy> Asked<K, V> {
+impl<K: Clone + Eq + Hash, V: Clone> Asked<K, V> {
     /// The store and the questions it will send.
     pub fn new(stale: Duration, retry: Duration) -> (Asked<K, V>, Receiver<K>) {
         let (ask, asked) = channel();
@@ -48,14 +48,14 @@ impl<K: Copy + Eq + Hash, V: Copy> Asked<K, V> {
     pub fn get(&self, key: K, now: Instant) -> Option<V> {
         let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
         let (answer, due, answered) = match known.get(&key) {
-            Some(&(answer, asked, answered)) => {
+            Some((answer, asked, answered)) => {
                 let wait = if answer.is_some() {
                     self.stale
                 } else {
                     self.retry
                 };
-                let due = now.saturating_duration_since(asked) >= wait;
-                (answer, due, answered)
+                let due = now.saturating_duration_since(*asked) >= wait;
+                (answer.clone(), due, *answered)
             }
             None => (None, true, false),
         };
@@ -63,7 +63,7 @@ impl<K: Copy + Eq + Hash, V: Copy> Asked<K, V> {
             if known.len() >= MAX_KEYS {
                 known.clear();
             }
-            known.insert(key, (answer, now, answered));
+            known.insert(key.clone(), (answer.clone(), now, answered));
             let ask = self.ask.lock().unwrap_or_else(PoisonError::into_inner);
             // A closed channel only means nobody answers.
             let _ = ask.send(key);
@@ -80,7 +80,7 @@ impl<K: Copy + Eq + Hash, V: Copy> Asked<K, V> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .contains_key(&key);
-        let answer = self.get(key, now);
+        let answer = self.get(key.clone(), now);
         let mut paused = self.paused.lock().unwrap_or_else(PoisonError::into_inner);
         if !first || paused.is_some_and(|until| now < until) {
             return answer;
@@ -96,15 +96,16 @@ impl<K: Copy + Eq + Hash, V: Copy> Asked<K, V> {
         if waited.timed_out() {
             *paused = Some(now + PAUSE);
         }
-        known.get(&key).and_then(|entry| entry.0)
+        known.get(&key).and_then(|entry| entry.0.clone())
     }
 
     /// Keeps an answer; `None` forgets the last one. Returns the one it replaced.
     pub fn answer(&self, key: K, answer: Option<V>) -> Option<V> {
         let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
-        let (last, asked) = known
-            .get(&key)
-            .map_or_else(|| (None, Instant::now()), |&(last, at, _)| (last, at));
+        let (last, asked) = known.get(&key).map_or_else(
+            || (None, Instant::now()),
+            |(last, at, _)| (last.clone(), *at),
+        );
         known.insert(key, (answer, asked, true));
         self.answered.notify_all();
         last
@@ -160,8 +161,8 @@ pub fn spawn<K, V>(
     fetch: impl Fn(K) -> Option<Option<V>> + Send + 'static,
 ) -> std::io::Result<Arc<Asked<K, V>>>
 where
-    K: Copy + Eq + Hash + Send + 'static,
-    V: Copy + Send + 'static,
+    K: Clone + Eq + Hash + Send + 'static,
+    V: Clone + Send + 'static,
 {
     spawn_telling(name, stale, retry, fetch, |_, _, _| {})
 }
@@ -176,18 +177,18 @@ pub fn spawn_telling<K, V>(
     kept: impl Fn(K, Option<V>, Option<V>) + Send + 'static,
 ) -> std::io::Result<Arc<Asked<K, V>>>
 where
-    K: Copy + Eq + Hash + Send + 'static,
-    V: Copy + Send + 'static,
+    K: Clone + Eq + Hash + Send + 'static,
+    V: Clone + Send + 'static,
 {
-    let (store, asked) = Asked::new(stale, retry);
+    let (store, asked) = Asked::<K, V>::new(stale, retry);
     let store = Arc::new(store);
     let answers = store.clone();
     std::thread::Builder::new()
         .name(name.into())
         .spawn(move || {
             for key in asked {
-                if let Some(answer) = fetch(key) {
-                    let last = answers.answer(key, answer);
+                if let Some(answer) = fetch(key.clone()) {
+                    let last = answers.answer(key.clone(), answer.clone());
                     kept(key, last, answer);
                 }
             }

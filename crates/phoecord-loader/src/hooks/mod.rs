@@ -443,6 +443,9 @@ pub mod tweaks;
 /// TypingTweaks' typing line, drawn with the UI kit (task 2.3.15).
 #[cfg(feature = "dll")]
 pub mod typing;
+/// The typing line asked of the proxy, where the plugins run on macOS.
+#[cfg(all(feature = "dll", any(target_os = "macos", test)))]
+pub mod typing_feed;
 pub mod typing_row;
 /// BetterUploadButton: a plain click on "+" opens the file dialog, Shift+click the menu.
 pub mod upload_button;

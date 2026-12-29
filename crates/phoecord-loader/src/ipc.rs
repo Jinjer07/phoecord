@@ -48,6 +48,8 @@
 //! | `names.value` | proxy → loader | `id`, `facts` (`phoecord_plugins::names::Fact`: accounts, servers with roles and owner, members, users), `more` (another `names.value` with this `id` follows) |
 //! | `members.get` | loader → proxy | `id`, `guild` |
 //! | `members.value` | proxy → loader | `id`, `guild`, `members?`, `online?` (MemberCount's counts of a server) |
+//! | `typing.get` | loader → proxy | `id`, `guild?`, `users`, `plain` (TypingTweaks' line for these typers, or NoTypingAnimation's plain one) |
+//! | `typing.value` | proxy → loader | `id`, `parts?` ([`WireTyping`]; absent when a typer is not known) |
 //! | `favorites.get` | loader → proxy | `id` |
 //! | `favorites.value` | proxy → loader | `id`, `emojis?` (the account's favourite emoji, for FavoriteEmojiFirst) |
 //! | `plugins.list` | proxy → loader | `id`, `plugins` ([`PluginInfo`]), `more` (another `plugins.list` with this `id` follows) |
@@ -311,6 +313,23 @@ pub enum Msg {
         members: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         online: Option<u64>,
+    },
+    /// Ask for the chat's typing line (TypingTweaks, NoTypingAnimation) on macOS: the client's view
+    /// says who types, and only the proxy's plugins know their names, colours and pictures.
+    #[serde(rename = "typing.get")]
+    TypingGet {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        guild: Option<u64>,
+        users: Vec<u64>,
+        plain: bool,
+    },
+    /// The proxy's answer to `typing.get`; without `parts` the client's own line stays.
+    #[serde(rename = "typing.value")]
+    TypingValue {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parts: Option<Vec<WireTyping>>,
     },
     /// Ask for the account's favourite emoji (FavoriteEmojiFirst): the proxy reads its settings.
     #[serde(rename = "favorites.get")]
@@ -677,6 +696,20 @@ pub struct WireTrack {
     /// When it was found paused; without it the track plays.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused_ms: Option<u64>,
+}
+
+/// `phoecord_plugins::typing_tweaks::Part` on the wire.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireTyping {
+    Person {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        avatar: Option<String>,
+    },
+    Text(String),
 }
 
 /// `phoecord_plugins::soundboard_to_voice::Mic` on the wire.
@@ -2115,6 +2148,29 @@ mod tests {
         let wire = super::encode_line(&reply).unwrap();
         assert!(!String::from_utf8_lossy(&wire).contains("online"));
         assert_eq!(super::decode_line(&wire).unwrap(), reply);
+    }
+
+    #[test]
+    fn a_typing_line_crosses_the_pipe_and_an_unknown_one_is_left_out() {
+        use super::{Msg, WireTyping};
+        let ask = |guild| Msg::TypingGet {
+            id: 1,
+            guild,
+            users: vec![7, 8],
+            plain: false,
+        };
+        let value = |parts| Msg::TypingValue { id: 1, parts };
+        let person = WireTyping::Person {
+            name: "Annie".into(),
+            color: Some(0xFF0000),
+            avatar: None,
+        };
+        let line = vec![person, WireTyping::Text(" is typing…".into())];
+        for msg in [ask(Some(42)), ask(None), value(Some(line)), value(None)] {
+            let wire = super::encode_line(&msg).unwrap();
+            assert!(!String::from_utf8_lossy(&wire).contains("null"));
+            assert_eq!(super::decode_line(&wire).unwrap(), msg);
+        }
     }
 
     #[test]

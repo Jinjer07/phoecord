@@ -142,6 +142,18 @@ pub fn set_current(layout: ViewLayout) {
     TYPING_SHIFT.store(layout.typing_shift.unwrap_or(NO_SHIFT), Ordering::Release);
 }
 
+/// The typing line's shift of the running build, decoded from its code, for macOS: there
+/// [`set_current`] runs only where the profile's user is known, and until it runs [`current`] has
+/// 0.1.0.2208's shift. `false` when it was not decoded, and the line stays off.
+#[cfg(target_os = "macos")]
+pub fn set_typing_shift() -> bool {
+    let shift = crate::structural::layouts()
+        .and_then(|found| found.view_layout.as_ref().ok())
+        .and_then(|found| found.typing_shift.clone().ok());
+    TYPING_SHIFT.store(shift.unwrap_or(NO_SHIFT), Ordering::Release);
+    shift.is_some()
+}
+
 /// The layout the wraps use now (0.1.0.2208's until [`set_current`]).
 pub fn current() -> ViewLayout {
     ViewLayout {
