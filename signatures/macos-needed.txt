@@ -81,6 +81,7 @@ relationship counts
 favorite media
 favorite poster
 server list entry
+open server
 server folder grid
 server list heights
 server tooltip
@@ -119,6 +120,7 @@ sidebar captures
 view layout
 text field
 element writes
+row owners
 header nodes
 message body colors
 pending delete

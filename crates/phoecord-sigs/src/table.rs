@@ -463,6 +463,10 @@ pub struct Layouts {
     /// `hooks::member_nodes`).
     #[serde(default = "not_decoded")]
     pub member_nodes: Found<views::MemberNodes>,
+    /// The member list's row renderers with where their item keeps the member's id and the owner
+    /// flag, the functions as RVAs (macOS arm64, `hooks::row_owner`).
+    #[serde(default = "not_decoded")]
+    pub row_owners: Found<Vec<locate::rows::RowOwner>>,
     /// The message header's name calls, text functions and name colour producers where headers
     /// are UI nodes (2.0.x, `hooks::header_nodes`).
     #[serde(default = "not_decoded")]
@@ -641,6 +645,7 @@ impl Layouts {
             media_picture: Err(why.to_owned()),
             avatar: Err(why.to_owned()),
             member_nodes: Err(why.to_owned()),
+            row_owners: Err(why.to_owned()),
             header_nodes: Err(why.to_owned()),
             reaction_nodes: Err(why.to_owned()),
             message_row: Err(why.to_owned()),
@@ -724,6 +729,7 @@ impl Layouts {
             }),
             avatar: elements::avatar_layout(ix),
             member_nodes: views::member_nodes(ix, rva),
+            row_owners: views::row_owners(ix, rva),
             header_nodes: views::header_nodes(ix, rva),
             reaction_nodes: locate::reaction_nodes::locate(ix, rva),
             message_row: message_row(ix, rva),
@@ -931,6 +937,13 @@ impl Layouts {
             (
                 "member nodes",
                 self.member_nodes
+                    .as_ref()
+                    .map(|v| format!("{v:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "row owners",
+                self.row_owners
                     .as_ref()
                     .map(|v| format!("{v:x?}"))
                     .map_err(Clone::clone),

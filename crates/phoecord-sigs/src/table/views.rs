@@ -875,6 +875,32 @@ pub fn member_nodes(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<Membe
     })
 }
 
+/// [`locate::rows::row_owners`] of the rows calling the member name builder or its copy, the
+/// functions as RVAs.
+pub fn row_owners(
+    ix: &Index<'_>,
+    rva: &dyn Fn(usize) -> usize,
+) -> Found<Vec<locate::rows::RowOwner>> {
+    if ix.isa != Isa::Aarch64 {
+        return Err("read on arm64 only (x86-64: `member nodes`' phones)".to_owned());
+    }
+    let row = locate::rows::member_row(ix)?;
+    let locate::rows::MemberName::Builder { copies, .. } = &row.name else {
+        return Err("the member list's rows have no name builder".to_owned());
+    };
+    let builders: Vec<usize> = std::iter::once(row.func)
+        .chain(copies.iter().copied())
+        .collect();
+    let rows = locate::rows::row_owners(ix, &builders)?;
+    Ok(rows
+        .into_iter()
+        .map(|row| locate::rows::RowOwner {
+            func: rva(row.func),
+            ..row
+        })
+        .collect())
+}
+
 /// The DM list's row on Discord 2.0.x as `hooks::dm_name` hooks it (Windows x86-64): the call
 /// adding the box around the recipient's name to the row, `Div::child(sret, div, &name)`
 /// ([`locate::rows::dm_row`], the reference mod DM member decoration), the island that hands the detour

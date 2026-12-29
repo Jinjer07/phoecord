@@ -493,6 +493,162 @@ fn phone_in(ix: &Index<'_>, row: &Func<'_>, builder: usize, crowns: &[usize]) ->
     })
 }
 
+/// What a member row's renderer reads off the row item on macOS arm64, as offsets into that item:
+/// what ForceOwnerCrown needs of [`RowPhone`], which is read there from other code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RowOwner {
+    /// The renderer, `(slot: x8, item: x0, ..)`, the item by value: a copy made for this call.
+    pub func: usize,
+    /// The member's user id.
+    pub user: usize,
+    /// Whether the member owns the server: the row then has the client's crown, with its tooltip.
+    pub owner: usize,
+}
+
+/// [`RowOwner`] of every function calling one of the member name `builders` (macOS arm64). All or
+/// none: a list left out would be one with no crown. The renderers do not agree on the offsets, as
+/// one kind of row has a smaller item.
+///
+/// Seen on Stable 2.0.102170 and Canary 2.0.102275: `ldrb w25, [x0, #0x29e]` as the renderer
+/// opens, kept in the register or the frame until `cbz w25, <past the crown>; tbz w8, #0, <past
+/// the crown>; ..; bl <crown>`, and further on the id's word handed to the name builder in `x0`.
+pub fn row_owners(ix: &Index<'_>, builders: &[usize]) -> Found<Vec<RowOwner>> {
+    let crowns: Vec<usize> = ix.literal(OWNER).iter().map(|func| func.start).collect();
+    let mut found = Vec::new();
+    for &builder in builders {
+        for row in ix.func(builder)?.flat_callers().iter() {
+            super::entry_hookable(ix, row.start)?;
+            let code = Code::new(ix, row.steps());
+            let (user, owner) = owner_in(ix.isa, &code, builder, &crowns)
+                .ok_or_else(|| format!("the member row at {:#x} keeps no owner flag", row.start))?;
+            found.push(RowOwner {
+                func: row.start,
+                user,
+                owner,
+            });
+        }
+    }
+    if found.is_empty() {
+        return Err("no member row calls the name builder".to_owned());
+    }
+    Ok(found)
+}
+
+/// The `(user id, owner flag)` offsets of one renderer's item. The fields are followed from the
+/// item through registers and frame slots, step by step in the order of the code; anything
+/// written over is forgotten, so what is left at the crown and at the builder is what was loaded.
+fn owner_in(isa: Isa, code: &Code, builder: usize, crowns: &[usize]) -> Option<(usize, usize)> {
+    let steps = &code.steps;
+    let mut calls = (0..steps.len())
+        .filter(|&at| callee(&steps[at]).is_some_and(|target| crowns.contains(&target)));
+    let crown = calls.next().filter(|_| calls.next().is_none())?;
+    // What holds which field of the item: `(offset, size)`.
+    let mut held: [Option<(usize, u8)>; 32] = [None; 32];
+    let mut kept: Vec<(isize, (usize, u8))> = Vec::new();
+    let (mut user, mut owners) = (Vec::new(), Vec::new());
+    let mut at = 0;
+    flow::follow(isa, steps, isa.arg(0)?, |step, holds| {
+        let index = at;
+        at += 1;
+        if callee(step) == Some(builder)
+            && let Some(id) = isa.arg(0)
+        {
+            user.push(held[usize::from(id)].filter(|field| field.1 == 8));
+        }
+        if (crown.saturating_sub(CALL_REACH)..crown).contains(&index)
+            && matches!(step.op, Op::Branch(to) if to > steps[crown].at)
+            && let Native::Arm64(Insn::Cbz {
+                rt, nonzero: false, ..
+            }) = step.native
+            && let Some((field, 1)) = held[usize::from(rt)]
+        {
+            owners.push(field);
+        }
+        // Stores first: they read the registers as they are before the step.
+        let stored: &[(Option<Reg>, isize)] = match step.op {
+            Op::Store { value, offset, .. } => &[(
+                match value {
+                    Value::Reg(reg) => Some(reg),
+                    Value::Imm(_) => None,
+                },
+                offset,
+            )],
+            Op::StorePair {
+                values: [first, second],
+                offset,
+                size,
+                ..
+            } => &[
+                (Some(first), offset),
+                (Some(second), offset + isize::from(size)),
+            ],
+            _ => &[],
+        };
+        if let Op::Store { base, size, .. } | Op::StorePair { base, size, .. } = step.op {
+            for &(value, offset) in stored {
+                let Some(slot) = code.stack(index, base, offset) else {
+                    continue;
+                };
+                kept.retain(|&(other, field)| {
+                    other + isize::from(field.1.max(4)) <= slot || slot + isize::from(size) <= other
+                });
+                if let Some(field) = value.and_then(|reg| held.get(usize::from(reg)).copied()?)
+                    && size >= field.1
+                {
+                    kept.push((slot, field));
+                }
+            }
+        }
+        let mut read: Vec<(Reg, Option<(usize, u8)>)> = Vec::new();
+        let mut load = |reg: Reg, base: Reg, offset: isize, size: u8| {
+            let field = if holds(base) {
+                usize::try_from(offset).ok().map(|field| (field, size))
+            } else {
+                code.stack(index, base, offset).and_then(|slot| {
+                    let from = kept.iter().find(|(other, _)| *other == slot)?;
+                    (size >= from.1.1).then_some(from.1)
+                })
+            };
+            read.push((reg, field));
+        };
+        match step.op {
+            Op::Load {
+                reg,
+                base,
+                offset,
+                size,
+            } => load(reg, base, offset, size),
+            Op::LoadPair {
+                regs: [first, second],
+                base,
+                offset,
+                size,
+            } => {
+                load(first, base, offset, size);
+                load(second, base, offset + isize::from(size), size);
+            }
+            Op::Move { dst, src } => read.push((dst, held[usize::from(src)])),
+            _ => {}
+        }
+        let mut lost = step.writes;
+        if flow::calls(step) {
+            lost |= isa.caller_saved();
+        }
+        for (reg, field) in held.iter_mut().enumerate() {
+            if lost & 1 << reg != 0 {
+                *field = None;
+            }
+        }
+        for (reg, field) in read {
+            held[usize::from(reg)] = field;
+        }
+    });
+    match (&user[..], &owners[..]) {
+        (&[Some((user, _))], &[owner]) => Some((user, owner)),
+        _ => None,
+    }
+}
+
 /// The flag that decides whether the call at `steps[call]` runs: the nearest byte before it
 /// compared with 0, where the very next step jumps past the call when it is 0. The step of the
 /// compare and the flag's place.
@@ -1480,6 +1636,50 @@ mod tests {
     #[test]
     fn a_flag_that_skips_the_call_when_unset_is_the_owners() {
         assert_eq!(asked_before(&asked(Mnemonic::Je, 0x40), 3), Some((0, 5, 8)));
+    }
+
+    /// A macOS row renderer calling its crown (word 11) and its name builder (word 12), with
+    /// `keep` after the owner flag's load into `w25` and `asked` before the crown.
+    fn arm64_owner(keep: u32, asked: [u32; 2]) -> Option<(usize, usize)> {
+        let words = [
+            0xD101_03FF, // sub sp, sp, #0x40
+            0x394A_7819, // ldrb w25, [x0, #0x29e]
+            keep,
+            0xF941_3808, // ldr x8, [x0, #0x270]
+            0xF900_0BE8, // str x8, [sp, #0x10]
+            asked[0],
+            asked[1],
+            0x9400_0004, // bl <crown>
+            0xF940_0BE0, // ldr x0, [sp, #0x10]
+            0x9400_0003, // bl <builder>
+            0xD65F_03C0,
+            0xD65F_03C0,
+            0xD65F_03C0,
+        ];
+        crate::index::test_image::arm64_functions(&words, &[0, 11, 12], |ix| {
+            let at = |word: usize| crate::index::test_image::BASE + word * 4;
+            let code = Code::new(ix, ix.func(at(0)).unwrap().steps());
+            owner_in(ix.isa, &code, at(12), &[at(11)])
+        })
+    }
+
+    #[test]
+    fn arm64_reads_the_owner_flag_and_the_id_a_row_keeps() {
+        const NOP: u32 = 0xD503_201F;
+        const OTHER: u32 = 0x3600_0048; // tbz w8, #0, <past the crown>
+        let read = Some((0x270, 0x29E));
+        // cbz w25, <past the crown>
+        assert_eq!(arm64_owner(NOP, [0x3400_0079, OTHER]), read);
+        // str w25, [sp, #0x18]; ldr w9, [sp, #0x18]; cbz w9, <past the crown>
+        assert_eq!(arm64_owner(0xB900_1BF9, [0xB940_1BE9, 0x3400_0049]), read);
+        // mov w25, #1 in between: no longer the item's.
+        assert_eq!(arm64_owner(0x5280_0039, [0x3400_0079, OTHER]), None);
+        // cbnz w25: the crown is for who is not the owner.
+        assert_eq!(arm64_owner(NOP, [0x3500_0079, OTHER]), None);
+        // cbz w25, <the crown>: it runs either way.
+        assert_eq!(arm64_owner(NOP, [0x3400_0059, OTHER]), None);
+        // Nothing of the item is asked.
+        assert_eq!(arm64_owner(NOP, [NOP, OTHER]), None);
     }
 
     #[test]
