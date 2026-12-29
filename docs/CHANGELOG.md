@@ -8,6 +8,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 - macOS: more of what plugins need is now found in the files of Stable 2.0.102170 and Canary 2.0.102275: SplitLargeMessages' send limit, FormattingBar, BetterGifPicker's start, LoadingQuotes' tip, MentionAvatars, RoleColorEverywhere's member list and voice users, the trusted link check, UnlockedAvatarZoom's range and the avatar viewer's flags. Their hooks are not on a Mac yet, so nothing changes in the client for now.
 - macOS: IrcColors can be tried with `PHOECORD_MAC_TRY=irc_colors`: each author's name in a message's header gets its own colour (#1657). Without the variable it stays off on a Mac, as before. Its settings are read when Discord starts. With `applyColorOnlyInDms` a name is coloured only while the server list shows that no server is open. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
+- macOS: HideNitroClutter's `questCard` can be tried with `PHOECORD_MAC_TRY=quest_card`: the quest card above the account panel is not drawn (#1657). Without the variable the card stays on a Mac, as before. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 
 ## [1.6.21] - 2026-12-29
 

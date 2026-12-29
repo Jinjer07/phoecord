@@ -911,6 +911,7 @@ pub fn prepare_macos_views(
     title_bar_surface(&mut hooks, scan, base, log);
     call_timer_surface(&mut hooks, scan, base, log);
     radial_status_surface(&mut hooks, Some(&mut *set), scan, base, log);
+    quest_card_surface(&mut hooks, scan, base, log);
     // PinDMs' pin or categories' headers, with the order `macos::entry` prepares (#1657). Only
     // where the row's render is found: registered without it, a collapsed category would send
     // its DMs to the end of the list with no header to open it by.
@@ -2245,7 +2246,10 @@ pub fn quest_card_surface(
     use phoecord_transport::config::{Config, Paths};
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
     let wanted = hide_nitro_clutter::wanted(&config);
-    if cfg!(not(target_os = "linux")) && wanted.iter().any(|i| *i != Item::QuestCard) {
+    // macOS hides them before `main` too (`macos/entry.rs::early`).
+    if cfg!(not(any(target_os = "linux", target_os = "macos")))
+        && wanted.iter().any(|i| *i != Item::QuestCard)
+    {
         phoecord_transport::parts::mark_off(phoecord_transport::parts::NITRO_ROWS);
         log.log(&format!(
             "{ID} rows: off (hidden before the client's main, Linux only for now)"
@@ -2253,6 +2257,10 @@ pub fn quest_card_surface(
     }
     if !wanted.contains(&Item::QuestCard) {
         return;
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(why) = crate::hooks::skip::not_run_on_mac("quest_card") {
+        return log.log(&format!("{ID} questCard: off ({why})"));
     }
     let found = match scan.element_builders() {
         Ok(found) => found,
