@@ -24,6 +24,13 @@
 //! Each of the four hooks (dispatcher, observer, render, `Div::id`) is installed together or not
 //! at all. `[plugins.ctrl_enter_send]`, read once when the loader starts; off with its reason
 //! in `loader.log` when a locator misses. Not run on Phoenix yet (live check in 2.5.1).
+//!
+//! macOS (arm64, #1657): the same four hooks. The render and `Div::id` return through `x8`, so
+//! they go through the stubs of `macos::call`; the dispatcher and the observer return nothing
+//! large. Out until a live test, `PHOECORD_MAC_TRY=ctrl_enter_send` lets it in
+//! ([`crate::hooks::skip`]). ComposerSelect and NoMaskedUrlPaste, which send keys through the same
+//! dispatcher, are Windows only: macOS keeps Ctrl+Up/Down, with Shift too, for Mission Control, and
+//! the editor binds other keys there.
 
 use phoecord_sigs::locate::gpui::{KeyDown, composer_input::ObserverArgs};
 use std::sync::{Mutex, PoisonError};
@@ -109,10 +116,22 @@ impl Boxes {
 }
 
 /// The editors seen, shared by the hooks.
-#[cfg_attr(not(all(windows, target_arch = "x86_64")), allow(dead_code))]
+#[cfg_attr(
+    not(any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    )),
+    allow(dead_code)
+)]
 static BOXES: Mutex<Boxes> = Mutex::new(Boxes::new());
 
-#[cfg_attr(not(all(windows, target_arch = "x86_64")), allow(dead_code))]
+#[cfg_attr(
+    not(any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    )),
+    allow(dead_code)
+)]
 fn boxes() -> std::sync::MutexGuard<'static, Boxes> {
     BOXES.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -305,13 +324,22 @@ pub unsafe fn observed_editor(
     }
 }
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 pub use install::prepare;
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 mod install {
-    use super::{FocusId, boxes, enter_swap, observed_editor, read_key};
+    #[cfg(windows)]
+    use super::read_key;
+    use super::{FocusId, boxes, enter_swap, observed_editor};
     use crate::hook::{HookError, HookSet};
+    #[cfg(windows)]
     use crate::hooks::line_select;
     use phoecord_sigs::locate::ctrl_enter::CtrlEnter;
     use phoecord_sigs::locate::gpui::KeyDown;
@@ -322,7 +350,7 @@ mod install {
 
     /// The dispatcher: window, owned key-down, app; whether it took the key, and whether it
     /// handled it.
-    type Dispatch = line_select::Dispatch;
+    type Dispatch = unsafe fn(*mut c_void, *mut u8, *mut c_void) -> (bool, bool);
     type Observer = unsafe extern "C" fn(*const u8, *const u8, *mut c_void, *mut c_void);
     /// The message box's render: its result slot, pane, channel, one more, Window, Context.
     type Render = unsafe extern "C-unwind" fn(usize, usize, usize, usize, usize, usize) -> usize;
@@ -333,7 +361,8 @@ mod install {
         found: CtrlEnter,
         /// CtrlEnterSend is on (the hooks are also in place for ComposerSelect alone).
         enter: bool,
-        /// ComposerSelect's and NoMaskedUrlPaste's key sender, when either is on.
+        /// ComposerSelect's and NoMaskedUrlPaste's key sender, when either is on. Windows only.
+        #[cfg(windows)]
         select: Option<line_select::Live>,
         dispatch: Dispatch,
         observer: Observer,
@@ -357,12 +386,14 @@ mod install {
     ) -> (bool, bool) {
         let state = STATE.get().expect("set before the hook was installed");
         let key_down: &KeyDown = &state.found.key_down;
+        #[cfg(windows)]
         if let Some(live) = state.select.as_ref()
             && live.selects()
             && let Some(done) = select(live, state, window, event, app)
         {
             return done;
         }
+        #[cfg(windows)]
         if let Some(live) = state.select.as_ref()
             && live.unmasks()
         {
@@ -386,6 +417,7 @@ mod install {
 
     /// ComposerSelect's part of a key-down: `Some` with the dispatcher's answer when it took
     /// the key. Each place it lets the key go says why in `loader.log` (a few lines of each).
+    #[cfg(windows)]
     fn select(
         live: &line_select::Live,
         state: &State,
@@ -463,6 +495,7 @@ mod install {
 
     /// NoMaskedUrlPaste's part of a key-down (P.37): at a paste key in a focused message box,
     /// deletes a selection a link would be pasted over. The key-down itself is never taken.
+    #[cfg(windows)]
     fn unmask(
         live: &line_select::Live,
         state: &State,
@@ -593,10 +626,33 @@ mod install {
         ret
     }
 
+    /// What the client calls for `detour`, which takes the return slot first. arm64 passes that
+    /// slot in `x8`: a stub moves it to the first argument (P.89).
+    #[cfg(windows)]
+    fn entry(detour: *const ()) -> Result<*const (), HookError> {
+        Ok(detour)
+    }
+
+    /// What a detour calls for the original behind `trampoline`, with the return slot first.
+    #[cfg(windows)]
+    fn original(trampoline: *const ()) -> Result<*const (), HookError> {
+        Ok(trampoline)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn entry(detour: *const ()) -> Result<*const (), HookError> {
+        Ok(crate::macos::call::sret_entry(detour as usize)? as *const ())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn original(trampoline: *const ()) -> Result<*const (), HookError> {
+        Ok(crate::macos::call::sret_thunk(trampoline as usize)? as *const ())
+    }
+
     /// Prepares the four detours (not active until the set is installed). `base` is the image
     /// base the locator's RVAs are relative to. On an error the set is left as it was found.
     /// `enter` switches CtrlEnterSend's swap on; `select` is ComposerSelect's setup when it is
-    /// on.
+    /// on (Windows only).
     ///
     /// # Safety
     /// `found` is what the structural locators found in this image, `base` its load address;
@@ -606,7 +662,7 @@ mod install {
         base: usize,
         found: &CtrlEnter,
         enter: bool,
-        select: Option<line_select::Setup>,
+        #[cfg(windows)] select: Option<line_select::Setup>,
     ) -> Result<(), HookError> {
         let before = set.len();
         let result = (|| {
@@ -619,21 +675,33 @@ mod install {
             let observer =
                 unsafe { set.add(at(found.observer), observer_detour as Observer as *const ()) }?;
             // SAFETY: as above.
-            let render =
-                unsafe { set.add(at(found.render), render_detour as Render as *const ()) }?;
+            let render = unsafe {
+                set.add(
+                    at(found.render),
+                    entry(render_detour as Render as *const ())?,
+                )
+            }?;
             // SAFETY: as above.
-            let div_id = unsafe { set.add(at(found.div_id), div_id_detour as DivId as *const ()) }?;
-            // SAFETY: each original is its function's trampoline, with its signature.
+            let div_id = unsafe {
+                set.add(
+                    at(found.div_id),
+                    entry(div_id_detour as DivId as *const ())?,
+                )
+            }?;
+            let (render, div_id) = (original(render.original())?, original(div_id.original())?);
+            // SAFETY: each original is its function's trampoline (or a thunk calling it with the
+            // slot first), with its signature.
             let state = unsafe {
                 State {
                     found: *found,
                     enter,
                     // SAFETY: the caller's contract for `select`'s addresses.
+                    #[cfg(windows)]
                     select: select.map(|setup| line_select::Live::new(setup)),
                     dispatch: std::mem::transmute::<*const (), Dispatch>(dispatch.original()),
                     observer: std::mem::transmute::<*const (), Observer>(observer.original()),
-                    render: std::mem::transmute::<*const (), Render>(render.original()),
-                    div_id: std::mem::transmute::<*const (), DivId>(div_id.original()),
+                    render: std::mem::transmute::<*const (), Render>(render),
+                    div_id: std::mem::transmute::<*const (), DivId>(div_id),
                 }
             };
             let _ = STATE.set(state);
@@ -872,5 +940,162 @@ mod tests {
             },
             None
         );
+    }
+}
+
+/// The four detours over stand-ins with the client's arm64 call shapes (read from Stable
+/// 2.0.102170 and Canary 2.0.102275): the render and `Div::id` return through `x8`, the
+/// dispatcher's two flags come back in registers.
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+mod mac_tests {
+    use super::*;
+    use crate::hook::HookSet;
+    use phoecord_sigs::locate::ctrl_enter::CtrlEnter;
+    use std::ffi::c_void;
+    use std::hint::black_box;
+
+    /// Returned through `x8`: larger than 16 bytes.
+    #[repr(C)]
+    #[derive(Debug, PartialEq, Eq, Clone, Copy)]
+    struct Big([u64; 5]);
+
+    #[inline(never)]
+    extern "C" fn div_id(div: *const u8, id: *const u8, len: usize) -> Big {
+        black_box(Big([div as u64, id as u64, len as u64, 4, 5]))
+    }
+
+    /// Draws the field; with a suggestion list when `extra` is 1.
+    #[inline(never)]
+    extern "C-unwind" fn render(
+        pane: usize,
+        ch: usize,
+        extra: usize,
+        win: usize,
+        cx: usize,
+    ) -> Big {
+        let id = black_box(div_id as extern "C" fn(*const u8, *const u8, usize) -> Big);
+        let name = b"composer-field";
+        let drawn = id(7 as *const u8, name.as_ptr(), name.len());
+        assert_eq!(drawn, Big([7, name.as_ptr() as u64, 14, 4, 5]));
+        if extra == 1 {
+            let list = b"autocomplete-listbox";
+            id(7 as *const u8, list.as_ptr(), list.len());
+        }
+        black_box(Big([
+            pane as u64,
+            ch as u64,
+            extra as u64,
+            win as u64,
+            cx as u64,
+        ]))
+    }
+
+    #[inline(never)]
+    unsafe extern "C" fn observer(
+        state: *const u8,
+        _window: *const u8,
+        _cx: *mut c_void,
+        _: *mut c_void,
+    ) {
+        black_box(state);
+    }
+
+    /// Answers with the event's Ctrl and Shift, as they reach the client.
+    #[inline(never)]
+    unsafe fn dispatch(window: *mut c_void, event: *mut u8, app: *mut c_void) -> (bool, bool) {
+        assert_eq!(black_box(app) as usize, 0x55);
+        assert!(!black_box(window).is_null());
+        // SAFETY: the test's own event, larger than these offsets.
+        unsafe { (event.add(56).read() == 1, event.add(58).read() == 1) }
+    }
+
+    #[test]
+    fn the_detours_take_and_pass_on_the_arm64_calls() {
+        const FOCUS: FocusId = [0x7001, 3];
+        const ENTITY: u64 = 0x7E57_0001;
+        let key_down = KeyDown {
+            tag: 7,
+            key: 8,
+            key_char: 32,
+            control: 56,
+            alt: 57,
+            shift: 58,
+            platform: 59,
+            held: 64,
+        };
+        let found = CtrlEnter {
+            dispatch: dispatch as unsafe fn(_, _, _) -> _ as usize,
+            drop_event: 0,
+            key_down,
+            observer: observer as unsafe extern "C" fn(_, _, _, _) as usize,
+            observer_args: ObserverArgs::Context,
+            entity: 0,
+            handle: 0x10,
+            focused: 8,
+            render: render as extern "C-unwind" fn(_, _, _, _, _) -> _ as usize,
+            editor: 0x18,
+            bar: false,
+            div_id: div_id as extern "C" fn(_, _, _) -> _ as usize,
+        };
+        let mut set = HookSet::new();
+        // SAFETY: the targets are the stand-ins above, at base 0, with the client's shapes.
+        set.install_new(|set| unsafe { prepare(set, 0, &found, true) })
+            .unwrap();
+
+        // Called through pointers the optimizer does not follow, as the client's code would.
+        let dispatch = black_box(dispatch as unsafe fn(*mut c_void, *mut u8, *mut c_void) -> _);
+        let render =
+            black_box(render as extern "C-unwind" fn(usize, usize, usize, usize, usize) -> Big);
+        let observer = black_box(
+            observer as unsafe extern "C" fn(*const u8, *const u8, *mut c_void, *mut c_void),
+        );
+        let mut window = [0u64; 4];
+        // SAFETY: `FocusId` is the two halves of the word.
+        window[1] = unsafe { std::mem::transmute::<FocusId, u64>(FOCUS) };
+        let press = |key: &'static str, control: u8, shift: u8| {
+            let mut event = [0u64; 0x10];
+            event[0] = 7;
+            event[1..4].copy_from_slice(&[key.len() as u64, key.as_ptr() as u64, key.len() as u64]);
+            let e = event.as_mut_ptr().cast::<u8>();
+            // SAFETY: the event is 0x80 bytes and laid out as `key_down` says.
+            unsafe {
+                e.add(56).write(control);
+                e.add(58).write(shift);
+                dispatch(window.as_ptr() as *mut c_void, e, 0x55 as *mut c_void)
+            }
+        };
+        assert_eq!(press("enter", 0, 0), (false, false), "no message box seen");
+
+        let mut pane = [0u64; 8];
+        pane[3] = ENTITY;
+        let draw = |extra: usize| {
+            let at = pane.as_ptr() as usize;
+            let drawn = render(at, 2, extra, 4, 5);
+            assert_eq!(drawn, Big([at as u64, 2, extra as u64, 4, 5]));
+        };
+        draw(0);
+        let mut state = [0u64; 8];
+        state[2] = window[1];
+        let cx = [ENTITY, 0];
+        // SAFETY: the state and the Context are laid out as `found` says.
+        unsafe {
+            observer(
+                state.as_ptr().cast(),
+                std::ptr::null(),
+                cx.as_ptr() as *mut c_void,
+                std::ptr::null_mut(),
+            )
+        };
+
+        assert_eq!(press("enter", 0, 0), (false, true), "Enter: a new line");
+        assert_eq!(press("enter", 1, 0), (false, false), "Ctrl+Enter: sends");
+        assert_eq!(press("enter", 0, 1), (false, true), "Shift+Enter stays");
+        assert_eq!(press("a", 1, 0), (true, false), "another key");
+        draw(1);
+        assert_eq!(press("enter", 0, 0), (false, false), "the list takes Enter");
+        draw(0);
+        assert_eq!(press("enter", 0, 0), (false, true), "the list closed");
+        set.uninstall_all().unwrap();
+        assert_eq!(press("enter", 0, 0), (false, false), "unhooked");
     }
 }

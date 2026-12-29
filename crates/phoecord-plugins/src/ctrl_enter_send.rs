@@ -2,7 +2,7 @@
 //!
 //! Third-party code (EUPL-1.2): see LICENSES/.
 //!
-//! The loader does the work (`phoecord_loader::hooks::ctrl_enter`, Windows x64): it
+//! The loader does the work (`phoecord_loader::hooks::ctrl_enter`, Windows x64; macOS arm64 to try): it
 //! changes the modifiers of an Enter key-down before Phoenix's key dispatch sees it, only while a
 //! message box without a suggestion list has the focus. Shift+Enter still starts a new line. The
 //! plugin is only the switch and reacts to no traffic; a change needs a client restart.

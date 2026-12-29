@@ -594,12 +594,14 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     };
     let calls = prepare_no_accidental_calls(log, &mut set, scan, base);
     let voice = prepare_voice_join(log, &mut set, scan, base);
+    let enter = prepare_ctrl_enter_send(log, &mut set, scan, base);
     if views.is_empty()
         && settings.is_none()
         && theme.is_none()
         && menus.is_none()
         && !calls
         && voice.is_none()
+        && !enter
     {
         log.log("UI hooks: none went in; the client runs untouched");
         return false;
@@ -626,6 +628,12 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                 log.log(&format!(
                     "{}: hooked {joins} join(s)",
                     crate::hooks::voice_join::ID
+                ));
+            }
+            if enter {
+                log.log(&format!(
+                    "{}: Enter starts a new line and Ctrl+Enter sends in the message box",
+                    crate::hooks::ctrl_enter::ID
                 ));
             }
             // The plugins run in the proxy: the rows draw its MessageLogger's marks
@@ -713,6 +721,55 @@ fn prepare_no_accidental_calls(
     };
     // SAFETY: the target is the unique match of its locator in this image.
     match unsafe { calls::prepare(set, base + target.func, target.video) } {
+        Ok(()) => true,
+        Err(e) => {
+            log.log(&format!("{id}: not installed ({e})"));
+            false
+        }
+    }
+}
+
+/// CtrlEnterSend, if the user switched it on, from the structural `ctrl_enter` target (#1657).
+/// Whether its four detours are prepared. Out until a live test (`skip::not_run_on_mac`).
+fn prepare_ctrl_enter_send(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> bool {
+    use crate::hooks::{ctrl_enter, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let id = ctrl_enter::ID;
+    if skip::skipped("patches") {
+        return false;
+    }
+    if !Config::load(&Paths::resolve().config).is_ok_and(|cfg| cfg.is_enabled(id)) {
+        return false;
+    }
+    if let Some(why) = skip::not_run_on_mac(id) {
+        log.log(&format!("{id}: off ({why})"));
+        return false;
+    }
+    let found = match scan.structural.map(|s| &s.targets.ctrl_enter) {
+        Some(Ok(found)) => found,
+        Some(Err(e)) => {
+            log.log(&format!("{id}: off ({e})"));
+            return false;
+        }
+        None => {
+            log.log(&format!("{id}: off (no structural locators on this build)"));
+            return false;
+        }
+    };
+    if found.bar {
+        // As on Windows: that render is the chat bar's to wrap.
+        log.log(&format!(
+            "{id}: off (this build draws the message box in the button row's render)"
+        ));
+        return false;
+    }
+    // SAFETY: each target is the unique match of its locator in this image, at `base`.
+    match unsafe { ctrl_enter::prepare(set, base, found, true) } {
         Ok(()) => true,
         Err(e) => {
             log.log(&format!("{id}: not installed ({e})"));

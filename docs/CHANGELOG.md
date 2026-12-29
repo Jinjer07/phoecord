@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Added
+
+- macOS: CtrlEnterSend can be tried with `PHOECORD_MAC_TRY=ctrl_enter_send`: Enter starts a new line in the message box and Ctrl+Enter sends (#1657). Without the variable it stays off on a Mac, as before. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
+
 ### Fixed
 
 - TextReplace: a link that one of your rules writes is now cleaned by ClearURLs and rewritten by FixEmbeds, as a link you type is. The rules ran after both, so it went out with its `utm_source` and as `x.com`. The rules now run before every other plugin that changes the text you send.
