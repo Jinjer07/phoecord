@@ -317,11 +317,10 @@ fn patch_const(
 /// their sites on this build, the function's entry is overwritten with a self-contained stand-in
 /// (as `patch_access` does the gate), checked against the shipped bytes first and read back after.
 ///
-/// AlwaysAnimate's three getters, NoAnimations' two message-fade call sites (a `bl` that becomes
+/// AlwaysAnimate's three getters and hover gate, NoAnimations' two message-fade call sites (a `bl` that becomes
 /// `mov w0, #1`), ShowAllRoles' read and `csel`, NoOnboardingDelay's two durations,
 /// ShowAllMessageButtons' `bic` and MutedServersActivityBadge's branch are located on arm64 so far;
-/// any other
-/// switch's patches are `Err` on this build and it is logged off and skipped, so porting a
+/// any other switch's patches are `Err` on this build and it is logged off and skipped, so porting a
 /// locator later turns its switch on here with no change. Every site of a switch is checked for
 /// its shipped bytes before any is written, so a switch whose sites have moved is left whole.
 fn patch_tweaks(log: &Logger, base: usize, targets: &phoecord_sigs::targets::Targets) {
@@ -346,6 +345,7 @@ fn patch_tweaks(log: &Logger, base: usize, targets: &phoecord_sigs::targets::Tar
             tweaks::Switch::NoOnboardingDelay => "onboarding_delay",
             tweaks::Switch::MessageButtons => "message_buttons",
             tweaks::Switch::MutedBadge => "muted_badge",
+            tweaks::Switch::AnimateHover => "animate_hover",
             _ => "",
         };
         if let Some(why) = crate::hooks::skip::not_run_on_mac(part) {

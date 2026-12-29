@@ -718,14 +718,30 @@ const GATE_HEAD: usize = 12;
 /// branch then depends on the "off" byte alone, as it does for those other callers, and the
 /// panel's banner follows the policy (with AlwaysAnimate on, `gif_auto_play` answers true).
 /// `rbx`, `hovered` and the "off" path are left as they are.
+///
+/// arm64 has the same function (macOS 2.0.102170 and 2.0.102275, see [`arm64_hover_or`]).
 fn hover_gate_or(ix: &Index<'_>, func: &Func<'_>) -> Option<(usize, Vec<u8>)> {
     use iced_x86::{Decoder, DecoderOptions, Mnemonic, OpKind, Register};
-    if !matches!(ix.isa, Isa::X86_64 { .. }) || func.size() > GATE_MAX {
+    if func.size() > GATE_MAX {
         return None;
     }
     let mut calls = func.calls();
     calls.dedup();
     if calls.len() != 1 {
+        return None;
+    }
+    if ix.isa == Isa::Aarch64 {
+        let code = ix.image.read(func.start, func.size())?;
+        let words: Vec<u32> = code
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&word| u32::from_le_bytes(word))
+            .collect();
+        let (at, patched) = arm64_hover_or(&words)?;
+        return Some((func.start + 4 * at, patched.to_le_bytes().to_vec()));
+    }
+    if !matches!(ix.isa, Isa::X86_64 { .. }) {
         return None;
     }
     let (policy, hover_only) = (ix.isa.arg(0)?, ix.isa.arg(1)?);
@@ -790,12 +806,40 @@ fn hover_gate_or(ix: &Index<'_>, func: &Func<'_>) -> Option<(usize, Vec<u8>)> {
     None
 }
 
+/// The `orr` of an arm64 hover gate and what replaces it:
+///
+/// ```text
+/// ldrb w8, [x0, #0x15]   ; the policy's "animation off" byte
+/// orr w9, w1, w8         ; hover_only, or off      -> mov w9, w8
+/// tbz w9, #0, policy     ; neither: ask the policy
+/// eor w8, w8, #1
+/// and w19, w19, w8       ; hovered, unless off
+/// ```
+///
+/// The answer keeps its register, and `w8`, which the "off" path reads, stays as it was.
+fn arm64_hover_or(code: &[u32]) -> Option<(usize, u32)> {
+    code.windows(4)
+        .take(GATE_HEAD)
+        .enumerate()
+        .find_map(|(at, w)| {
+            let off = w[0] & 0x1F;
+            let either = w[1] & 0x1F;
+            let (a, b) = (w[1] >> 5 & 0x1F, w[1] >> 16 & 0x1F);
+            let gate = w[0] & 0xFFC0_03E0 == 0x3940_0000
+                && w[1] & 0xFFE0_FC00 == 0x2A00_0000
+                && off != 1
+                && [(a, b), (b, a)].contains(&(1, off))
+                && w[2] & 0xFFF8_001F == 0x3600_0000 | either
+                // `eor wN, off, #1`
+                && w[3] & 0xFFFF_FFE0 == 0x5200_0000 | off << 5;
+            // `orr either, wzr, off`
+            gate.then_some((at + 1, 0x2A00_03E0 | off << 16 | either))
+        })
+}
+
 /// The hover gate (see [`hover_gate_or`]): the one callee of the profile header, the function
-/// loading [`HEADER_BANNER`], shaped as the gate. x86-64 only.
+/// loading [`HEADER_BANNER`], shaped as the gate.
 pub fn hover_gate(ix: &Index<'_>) -> Found<usize> {
-    if !matches!(ix.isa, Isa::X86_64 { .. }) {
-        return Err("the hover gate is read on x86-64 only".into());
-    }
     let header = ix.literal(HEADER_BANNER).one("the profile header")?;
     let mut gates = header
         .calls()
@@ -1135,6 +1179,36 @@ mod tests {
         assert_eq!(patch.shipped[..2], [0x08, 0xC2]);
         // `test al, al`.
         assert_eq!(patch.patched[..2], [0x84, 0xC0]);
+    }
+
+    #[test]
+    fn an_arm64_gate_keeps_the_off_byte_and_drops_hover_only() {
+        // The gate of macOS 2.0.102170 and 2.0.102275, up to its call.
+        let gate = [
+            0xD101_03FF, // sub sp, sp, #0x40
+            0xA902_4FF4,
+            0xA903_7BFD,
+            0x9100_C3FD,
+            0xAA02_03F3, // mov x19, x2
+            0x3940_5408, // ldrb w8, [x0, #0x15]
+            0x2A08_0029, // orr w9, w1, w8
+            0x3600_0089, // tbz w9, #0
+            0x5200_0108, // eor w8, w8, #1
+            0x0A08_0273, // and w19, w19, w8
+        ];
+        // `mov w9, w8`, also with the two operands the other way round.
+        assert_eq!(arm64_hover_or(&gate), Some((6, 0x2A08_03E9)));
+        let with = |at: usize, word: u32| {
+            let mut code = gate;
+            code[at] = word;
+            arm64_hover_or(&code)
+        };
+        assert_eq!(with(6, 0x2A01_0109), Some((6, 0x2A08_03E9)));
+        // Another argument, a branch on another register, a byte of another argument.
+        assert_eq!(with(6, 0x2A08_0049), None);
+        assert_eq!(with(7, 0x3600_0088), None);
+        assert_eq!(with(5, 0x3940_5448), None);
+        assert_eq!(arm64_hover_or(&gate[..8]), None);
     }
 
     #[test]
