@@ -609,6 +609,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let search = prepare_search_menu(log, &mut set, scan, base);
     let viewer = prepare_avatar_viewer(log, &mut set, base);
     let format = prepare_format_bar(log, &mut set, scan, base);
+    let organized = prepare_settings_menu(log, &mut set, base);
     if views.is_empty()
         && settings.is_none()
         && theme.is_none()
@@ -626,6 +627,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && search.is_none()
         && viewer.is_none()
         && format.is_none()
+        && organized.is_none()
     {
         log.log("UI hooks: none went in; the client runs untouched");
         return false;
@@ -678,7 +680,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                     "{IRC}: names coloured in the message headers ({authors}), not run on a Mac before"
                 ));
             }
-            for on in [quotes, split, search, viewer, format]
+            for on in [quotes, split, search, viewer, format, organized]
                 .into_iter()
                 .flatten()
             {
@@ -1316,6 +1318,45 @@ fn prepare_format_bar(
     // SAFETY: the structural locators ran on the client's image, which is at `base`, and the
     // allocator is their answer for it.
     unsafe { format_bar::prepare_configured(log, set, base, &config, alloc) }
+}
+
+/// BetterSettings' `organizeMenu`, if the user switched the plugin and the setting on (#1657): the
+/// settings cog's menu with a submenu per section. What to log once the detour is installed. Out
+/// until a live test (`skip::not_run_on_mac`).
+fn prepare_settings_menu(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{settings_menu, skip};
+    use phoecord_transport::config::{Config, Paths};
+    const WHAT: &str = "better_settings: organizeMenu";
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || !settings_menu::wanted(&config) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{WHAT} off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac("settings_menu") {
+        return off(&why);
+    }
+    let found = match crate::structural::current().map(|s| &s.targets.settings_menu) {
+        Some(Ok(found)) => found,
+        Some(Err(e)) => return off(&format!("locator missed: {e}")),
+        None => return off("no structural locators on this build"),
+    };
+    let lang = crate::ui::settings::language(&config);
+    let name = phoecord_i18n::Localizer::new(&lang).t("phoenix-settings-menu-user");
+    let name = crate::hooks::element::intern(&name).unwrap_or("User Settings");
+    let hook_log: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    // SAFETY: what the structural locator found in the client's image, which is at `base`.
+    match unsafe { settings_menu::prepare(set, base, found, name, hook_log) } {
+        Ok(()) => Some(format!("{WHAT} on (rva {:#x})", found.finish_call)),
+        Err(e) => off(&e),
+    }
 }
 
 /// ForceOwnerCrown's id, also its name in `skip::NOT_RUN_ON_MAC`.

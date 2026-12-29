@@ -6,7 +6,8 @@
 //! Phoenix builds the menu is in [`phoecord_sigs::locate::settings_menu`].
 //!
 //! The builder appends every entry to one `Menu` and hands it to a finishing function. That one
-//! `call` is pointed at [`install`]'s `finish`, which regroups the finished `Menu` first
+//! `call` is pointed at `finish` (on macOS the function itself has a detour, which leaves other
+//! menus alone), which regroups the finished `Menu` first
 //! ([`plan`]): the entries under a heading, and all before the first one, which the client draws without
 //! one ("User Settings", Vencord's name for it), each become a row with a submenu. The rows are
 //! the client's own records moved as they are, and the submenus are made with the client's own
@@ -113,10 +114,10 @@ pub fn section_id(n: usize) -> String {
     format!("phoecord-set-{n}")
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_os = "macos"))]
 pub use regroup::{Client, regroup};
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_os = "macos"))]
 mod regroup {
     use super::{Group, Kind, plan, section_id};
     use crate::ui::context_menu::STATIC_FORM;
@@ -273,19 +274,22 @@ mod regroup {
 
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub use install::install;
+#[cfg(target_os = "macos")]
+pub use install::prepare;
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(all(windows, target_arch = "x86_64"), target_os = "macos"))]
 mod install {
     use super::{Client, regroup};
+    #[cfg(windows)]
+    use crate::hooks::abi::Memory;
     use crate::hooks::{
         ProcessMemory,
-        abi::Memory,
         guard::{Breaker, LogFn},
     };
     use phoecord_sigs::locate::settings_menu::SettingsMenu;
     use std::sync::{OnceLock, atomic::AtomicBool, atomic::Ordering};
 
-    /// `fn(out, menu: &mut Menu, _, _) -> out`, Win64.
+    /// `fn(out, menu: &mut Menu, _, _) -> out`, Win64; on arm64 `out` is `x8`, through a stub.
     type Finish = unsafe extern "C" fn(*mut u8, *mut u64, usize, usize) -> *mut u8;
 
     struct State {
@@ -293,21 +297,25 @@ mod install {
         client: Client,
         log: LogFn,
         said: AtomicBool,
+        /// Where the builder's call returns to: other menus are finished by the same function.
+        #[cfg(target_os = "macos")]
+        returns: usize,
     }
 
     static STATE: OnceLock<State> = OnceLock::new();
     static BREAKER: Breaker = Breaker::new("settings menu");
 
-    /// Points the builder's finishing call at [`finish`].
+    /// The client's functions and layout in this process.
     ///
     /// # Safety
-    /// `found` must be what the structural locator found in this image, loaded at `base`.
-    pub unsafe fn install(
+    /// `found` must be what the structural locator found in this image, loaded at `base`, and
+    /// `sret` give a function that takes its return slot first.
+    unsafe fn client(
         base: usize,
         found: &SettingsMenu,
         user_settings: &'static str,
-        log: LogFn,
-    ) -> Result<(), String> {
+        sret: impl Fn(usize) -> Result<usize, String>,
+    ) -> Result<Client, String> {
         if !found.entry_size.is_multiple_of(8)
             || !found.menu_size.is_multiple_of(8)
             || !found.title.is_multiple_of(8)
@@ -316,6 +324,48 @@ mod install {
                 "the menu's layout is not of whole words ({found:x?})"
             ));
         }
+        // SAFETY: the caller's contract: each address is the function the locator names, with the
+        // signature its field gives (the client's Rust calls pass these arguments as the C ABI
+        // does, but for arm64's return slot, which `sret` moves).
+        unsafe {
+            Ok(Client {
+                menu_new: std::mem::transmute::<usize, unsafe extern "C" fn(*mut u64) -> *mut u64>(
+                    sret(base + found.menu_new)?,
+                ),
+                submenu: std::mem::transmute::<
+                    usize,
+                    unsafe extern "C" fn(*mut u64, *mut u64, usize, usize, *mut u64),
+                >(base + found.submenu),
+                row_new: std::mem::transmute::<
+                    usize,
+                    unsafe extern "C" fn(*mut u64, *const u8, usize, *mut u64) -> *mut u64,
+                >(sret(base + found.row_new)?),
+                grow: std::mem::transmute::<usize, unsafe extern "C" fn(*mut u64)>(
+                    base + found.grow,
+                ),
+                entry: found.entry_size / 8,
+                menu: found.menu_size / 8,
+                separator: found.separator,
+                heading: found.heading,
+                title: found.title / 8,
+                user_settings,
+            })
+        }
+    }
+
+    /// Points the builder's finishing call at [`finish`].
+    ///
+    /// # Safety
+    /// `found` must be what the structural locator found in this image, loaded at `base`.
+    #[cfg(windows)]
+    pub unsafe fn install(
+        base: usize,
+        found: &SettingsMenu,
+        user_settings: &'static str,
+        log: LogFn,
+    ) -> Result<(), String> {
+        // SAFETY: the caller's contract; Win64 passes the return slot first.
+        let client = unsafe { client(base, found, user_settings, Ok) }?;
         let site = base + found.finish_call;
         let mut code = [0u8; 5];
         if !ProcessMemory.read(site, &mut code) || code[0] != 0xE8 {
@@ -325,38 +375,12 @@ mod install {
         }
         let rel = i32::from_le_bytes([code[1], code[2], code[3], code[4]]);
         let original = (site + 5).wrapping_add_signed(rel as isize);
-        // SAFETY: the caller's contract: each address is the function the locator names, with the
-        // signature its field gives (the x86-64 client's Rust calls pass these arguments as the
-        // C ABI does).
-        let state = unsafe {
-            State {
-                original: std::mem::transmute::<usize, Finish>(original),
-                client: Client {
-                    menu_new: std::mem::transmute::<
-                        usize,
-                        unsafe extern "C" fn(*mut u64) -> *mut u64,
-                    >(base + found.menu_new),
-                    submenu: std::mem::transmute::<
-                        usize,
-                        unsafe extern "C" fn(*mut u64, *mut u64, usize, usize, *mut u64),
-                    >(base + found.submenu),
-                    row_new: std::mem::transmute::<
-                        usize,
-                        unsafe extern "C" fn(*mut u64, *const u8, usize, *mut u64) -> *mut u64,
-                    >(base + found.row_new),
-                    grow: std::mem::transmute::<usize, unsafe extern "C" fn(*mut u64)>(
-                        base + found.grow,
-                    ),
-                    entry: found.entry_size / 8,
-                    menu: found.menu_size / 8,
-                    separator: found.separator,
-                    heading: found.heading,
-                    title: found.title / 8,
-                    user_settings,
-                },
-                log,
-                said: AtomicBool::new(false),
-            }
+        let state = State {
+            // SAFETY: the target of the builder's finishing call.
+            original: unsafe { std::mem::transmute::<usize, Finish>(original) },
+            client,
+            log,
+            said: AtomicBool::new(false),
         };
         // Set before the call is redirected; a second install would find the call redirected to
         // the first one's stub, so it is refused.
@@ -367,6 +391,73 @@ mod install {
         unsafe { crate::hooks::context_menu::redirect_call(site, finish as *const () as usize) }
             .map(|_| ())
             .map_err(|e| e.to_string())
+    }
+
+    /// Adds a detour on the function the builder's finishing call goes to. A `bl` reaches 128 MiB,
+    /// which may hold no free page around the client's code, so the call itself stays as it is and
+    /// the detour tells the builder's call by where it returns to.
+    ///
+    /// # Safety
+    /// As [`install`]'s: `found` is what the structural locator found in this image, at `base`.
+    #[cfg(target_os = "macos")]
+    pub unsafe fn prepare(
+        set: &mut crate::hook::HookSet,
+        base: usize,
+        found: &SettingsMenu,
+        user_settings: &'static str,
+        log: LogFn,
+    ) -> Result<(), String> {
+        use crate::macos::{call::sret_thunk, detour::place_code};
+        use phoecord_sigs::arm64::{Insn, decode, sret_callee};
+        /// The fifth argument's register, past `finish`'s own four.
+        const RETURN_ARG: u32 = 4;
+        let failed = |e: crate::macos::detour::DetourError| crate::hook::HookError::from(e);
+        let sret = |at| sret_thunk(at).map_err(|e| failed(e).to_string());
+        // SAFETY: the caller's contract; `sret_thunk` moves the slot to `x8`.
+        let client = unsafe { client(base, found, user_settings, sret) }?;
+        let site = base + found.finish_call;
+        let mut code = [0u8; 4];
+        if !ProcessMemory.read(site, &mut code) {
+            return Err("the finishing call is not readable".to_owned());
+        }
+        let Insn::Bl { target } = decode(u32::from_le_bytes(code), site) else {
+            return Err(format!("the finishing call is not a bl ({code:02x?})"));
+        };
+        let detour = finish_on_mac as *const () as usize;
+        let detour = place_code(&sret_callee(detour, Some(RETURN_ARG)))
+            .map_err(|e| failed(e).to_string())?;
+        // SAFETY: the function the builder's `bl` calls; the stub hands its arguments on.
+        let hook = unsafe { set.add(target as *const (), detour as *const ()) }
+            .map_err(|e| e.to_string())?;
+        let original = sret(hook.original() as usize)?;
+        let state = State {
+            // SAFETY: the relocated original, which takes its slot first through the thunk.
+            original: unsafe { std::mem::transmute::<usize, Finish>(original) },
+            client,
+            log,
+            said: AtomicBool::new(false),
+            returns: site + 4,
+        };
+        // The set is installed after this, so the detour never runs without its state.
+        STATE.set(state).map_err(|_| "already installed".to_owned())
+    }
+
+    /// The detour on the function that finishes any menu: the builder's call goes through
+    /// [`finish`], the others straight to the client's function.
+    #[cfg(target_os = "macos")]
+    unsafe extern "C" fn finish_on_mac(
+        out: *mut u8,
+        menu: *mut u64,
+        c: usize,
+        d: usize,
+        returns: usize,
+    ) -> *mut u8 {
+        match STATE.get() {
+            // SAFETY: the client's function with its own arguments.
+            Some(state) if state.returns != returns => unsafe { (state.original)(out, menu, c, d) },
+            // SAFETY: the builder's finishing call.
+            _ => unsafe { finish(out, menu, c, d) },
+        }
     }
 
     /// The finishing call's detour: the sections made submenus, then the client's own function.
@@ -498,7 +589,7 @@ mod tests {
     /// Stand-ins for the client's functions over a small `Menu`: the entries' `Vec` (three words),
     /// then a word counting submenus. An entry is eight words: its tag, then for a row its id's
     /// length and last byte, its label and the submenu's `Vec`.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_os = "macos"))]
     mod stand_ins {
         use super::super::*;
 
@@ -645,6 +736,93 @@ mod tests {
             assert_eq!(rows(&top[1]), [20]);
             assert_eq!(rows(&top[2]), [30, 31]);
             assert_eq!(top[4][1], 40);
+        }
+
+        /// The real detour on arm64, on a function that returns through `x8` and is called from
+        /// two places: only the builder's call has its menu regrouped, through the client's
+        /// functions of the arm64 shape, and every argument arrives.
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn only_the_settings_menu_is_regrouped_on_macos() {
+            use phoecord_sigs::locate::settings_menu::SettingsMenu;
+
+            #[repr(C)]
+            struct Words<const N: usize>([u64; N]);
+
+            extern "C" fn new_menu() -> Words<4> {
+                Words([0, 8, 0, 0])
+            }
+            extern "C" fn new_row(id: *const u8, len: usize, label: *mut u64) -> Words<ENTRY> {
+                let mut row = [0; ENTRY];
+                // SAFETY: an entry, and what `regroup` passes.
+                unsafe { row_new(row.as_mut_ptr(), id, len, label) };
+                Words(row)
+            }
+            /// Gives the number of entries and the arguments back.
+            #[inline(never)]
+            extern "C" fn finishes(menu: *mut u64, c: usize, d: usize) -> Words<4> {
+                // SAFETY: the test's `Menu`.
+                Words([
+                    unsafe { *menu.add(2) },
+                    unsafe { *menu.add(3) },
+                    c as u64,
+                    d as u64,
+                ])
+            }
+            /// A caller whose second instruction calls [`finishes`].
+            macro_rules! caller {
+                ($name:ident) => {
+                    #[unsafe(naked)]
+                    extern "C" fn $name(menu: *mut u64, c: usize, d: usize) -> Words<4> {
+                        core::arch::naked_asm!(
+                            "stp x29, x30, [sp, #-16]!",
+                            "bl {finishes}",
+                            "ldp x29, x30, [sp], #16",
+                            "ret",
+                            finishes = sym finishes,
+                        )
+                    }
+                };
+            }
+            caller!(builder);
+            caller!(another);
+
+            let found = SettingsMenu {
+                builder: builder as *const () as usize,
+                finish_call: builder as *const () as usize + 4,
+                menu_new: new_menu as *const () as usize,
+                submenu: submenu as *const () as usize,
+                row_new: new_row as *const () as usize,
+                grow: grow as *const () as usize,
+                entry_size: ENTRY * 8,
+                menu_size: 4 * 8,
+                separator: 4,
+                heading: 5,
+                title: 8,
+            };
+            let said = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let log: crate::hooks::guard::LogFn = {
+                let said = said.clone();
+                std::sync::Arc::new(move |line: &str| said.lock().unwrap().push(line.to_owned()))
+            };
+            let made = || menu(&[(u64::MAX, 10), (4, 0), (5, 0x700), (u64::MAX, 20)]);
+            let mut set = crate::hook::HookSet::new();
+            // SAFETY: the stand-ins above, at their own addresses.
+            unsafe { prepare(&mut set, 0, &found, "User Settings", log) }.unwrap();
+            set.install_all().unwrap();
+            let (mut ours, mut other) = (made(), made());
+            let settings = builder(ours.as_mut_ptr(), 0x11, 0x22);
+            let plain = another(other.as_mut_ptr(), 0x33, 0x44);
+            set.uninstall_all().unwrap();
+            assert_eq!(settings.0, [2, 2, 0x11, 0x22], "two submenus");
+            assert_eq!(plain.0, [4, 0, 0x33, 0x44], "another menu as it was");
+            let top = entries(ours[1], ours[2]);
+            assert_eq!(top[0][4], "User Settings".len() as u64);
+            assert_eq!(top[1][2..5], [0x700, 0x701, 0x702]);
+            assert_eq!(
+                *said.lock().unwrap(),
+                ["better_settings: the cog's menu has 2 submenus"]
+            );
         }
 
         #[test]
