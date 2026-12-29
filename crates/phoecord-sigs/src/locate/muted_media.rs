@@ -14,6 +14,9 @@
 //!
 //! The Linux build has the same three functions, with the kind in System V's second argument, the
 //! calls through the GOT and the check's last jump too. Read on 2.0.101989 to 2.0.102198.
+//!
+//! So has macOS arm64 (2.0.102170 and 2.0.102275), where the summary goes on past the empty answer
+//! with `tbz w0, #0` right behind the call. The patch makes that branch a plain `b`.
 
 use crate::{
     Found,
@@ -41,8 +44,10 @@ const NEVER: [u8; 2] = [0x30, 0xC0];
 
 /// The patch that makes a muted server's activity count like any other's.
 pub fn muted_patch(ix: &Index<'_>) -> Found<CodePatch> {
-    let Isa::X86_64 { win64 } = ix.isa else {
-        return Err("the muted activity badge is only located on x86-64".into());
+    let win64 = match ix.isa {
+        Isa::X86_64 { win64 } => win64,
+        Isa::Aarch64 => return arm64_patch(ix),
+        _ => return Err("the muted activity badge is only located on x86-64 and arm64".into()),
     };
     let tooltip = server_tooltip::render(ix)?;
     let code = |func: &Func<'_>| ix.image.read(func.start, func.size());
@@ -84,6 +89,76 @@ pub fn muted_patch(ix: &Index<'_>) -> Found<CodePatch> {
         .collect();
     let site = one("the muted server branch", &sites)?;
     CodePatch::at(ix, site, &NEVER)
+}
+
+/// [`muted_patch`] on arm64.
+fn arm64_patch(ix: &Index<'_>) -> Found<CodePatch> {
+    let words = |func: &Func<'_>| {
+        let code = ix.image.read(func.start, func.size()).unwrap_or_default();
+        code.as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&word| u32::from_le_bytes(word))
+            .collect::<Vec<_>>()
+    };
+    let mut checks = server_tooltip::render(ix)?.calls();
+    checks.sort_unstable();
+    checks.dedup();
+    checks.retain(|&callee| {
+        ix.func(callee)
+            .is_ok_and(|f| f.size() <= CHECK_MOST && arm64_mute_check(&words(&f)))
+    });
+    let check = ix.func(one("the server mute check", &checks)?)?;
+    let summary = check
+        .flat_callers()
+        .filter(|f| arm64_compares_a_stage(&words(f)))
+        .one("the server activity summary")?;
+    let code = words(&summary);
+    let sites: Vec<(usize, u32)> = summary
+        .calls_at()
+        .into_iter()
+        .filter(|&(_, callee)| callee == check.start)
+        .filter_map(|(site, _)| {
+            let next = (site - summary.start) / 4 + 1;
+            let (at, patched) = arm64_branch(code.get(next..)?)?;
+            Some((site + 4 + 4 * at, patched))
+        })
+        .collect();
+    let (site, patched) = one("the muted server branch", &sites)?;
+    CodePatch::at(ix, site, &patched.to_le_bytes())
+}
+
+/// [`is_mute_check`] on arm64: `mov w1, #1` before a call, `cbz x0` right behind it, then a `b`.
+fn arm64_mute_check(code: &[u32]) -> bool {
+    let call = |word: u32| word >> 26 == 0b10_0101;
+    code.iter()
+        .position(|&word| word == 0x5280_0021)
+        .and_then(|kind| {
+            let at = kind + code[kind..].iter().position(|&word| call(word))?;
+            let found = code.get(at + 1)? & 0xFF00_001F == 0xB400_0000;
+            Some(found && code[at + 2..].iter().any(|word| word >> 26 == 0b00_0101))
+        })
+        .unwrap_or(false)
+}
+
+/// [`compares_a_stage`] on arm64: `cmp wN, #13` soon after a `ldrh wN`.
+fn arm64_compares_a_stage(code: &[u32]) -> bool {
+    code.windows(6).any(|w| {
+        w[0] & 0xFFC0_0000 == 0x7940_0000
+            && w[1..].contains(&(0x7100_001F | u32::from(STAGE) << 10 | (w[0] & 0x1F) << 5))
+    })
+}
+
+/// The `tbz w0, #0` that skips the empty answer, at most three instructions into what follows the
+/// call, and the `b` to the same place.
+fn arm64_branch(tail: &[u32]) -> Option<(usize, u32)> {
+    let at = tail
+        .iter()
+        .take(3)
+        .position(|word| word & 0xFFF8_001F == 0x3600_0000)?;
+    let to = tail[at] >> 5 & 0x3FFF;
+    // Forward only.
+    (to & 0x2000 == 0).then_some((at, 0x1400_0000 | to))
 }
 
 /// Whether `code` is the check: a server's settings looked up and, where there are any, a jump
@@ -162,6 +237,62 @@ mod tests {
         let jump = memchr::memmem::find(&code, &SLOT_JUMP).unwrap();
         code[jump..jump + 6].fill(0x90);
         assert!(!is_mute_check(&code, false));
+    }
+
+    /// The check of macOS 2.0.102170.
+    const CHECK_ARM64: [u32; 19] = [
+        0xA9BD_57F6,
+        0xA901_4FF4,
+        0xA902_7BFD,
+        0x9100_83FD,
+        0xAA01_03F4,
+        0xAA00_03F5,
+        0x9408_7897, // bl, the time
+        0xAA00_03F3,
+        0x5298_1708,
+        0x8B08_02A0,
+        0x5280_0021, // mov w1, #1
+        0xAA14_03E2,
+        0x9403_6F2D, // bl, the settings
+        0xB400_00C0, // cbz x0
+        0xAA13_03E1,
+        0xA942_7BFD,
+        0xA941_4FF4,
+        0xA8C3_57F6,
+        0x1403_60D0, // b, the mute test
+    ];
+
+    #[test]
+    fn the_arm64_check_is_told_by_its_shape() {
+        assert!(arm64_mute_check(&CHECK_ARM64));
+        // Another kind, the lookup's answer not asked for, no jump out.
+        for (at, word) in [(10, 0x5280_0001), (13, 0xB500_00C0), (18, 0xD65F_03C0)] {
+            let mut other = CHECK_ARM64;
+            other[at] = word;
+            assert!(!arm64_mute_check(&other), "word {at}");
+        }
+        assert!(!arm64_mute_check(&[0x5280_0021]));
+    }
+
+    #[test]
+    fn an_arm64_stage_compare_reads_the_same_register() {
+        // `ldrh w8, [x0, #0xbc]; nop; cmp w8, #13`, then with another register and another type.
+        let code = |cmp| [0x7941_7808, 0xD503_201F, cmp, 0, 0, 0];
+        assert!(arm64_compares_a_stage(&code(0x7100_351F)));
+        assert!(!arm64_compares_a_stage(&code(0x7100_353F)));
+        assert!(!arm64_compares_a_stage(&code(0x7100_091F)));
+    }
+
+    #[test]
+    fn the_arm64_branch_past_the_empty_answer_is_always_taken() {
+        // `mov x22, #0; tbz w0, #0, +0x1c`, as in both builds.
+        let tail = [0xD280_0016, 0x3600_00E0, 0x5280_0017];
+        assert_eq!(arm64_branch(&tail), Some((1, 0x1400_0007)));
+        // `tbnz`, another register, a branch back, or one too far on.
+        for word in [0x3700_0100, 0x3600_0101, 0x3607_FF00] {
+            assert_eq!(arm64_branch(&[word]), None, "{word:#x}");
+        }
+        assert_eq!(arm64_branch(&[0, 0, 0, 0x3600_0100]), None);
     }
 
     #[test]
