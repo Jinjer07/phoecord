@@ -597,6 +597,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let voice = prepare_voice_join(log, &mut set, scan, base);
     let enter = prepare_ctrl_enter_send(log, &mut set, scan, base);
     let pins = prepare_pin_dms(log, &mut set, scan, base);
+    let crown = prepare_owner_crown(log, &mut set, scan, base);
     if views.is_empty()
         && settings.is_none()
         && theme.is_none()
@@ -605,6 +606,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && voice.is_none()
         && !enter
         && pins.is_none()
+        && crown.is_none()
     {
         log.log("UI hooks: none went in; the client runs untouched");
         return false;
@@ -644,6 +646,11 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                 crate::worker::watch_pins();
                 log.log(&format!(
                     "pin_dms: pinned DMs first in the DM list (forced sync: {sync}), not run on a Mac before"
+                ));
+            }
+            if let Some(rows) = crown {
+                log.log(&format!(
+                    "{CROWN}: the client's own crown in the member list ({rows} kinds of row), not run on a Mac before"
                 ));
             }
             // The plugins run in the proxy: the rows draw its MessageLogger's marks
@@ -828,6 +835,82 @@ fn prepare_pin_dms(
     }
     crate::worker::seed_pins(log);
     Some(sync.is_ok())
+}
+
+/// ForceOwnerCrown's id, also its name in `skip::NOT_RUN_ON_MAC`.
+const CROWN: &str = "force_owner_crown";
+
+/// ForceOwnerCrown, if the user switched it on (#1657): the detour that reads the open server off
+/// the server list and those that set the owner flag of the member list's row items, so the client
+/// draws its own crown. How many kinds of row they are prepared over; none of them without the
+/// others. Out until a live test (`skip::not_run_on_mac`).
+fn prepare_owner_crown(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> Option<usize> {
+    use crate::hooks::{open_server, row_phone, skip};
+    use phoecord_transport::config::{Config, Paths};
+    if ["patches", "owner_crown", "open_server"]
+        .iter()
+        .any(|part| skip::skipped(part))
+        || !Config::load(&Paths::resolve().config).is_ok_and(|cfg| cfg.is_enabled(CROWN))
+    {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{CROWN}: off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac(CROWN) {
+        return off(&why);
+    }
+    let Some(targets) = scan.structural.map(|s| &s.targets) else {
+        return off("no structural locators on this build");
+    };
+    let (open, rows) = match (&targets.open_server, &targets.layouts.row_owners) {
+        (Ok(open), Ok(rows)) => (open, rows),
+        (Err(e), _) | (_, Err(e)) => return off(e),
+    };
+    if rows.len() > row_phone::MAX {
+        return off(&format!("{} kinds of member row", rows.len()));
+    }
+    let flags = row_phone::Flags {
+        phone: None,
+        owner: Some(Box::new(owns_open_server)),
+    };
+    open_server::configure(
+        open.field,
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line)),
+    );
+    let before = set.len();
+    // SAFETY: each target is its structural locator's answer for this image, at `base`.
+    let prepared = unsafe { open_server::prepare(set, base + open.item) }.and_then(|()| {
+        // SAFETY: as above.
+        unsafe { row_phone::prepare(set, base, rows, flags) }.map_err(|e| e.to_string())
+    });
+    match prepared {
+        Ok(()) => Some(rows.len()),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e)
+        }
+    }
+}
+
+/// Whether `user` owns the server that is open. No gateway observer runs on macOS, so the proxy is
+/// asked for a server's owner the first time its members are drawn; the crown is there from the
+/// next draw.
+fn owns_open_server(user: u64) -> bool {
+    let Some(guild) = crate::hooks::open_server::current() else {
+        return false;
+    };
+    let owner = phoecord_plugins::names::shared_names().owner(guild);
+    if owner.is_none() {
+        crate::owner_fetch::want(guild);
+    }
+    owner == Some(user)
 }
 
 /// VoiceChatDoubleClick, if the user switched it on, from the structural `voice_join` target.

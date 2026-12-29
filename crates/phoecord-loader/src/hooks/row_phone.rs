@@ -1,5 +1,6 @@
 //! PlatformIndicators' phone on the avatars of the member list, in every status, and
-//! ForceOwnerCrown's crown (Discord 2.0.x, Windows): a detour on the member list's row renderers.
+//! ForceOwnerCrown's crown (Discord 2.0.x, Windows; the crown alone on macOS, #1657): a detour on
+//! the member list's row renderers.
 //!
 //! A renderer gets the row's item as its second argument, by value: a copy made for this call. One
 //! of its flags is whether the member is on a phone, which the client sets for "online" only; the
@@ -7,11 +8,15 @@
 //! sets it before the renderer runs and never clears it. Another flag is whether the member owns
 //! the server, which the client leaves out on large ones; set the same way, the row has the
 //! client's own crown with its "Server Owner" tooltip. The offsets are read from the renderers'
-//! code (`phoecord_sigs::locate::rows::row_phones`).
-#![cfg_attr(not(all(windows, target_arch = "x86_64")), allow(dead_code))]
+//! code (`phoecord_sigs::locate::rows::row_phones`; on macOS arm64 `row_owners`, where the return
+//! slot is in `x8` and the item in `x0`).
+#![cfg_attr(
+    not(any(all(windows, target_arch = "x86_64"), target_os = "macos")),
+    allow(dead_code)
+)]
 
 use phoecord_plugins::platform_indicators::{Indicator, Platform, Status};
-use phoecord_sigs::locate::rows::RowPhone;
+use phoecord_sigs::locate::rows::{RowOwner, RowPhone};
 
 /// Whether something is so of a user; asked on the UI thread, for every row.
 pub type Know = Box<dyn Fn(u64) -> bool + Send + Sync>;
@@ -23,6 +28,37 @@ pub struct Flags {
     pub phone: Option<Know>,
     /// The user owns the server whose list is shown.
     pub owner: Option<Know>,
+}
+
+/// One renderer (an RVA) and where its item keeps what the detour reads and sets.
+#[derive(Clone, Copy, Debug)]
+pub struct Row {
+    func: usize,
+    user: usize,
+    mobile: Option<usize>,
+    owner: Option<usize>,
+}
+
+impl From<RowPhone> for Row {
+    fn from(row: RowPhone) -> Row {
+        Row {
+            func: row.func,
+            user: row.user,
+            mobile: Some(row.mobile),
+            owner: row.owner,
+        }
+    }
+}
+
+impl From<RowOwner> for Row {
+    fn from(row: RowOwner) -> Row {
+        Row {
+            func: row.func,
+            user: row.user,
+            mobile: None,
+            owner: Some(row.owner),
+        }
+    }
 }
 
 /// Whether `platforms` are a phone's, as Vencord's `colorMobileIndicator` has it: on a phone,
@@ -37,14 +73,14 @@ pub fn on_phone(platforms: &[Indicator]) -> bool {
 ///
 /// # Safety
 /// `item` must be a row item of the build `at` was read from, writable and not shared.
-unsafe fn mark(item: *mut u8, at: &RowPhone, flags: &Flags) {
+unsafe fn mark(item: *mut u8, at: &Row, flags: &Flags) {
     if item.is_null() {
         return;
     }
     // SAFETY: what the caller promises; the offsets are fields the renderer itself reads.
     unsafe {
         let user = item.add(at.user).cast::<u64>().read_unaligned();
-        for (know, flag) in [(&flags.phone, Some(at.mobile)), (&flags.owner, at.owner)] {
+        for (know, flag) in [(&flags.phone, at.mobile), (&flags.owner, at.owner)] {
             if let (Some(know), Some(flag)) = (know, flag)
                 && know(user)
             {
@@ -54,18 +90,18 @@ unsafe fn mark(item: *mut u8, at: &RowPhone, flags: &Flags) {
     }
 }
 
-#[cfg(all(windows, target_arch = "x86_64"))]
-pub use install::prepare;
+#[cfg(any(all(windows, target_arch = "x86_64"), target_os = "macos"))]
+pub use install::{MAX, prepare};
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(all(windows, target_arch = "x86_64"), target_os = "macos"))]
 mod install {
-    use super::{Flags, RowPhone, mark};
+    use super::{Flags, Row, mark};
     use crate::hook::{HookError, HookSet};
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    /// Four registers and eight stack words, more than a renderer takes; the spare ones are the
-    /// caller's own stack, passed on unread.
+    /// The return slot, the item and ten words more than a renderer takes; the spare ones on the
+    /// stack are the caller's own, passed on unread.
     type RowFn = unsafe extern "C-unwind" fn(
         usize,
         usize,
@@ -81,20 +117,41 @@ mod install {
         usize,
     ) -> usize;
 
-    /// The most renderers hooked (Stable 2.0.101989 has three).
-    const MAX: usize = 4;
+    /// The most renderers hooked (Stable 2.0.101989 has three, macOS four).
+    pub const MAX: usize = 4;
     static ORIGINALS: [AtomicUsize; MAX] = [const { AtomicUsize::new(0) }; MAX];
-    static AT: [OnceLock<RowPhone>; MAX] = [const { OnceLock::new() }; MAX];
+    static AT: [OnceLock<Row>; MAX] = [const { OnceLock::new() }; MAX];
     static FLAGS: OnceLock<Flags> = OnceLock::new();
+
+    /// What the client calls for `detour` and what the detour calls for the original: arm64
+    /// passes the return slot in `x8`, so stubs move it to the first argument and back.
+    #[cfg(target_os = "macos")]
+    fn shaped(detour: RowFn) -> Result<*const (), HookError> {
+        Ok(crate::macos::call::sret_entry(detour as *const () as usize)? as *const ())
+    }
+    #[cfg(target_os = "macos")]
+    fn original(trampoline: usize) -> Result<usize, HookError> {
+        Ok(crate::macos::call::sret_thunk(trampoline)?)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn shaped(detour: RowFn) -> Result<*const (), HookError> {
+        Ok(detour as *const ())
+    }
+    #[cfg(not(target_os = "macos"))]
+    fn original(trampoline: usize) -> Result<usize, HookError> {
+        Ok(trampoline)
+    }
 
     /// Prepares the detours over `rows` in the image at `base`; the caller installs the set.
     ///
     /// # Safety
-    /// `rows` must be [`phoecord_sigs::locate::rows::row_phones`]'s answer for that image.
+    /// `rows` must be [`phoecord_sigs::locate::rows::row_phones`]'s or
+    /// [`phoecord_sigs::locate::rows::row_owners`]'s answer for that image.
     pub unsafe fn prepare(
         set: &mut HookSet,
         base: usize,
-        rows: &[RowPhone],
+        rows: &[impl Copy + Into<Row>],
         flags: Flags,
     ) -> Result<(), HookError> {
         if FLAGS.set(flags).is_err() {
@@ -102,11 +159,12 @@ mod install {
         }
         let detours: [RowFn; MAX] = [detour::<0>, detour::<1>, detour::<2>, detour::<3>];
         for (i, row) in rows.iter().take(MAX).enumerate() {
-            let _ = AT[i].set(*row);
+            let row: Row = (*row).into();
+            let _ = AT[i].set(row);
             let target = base + row.func;
             // SAFETY: what the caller promises; the detour has the target's ABI.
-            let hook = unsafe { set.add(target as *const (), detours[i] as *const ()) }?;
-            ORIGINALS[i].store(hook.original() as usize, Ordering::Release);
+            let hook = unsafe { set.add(target as *const (), shaped(detours[i])?) }?;
+            ORIGINALS[i].store(original(hook.original() as usize)?, Ordering::Release);
         }
         Ok(())
     }
@@ -145,12 +203,12 @@ mod tests {
 
     #[test]
     fn a_flag_is_set_for_who_has_it_and_never_cleared() {
-        let at = RowPhone {
+        let at = Row::from(RowPhone {
             func: 0,
             user: 8,
             mobile: 0x12,
             owner: Some(0x14),
-        };
+        });
         let is = |yes: bool| -> Option<Know> {
             Some(Box::new(move |user| {
                 assert_eq!(user, 9);
@@ -192,5 +250,62 @@ mod tests {
         ]));
         assert!(!on_phone(&[on(Platform::Desktop, Status::Online), phone]));
         assert!(!on_phone(&[on(Platform::Web, Status::Online)]));
+    }
+
+    /// What a renderer builds, returned through `x8`.
+    #[cfg(target_os = "macos")]
+    #[derive(Debug, PartialEq, Eq)]
+    #[repr(C)]
+    struct Built {
+        owner: u8,
+        user: u64,
+        rest: [usize; 3],
+    }
+
+    /// A row renderer in its arm64 shape: the item's copy in `x0`, the slot in `x8`.
+    #[cfg(target_os = "macos")]
+    #[inline(never)]
+    extern "C-unwind" fn renderer(item: *mut u8, a: usize, b: usize, c: usize) -> Built {
+        use std::hint::black_box;
+        let item = black_box(item);
+        // SAFETY: the test's own item.
+        let (owner, user) = unsafe { (item.add(0x14).read(), item.add(8).cast::<u64>().read()) };
+        Built {
+            owner,
+            user,
+            rest: black_box([a, b, c]),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_macos_renderer_gets_the_owners_flag_and_its_own_arguments() {
+        let row = RowOwner {
+            func: renderer as extern "C-unwind" fn(_, _, _, _) -> _ as usize,
+            user: 8,
+            owner: 0x14,
+        };
+        let flags = Flags {
+            phone: None,
+            owner: Some(Box::new(|user| user == 9)),
+        };
+        let mut set = crate::hook::HookSet::new();
+        // SAFETY: the stand-in above has a renderer's shape.
+        set.install_new(|set| unsafe { prepare(set, 0, &[row], flags) })
+            .unwrap();
+        // Called through a pointer the optimizer does not follow, as the client's code would.
+        let renderer = std::hint::black_box(
+            renderer as extern "C-unwind" fn(*mut u8, usize, usize, usize) -> Built,
+        );
+        for (user, was, owner) in [(9u64, 0, 1), (7, 0, 0), (7, 1, 1)] {
+            let mut item = [0u64; 3];
+            item[1] = user;
+            let item = item.as_mut_ptr().cast::<u8>();
+            // SAFETY: inside the item.
+            unsafe { item.add(0x14).write(was) };
+            let built = renderer(item, 0x51, 0x52, 0x53);
+            let rest = [0x51, 0x52, 0x53];
+            assert_eq!(built, Built { owner, user, rest });
+        }
     }
 }

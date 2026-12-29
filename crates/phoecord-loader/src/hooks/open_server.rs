@@ -184,10 +184,16 @@ pub fn current() -> Option<u64> {
     TRACKER.current()
 }
 
-#[cfg(all(feature = "dll", windows, target_arch = "x86_64"))]
+#[cfg(all(
+    feature = "dll",
+    any(all(windows, target_arch = "x86_64"), target_os = "macos")
+))]
 pub use install::prepare;
 
-#[cfg(all(feature = "dll", windows, target_arch = "x86_64"))]
+#[cfg(all(
+    feature = "dll",
+    any(all(windows, target_arch = "x86_64"), target_os = "macos")
+))]
 mod install {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -219,7 +225,7 @@ mod install {
     ) -> usize {
         // A panic here must not unwind through the client's frame.
         let _ = std::panic::catch_unwind(|| {
-            super::note(&crate::hooks::detour::ProcessMemory, rail);
+            super::note(&crate::hooks::ProcessMemory, rail);
         });
         // SAFETY: `prepare` stored the trampoline before the detour could be installed; it has
         // the target's signature.
@@ -235,12 +241,21 @@ mod install {
     /// `entry` is the server list's entry function in this process
     /// (`phoecord_sigs::targets::OpenServer::item`), and nothing else detours it.
     pub unsafe fn prepare(set: &mut crate::hook::HookSet, entry: usize) -> Result<(), String> {
+        let detour = entry_detour as *const () as usize;
+        #[cfg(target_os = "macos")]
+        let shape = |e| crate::hook::HookError::from(e).to_string();
+        // arm64 passes the return slot in `x8`: stubs move it to the first argument and back.
+        #[cfg(target_os = "macos")]
+        let detour = crate::macos::call::sret_entry(detour).map_err(shape)?;
         // SAFETY: forwarded from the caller's contract; the detour has the target's signature
         // and calls the original with the same arguments.
-        let hook = unsafe { set.add(entry as *const (), entry_detour as *const ()) }
+        let hook = unsafe { set.add(entry as *const (), detour as *const ()) }
             .map_err(|e| e.to_string())?;
+        let original = hook.original() as usize;
+        #[cfg(target_os = "macos")]
+        let original = crate::macos::call::sret_thunk(original).map_err(shape)?;
         // Stored before the set is installed, so the detour never runs without it.
-        ENTRY.store(hook.original() as usize, Ordering::Release);
+        ENTRY.store(original, Ordering::Release);
         super::watched();
         Ok(())
     }

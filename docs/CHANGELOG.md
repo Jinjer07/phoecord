@@ -12,6 +12,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - macOS: the pictures PhoeCord draws itself in the plugins' windows and in messages (FakeNitro's emoji and stickers) can be tried with `PHOECORD_MAC_TRY=pictures` (#1657). Without the variable a link, a glyph or nothing stands in their place on a Mac, as before. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 - macOS: PinDMs' order of the DM list, pinned DMs first, can be tried with `PHOECORD_MAC_TRY=pin_dms` (#1657). Without the variable it stays off on a Mac, as before. The DMs' menu does not offer "Pin DMs": the pins are the ones in the store or in the `pinned` setting. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 - macOS: with `PHOECORD_MAC_TRY=pin_dms` PinDMs draws its categories' headers too, or the pin on a row when they are switched off (#1657). An open category's header is a label over its first DM, as on Linux. The DM row's render is now found on arm64, in the files of Stable 2.0.102170 and Canary 2.0.102275. Not tried live.
+- macOS: ForceOwnerCrown can be tried with `PHOECORD_MAC_TRY=force_owner_crown`: Discord's own crown, with its "Server Owner" tooltip, on the owner's row in the member list of large servers too (#1657). Without the variable it stays off on a Mac, as before. PhoeCord asks who owns a server when its members are first drawn, so the crown may come a moment later. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 
 ### Fixed
 
