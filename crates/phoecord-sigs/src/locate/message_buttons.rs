@@ -16,6 +16,10 @@
 //! argument, flip it, `and` another flag of the same argument" and packs flags at bits 8, 16, 24
 //! and 32. One match on Stable 2.0.101989 and, with System V's first argument register, on Linux
 //! x86-64 from 2.0.101989 to 2.0.102198.
+//!
+//! macOS arm64 (2.0.102170 and 2.0.102275) has the same function with the same offsets: two loads
+//! and `bic wF, wMARK, wOPEN`, which the patch makes `mvn wF, wOPEN`. The other flags are picked
+//! as constants there, and the last instruction before the frame goes puts bit 0 of `wF` in.
 
 use crate::{
     Found,
@@ -33,8 +37,11 @@ const PACKED_AT: [u8; 4] = [8, 16, 24, 32];
 
 /// The patch that shows every button of a message's hover bar without Shift.
 pub fn expanded_patch(ix: &Index<'_>) -> Found<CodePatch> {
+    if ix.isa == Isa::Aarch64 {
+        return arm64_patch(ix);
+    }
     if !matches!(ix.isa, Isa::X86_64 { .. }) {
-        return Err("the hover bar's extra buttons are only located on x86-64".into());
+        return Err("the hover bar's extra buttons are only located on x86-64 and arm64".into());
     }
     let state = ix.isa.arg(0).ok_or("no first argument register")?;
     let sites: Vec<usize> = ix
@@ -58,6 +65,62 @@ pub fn expanded_patch(ix: &Index<'_>) -> Found<CodePatch> {
         .read(site, 4)
         .ok_or_else(|| format!("{site:#x} is unmapped"))?;
     CodePatch::at(ix, site, &skipped(code))
+}
+
+/// [`expanded_patch`] on arm64.
+fn arm64_patch(ix: &Index<'_>) -> Found<CodePatch> {
+    let sites: Vec<(usize, u32)> = ix
+        .heads(HEAD, |head| {
+            head.iter().any(|step| {
+                matches!(
+                    step.op,
+                    Op::Load {
+                        base: 0,
+                        size: 1,
+                        ..
+                    }
+                )
+            })
+        })
+        .iter()
+        .filter(|func| func.size() <= MOST)
+        .filter_map(|func| {
+            let code = ix.image.read(func.start, func.size())?;
+            let words: Vec<u32> = code
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|&word| u32::from_le_bytes(word))
+                .collect();
+            let (at, patched) = arm64_shift_mark(&words)?;
+            Some((func.start + 4 * at, patched))
+        })
+        .collect();
+    let (site, patched) = one("the hover bar's flags", &sites)?;
+    CodePatch::at(ix, site, &patched.to_le_bytes())
+}
+
+/// Where `code` has the `bic` of `ldrb wM, [x0, #mark]; ldrb wO, [x0, #open]; bic wF, wM, wO`, and
+/// the `mvn wF, wO` for it. Only when `wF` ends as bit 0 of a result whose other flags are packed
+/// at bits 8, 16, 24 and 32.
+fn arm64_shift_mark(code: &[u32]) -> Option<(usize, u32)> {
+    let packs = [0x5280_2000, 0x52A0_0020, 0x52A0_2000]
+        .iter()
+        // `mov wN, #0x100`, `#0x10000` and `#0x1000000`.
+        .all(|&flag| code.iter().any(|word| word & !0x1F == flag))
+        // `orr xD, xN, xM, lsl #32`.
+        && code.iter().any(|word| word & 0xFFE0_FC00 == 0xAA00_8000);
+    // The register a `ldrb wN, [x0, #at]` fills.
+    let loads = |word: u32| (word & 0xFFC0_03E0 == 0x3940_0000).then_some(word & 0x1F);
+    code.windows(3).take(HEAD).enumerate().find_map(|(n, w)| {
+        let (mark, open) = (loads(w[0])?, loads(w[1])?);
+        let flag = w[2] & 0x1F;
+        let bic = 0x0A20_0000 | open << 16 | mark << 5 | flag;
+        // `bfxil x0, xF, #0, #1`.
+        let bit0 = 0xB340_0000 | flag << 5;
+        (packs && mark != open && w[2] == bic && code.contains(&bit0))
+            .then_some((n + 2, 0x2A20_03E0 | open << 16 | flag))
+    })
 }
 
 /// The `and` at the start of `code` as a `nop` of its length: four bytes with a REX prefix, three
@@ -164,6 +227,42 @@ mod tests {
         // The other system's register holds something else there.
         assert_eq!(shift_mark(&code, RCX), None);
         assert_eq!(shift_mark(&bytes(FLAGS), RDI), None);
+    }
+
+    /// macOS 2.0.102170's function up to where its frame goes. 2.0.102275's differs in the calls
+    /// and one offset.
+    #[rustfmt::skip]
+    const FLAGS_ARM64: [u32; 40] = [
+        0xA9BC5FF8, 0xA90157F6, 0xA9024FF4, 0xA9037BFD, 0x9100C3FD, 0xAA0203F3, 0xAA0103F4, 0x39410408,
+        0x3940F009, 0x0A290118, 0x528CFF08, 0x8B080040, 0x954E1753, 0xAA0003F5, 0xF940F696, 0xAA1303E0,
+        0xAA1603E1, 0x953FEFC2, 0xAA0003F7, 0xAA1303E0, 0xAA1603E1, 0x953FE67A, 0xAA0003F6, 0xAA1303E0,
+        0xAA1403E1, 0x9542DE36, 0x12001C08, 0x52A02009, 0xF10002DF, 0x9A8903E9, 0xAA088128, 0x710002FF,
+        0x52A00029, 0x9A9F1129, 0x710002BF, 0x5280200A, 0x9A9F114A, 0xAA0A0129, 0xAA090100, 0xB3400300,
+    ];
+
+    #[test]
+    fn arm64_drops_the_mark_from_its_bic() {
+        // `bic w24, w8, w9` becomes `mvn w24, w9`.
+        assert_eq!(arm64_shift_mark(&FLAGS_ARM64), Some((9, 0x2A29_03F8)));
+        // The mark read through another register, the flag of another register put in, no flag at
+        // bit 32, or an `and` of the two loads.
+        for (at, word) in [
+            (7, 0x3941_0428),
+            (39, 0xB340_02E0),
+            (30, 0xAA08_0128),
+            (9, 0x0A09_0118),
+        ] {
+            let mut other = FLAGS_ARM64;
+            other[at] = word;
+            assert_eq!(arm64_shift_mark(&other), None, "word {at}");
+        }
+        use crate::index::test_image::{BASE, arm64_functions};
+        let mut words = FLAGS_ARM64.to_vec();
+        words.push(0xD65F_03C0); // ret
+        let patch = arm64_functions(&words, &[0], expanded_patch).unwrap();
+        assert_eq!((patch.site, patch.len), (BASE + 36, 4));
+        assert_eq!(patch.shipped[..4], 0x0A29_0118_u32.to_le_bytes());
+        assert_eq!(patch.patched[..4], 0x2A29_03F8_u32.to_le_bytes());
     }
 
     #[test]

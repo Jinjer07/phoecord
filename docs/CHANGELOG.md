@@ -10,6 +10,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - macOS: BetterSettings' `organizeMenu` can be tried with `PHOECORD_MAC_TRY=settings_menu`: the right-click menu of the settings cog gets a submenu per section (#1657). Without the variable the menu stays as Discord made it. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 - macOS: MentionAvatars can be tried with `PHOECORD_MAC_TRY=mention_avatars`: a user's avatar before their @mention in messages, square as on Windows (#1657). Without the variable mentions stay as Discord draws them on a Mac. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 - macOS: NoOnboardingDelay can be tried with `PHOECORD_MAC_TRY=onboarding_delay`: the two 3 second waits on a server's onboarding page are gone (#1657). Without the variable the page waits as before. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
+- macOS: ShowAllMessageButtons can be tried with `PHOECORD_MAC_TRY=message_buttons`: a message's hover bar shows the buttons you get with Shift held (#1657). Without the variable they need Shift, as before. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 
 ## [1.6.23] - 2026-12-30
 
