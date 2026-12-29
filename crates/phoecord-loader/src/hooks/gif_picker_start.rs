@@ -42,10 +42,10 @@ pub unsafe fn wants_favorites(out: *const u8, mode: usize, favorites: u8) -> boo
     unsafe { out.add(mode).read() == 0 }
 }
 
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 pub use install::prepare;
 
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 mod install {
     use crate::hook::{HookError, HookSet};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -119,8 +119,16 @@ mod install {
         FAVORITES.store(usize::from(favorites), Ordering::Relaxed);
         // SAFETY: forwarded from the caller's contract; `new_picker` takes and passes on every
         // argument word.
-        let hook = unsafe { set.add(target as *const (), new_picker as NewFn as *const ()) }?;
-        ORIGINAL.store(hook.original() as usize, Ordering::Release);
+        let detour = new_picker as NewFn as *const () as usize;
+        // arm64 returns the picker through `x8`: the detour is entered, and the original called,
+        // the way it is written, the return slot first.
+        #[cfg(target_os = "macos")]
+        let detour = crate::macos::call::sret_entry(detour).map_err(HookError::from)?;
+        let hook = unsafe { set.add(target as *const (), detour as *const ()) }?;
+        let original = hook.original() as usize;
+        #[cfg(target_os = "macos")]
+        let original = crate::macos::call::sret_thunk(original).map_err(HookError::from)?;
+        ORIGINAL.store(original, Ordering::Release);
         Ok(())
     }
 }
@@ -128,6 +136,49 @@ mod install {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A `GifPicker::new` as arm64 has it: four arguments, the picker through `x8`.
+    #[cfg(target_os = "macos")]
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Picker {
+        given: [usize; 4],
+        bytes: [u8; 64],
+    }
+
+    #[cfg(target_os = "macos")]
+    #[inline(never)]
+    extern "C-unwind" fn new_picker(a: usize, b: usize, c: usize, mode: usize) -> Picker {
+        let mut bytes = [7; 64];
+        bytes[0] = std::hint::black_box(mode) as u8;
+        Picker {
+            given: [a, b, c, mode],
+            bytes,
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_macos_picker_opens_on_the_favourites() {
+        type New = extern "C-unwind" fn(usize, usize, usize, usize) -> Picker;
+        let mut set = crate::hook::HookSet::new();
+        let at = std::mem::offset_of!(Picker, bytes);
+        // SAFETY: the stand-in above has the constructor's arm64 shape.
+        let hooked =
+            set.install_new(|set| unsafe { prepare(set, new_picker as New as usize, at, 4) });
+        hooked.unwrap();
+        // Called through a pointer the optimizer does not follow, as the client's code would.
+        let new = std::hint::black_box(new_picker as New);
+        let picker = new(11, 12, 13, 0);
+        assert_eq!(picker.given, [11, 12, 13, 0]);
+        assert_eq!(picker.bytes[0], 4, "the front page becomes the favourites");
+        assert_eq!(picker.bytes[1..], [7; 63]);
+        assert_eq!(
+            new(11, 12, 13, 2).bytes[0],
+            2,
+            "a mode the client chose stays"
+        );
+    }
 
     #[test]
     fn only_a_picker_still_on_the_front_page_is_set() {

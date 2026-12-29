@@ -603,6 +603,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let badges = prepare_voice_badges(log, &mut set, scan, base);
     let rows = views.contains(&crate::hooks::found::View::MessageRow.signature());
     let colours = prepare_name_colours(log, &mut set, scan, base, rows);
+    let gifs = prepare_gif_picker(log, &mut set, scan, base);
     if views.is_empty()
         && settings.is_none()
         && theme.is_none()
@@ -614,6 +615,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && crown.is_none()
         && !badges
         && colours.is_none()
+        && !gifs
     {
         log.log("UI hooks: none went in; the client runs untouched");
         return false;
@@ -664,6 +666,12 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                 crate::hooks::header_nodes::set_on();
                 log.log(&format!(
                     "{IRC}: names coloured in the message headers ({authors}), not run on a Mac before"
+                ));
+            }
+            if gifs {
+                log.log(&format!(
+                    "{}: the GIF picker opens on the favourites, not run on a Mac before",
+                    crate::hooks::gif_picker_start::ID
                 ));
             }
             if badges {
@@ -1068,6 +1076,50 @@ fn prepare_voice_badges(
             std::sync::Arc::new(|line: &str| Logger::from_env().log(line)),
         )
     };
+    match prepared {
+        Ok(()) => true,
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e.to_string())
+        }
+    }
+}
+
+/// BetterGifPicker, if the user switched it on (#1657): the detour that opens the GIF picker on the
+/// favourites. Whether it is prepared. Out until a live test (`skip::not_run_on_mac`).
+fn prepare_gif_picker(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> bool {
+    use crate::hooks::{gif_picker_start, skip};
+    use phoecord_transport::config::{Config, Paths};
+    /// Its name in `PHOECORD_SKIP` and `skip::NOT_RUN_ON_MAC`.
+    const PART: &str = "gif_picker_start";
+    let id = gif_picker_start::ID;
+    if ["patches", PART].iter().any(|part| skip::skipped(part))
+        || !Config::load(&Paths::resolve().config).is_ok_and(|cfg| cfg.is_enabled(id))
+    {
+        return false;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{id}: off ({why})"));
+        false
+    };
+    if let Some(why) = skip::not_run_on_mac(PART) {
+        return off(&why);
+    }
+    let found = match scan.structural.map(|s| &s.targets.layouts.gif_picker_start) {
+        Some(Ok(found)) => found,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural locators on this build"),
+    };
+    let before = set.len();
+    // SAFETY: the target is its structural locator's answer for this image, at `base`, and the
+    // mode byte comes from the picker's own render.
+    let prepared =
+        unsafe { gif_picker_start::prepare(set, base + found.new, found.mode, found.favorites) };
     match prepared {
         Ok(()) => true,
         Err(e) => {
