@@ -681,7 +681,8 @@ fn color_producers(ix: &Index<'_>, header: &MessageHeader, arg: usize) -> Vec<us
 
 /// Whether `producer` reads the tag at the start of what its argument `arg` points to, arm64
 /// stepping past it to the color with the same load. The third argument was no pointer to a color
-/// for long, so there the color's own address must be taken too.
+/// for long, so there the color's own address must be taken too; on arm64 always, where a producer
+/// of Stable 2.0.102170 that is handed a text reads that one's tag the same way.
 fn reads_color_tag(ix: &Index<'_>, producer: usize, arg: usize) -> bool {
     const REACH: usize = 0x100;
     let Some(color) = ix.isa.arg(arg) else {
@@ -692,7 +693,7 @@ fn reads_color_tag(ix: &Index<'_>, producer: usize, arg: usize) -> bool {
     };
     let flat = func.flat_steps();
     let mut tagged = false;
-    let mut stepped = arg == 3;
+    let mut stepped = arg == 3 && ix.isa != crate::index::Isa::Aarch64;
     flow::follow(
         ix.isa,
         &flat[..flat.len().min(REACH)],
@@ -1438,6 +1439,18 @@ mod tests {
     use crate::image::{Image, Segment};
     use crate::index::Isa;
     use crate::index::test_image::{BASE, arm64_functions, image};
+
+    /// A producer of macOS 2.0.102170 takes the color, another a text whose tag is a byte.
+    #[test]
+    fn arm64_tells_a_name_color_from_a_text() {
+        let reads = |tag: u32| {
+            // mov x25, x3; <tag>; ret
+            let words = [0xAA03_03F9, tag, 0xD65F_03C0];
+            arm64_functions(&words, &[0], |ix| reads_color_tag(ix, BASE, 3))
+        };
+        assert!(reads(0xB840_4728)); // ldr w8, [x25], #4
+        assert!(!reads(0x3940_0328)); // ldrb w8, [x25]
+    }
 
     /// How macOS 2.0.102263 styles a name, with fewer steps in between.
     #[test]
