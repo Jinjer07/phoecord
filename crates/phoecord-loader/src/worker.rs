@@ -912,6 +912,7 @@ pub fn prepare_macos_views(
     call_timer_surface(&mut hooks, scan, base, log);
     radial_status_surface(&mut hooks, Some(&mut *set), scan, base, log);
     quest_card_surface(&mut hooks, scan, base, log);
+    media_buttons_surface(&mut hooks, scan, base, log);
     // PinDMs' pin or categories' headers, with the order `macos::entry` prepares (#1657). Only
     // where the row's render is found: registered without it, a collapsed category would send
     // its DMs to the end of the list with no header to open it by.
@@ -2119,9 +2120,15 @@ pub fn media_buttons_surface(
     let kinds = [Kind::Voice, Kind::Video]
         .into_iter()
         .filter(|k| config.is_enabled(k.plugin()))
+        // PictureInPicture's window is not there on macOS (`video_window`).
+        .filter(|k| cfg!(not(target_os = "macos")) || *k == Kind::Voice)
         .collect::<Vec<_>>();
     if kinds.is_empty() {
         return;
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(why) = crate::hooks::skip::not_run_on_mac("voice_download") {
+        return log.log(&format!("media buttons: off ({why})"));
     }
     let found = (|| {
         let builders = scan.element_builders().map_err(|e| e.to_string())?;
