@@ -51,15 +51,16 @@ impl Options {
     /// The options in `host`'s settings: a switch not set keeps its default; the lightness is
     /// clamped to its slider.
     pub fn read(host: &dyn Host) -> Options {
-        let flag = |key: &str, default: bool| {
-            host.setting(key)
-                .and_then(|v| v.as_bool())
-                .unwrap_or(default)
-        };
+        Options::of(|key| host.setting(key))
+    }
+
+    /// [`Options::read`] of the settings `setting` gives by key.
+    pub fn of(setting: impl Fn(&str) -> Option<Val>) -> Options {
+        let flag =
+            |key: &str, default: bool| setting(key).and_then(|v| v.as_bool()).unwrap_or(default);
         let d = Options::default();
         Options {
-            lightness: host
-                .setting("lightness")
+            lightness: setting("lightness")
                 .and_then(|v| match v {
                     Val::Float(f) => Some(f),
                     other => other.as_i64().map(|n| n as f64),
@@ -193,6 +194,11 @@ impl Shared {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .unwrap_or_default()
+    }
+
+    /// The settings as they are at start, for a loader whose plugins run in the proxy (macOS).
+    pub fn start_with(&self, options: Options) {
+        self.set(options);
     }
 
     fn set(&self, options: Options) {

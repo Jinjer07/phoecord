@@ -601,6 +601,8 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let pins = prepare_pin_dms(log, &mut set, scan, base);
     let crown = prepare_owner_crown(log, &mut set, scan, base);
     let badges = prepare_voice_badges(log, &mut set, scan, base);
+    let rows = views.contains(&crate::hooks::found::View::MessageRow.signature());
+    let colours = prepare_name_colours(log, &mut set, scan, base, rows);
     if views.is_empty()
         && settings.is_none()
         && theme.is_none()
@@ -611,6 +613,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && pins.is_none()
         && crown.is_none()
         && !badges
+        && colours.is_none()
     {
         log.log("UI hooks: none went in; the client runs untouched");
         return false;
@@ -655,6 +658,12 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
             if let Some(rows) = crown {
                 log.log(&format!(
                     "{CROWN}: the client's own crown in the member list ({rows} kinds of row), not run on a Mac before"
+                ));
+            }
+            if let Some(authors) = colours {
+                crate::hooks::header_nodes::set_on();
+                log.log(&format!(
+                    "{IRC}: names coloured in the message headers ({authors}), not run on a Mac before"
                 ));
             }
             if badges {
@@ -863,6 +872,122 @@ fn prepare_pin_dms(
     }
     crate::worker::seed_pins(log);
     Some(sync.is_ok())
+}
+
+/// IrcColors' id, also its name in `skip::NOT_RUN_ON_MAC`.
+const IRC: &str = "irc_colors";
+
+/// Prepares the hooks that give the author's name in a message's header IrcColors' colour, when
+/// the plugin is on at start: the message body's builder says which message is built
+/// (`hooks::body_tint`), the name producers take the colour (`hooks::header_nodes`). `rows`: the
+/// message rows' render is wrapped, which reads the authors. Where those are read, when prepared.
+fn prepare_name_colours(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+    rows: bool,
+) -> Option<String> {
+    use crate::hooks::{body_tint, header_nodes, open_server, row_ui, skip};
+    use phoecord_plugins::irc_colors::{Options, shared_options};
+    use phoecord_transport::config::{Config, Paths};
+    if ["patches", "header_nodes", "body_tint"]
+        .iter()
+        .any(|part| skip::skipped(part))
+    {
+        return None;
+    }
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if !config.is_enabled(IRC) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{IRC}: off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac(IRC) {
+        return off(&why);
+    }
+    if !rows || !crate::hooks::message_row::rows_known() {
+        return off("the message rows are not hooked");
+    }
+    let Some(targets) = scan.structural.map(|s| &s.targets) else {
+        return off("no structural locators on this build");
+    };
+    let layouts = &targets.layouts;
+    let (nodes, body) = match (&layouts.header_nodes, &layouts.body_colors) {
+        (Ok(nodes), Ok(body)) => (nodes, body),
+        (Err(e), _) | (_, Err(e)) => return off(e),
+    };
+    if nodes.name_color.is_empty() {
+        return off("no name producer takes a colour");
+    }
+    let authors = match crate::worker::header_authors(layouts) {
+        Ok(authors) => authors,
+        Err(e) => return off(&e),
+    };
+    // The plugin runs in the proxy: its settings are read here, once.
+    let table = config.plugins.get(IRC);
+    let options = Options::of(|key| {
+        let value = serde_json::to_value(table?.get(key)?).ok()?;
+        Some(phoecord_core::Val::from_json(value))
+    });
+    shared_options().start_with(options);
+    let plugins = row_ui::Plugins {
+        voice: false,
+        latency: false,
+        role_colors: false,
+        irc_colors: true,
+        edit_users: false,
+        staff_tags: false,
+    };
+    let decorate: header_nodes::Decorate = Box::new(move |message| {
+        // A message of a server's history names no server, as a DM's does, and nobody tells this
+        // process whose channel it is: the server list says whether the DMs are open.
+        if options.only_in_dms && open_server::at_home() != Some(true) {
+            return header_nodes::Decor::default();
+        }
+        let color = row_ui::RowSource::header_color(&plugins, message);
+        header_nodes::Decor {
+            tint: color.tint,
+            keep_client_color: color.keep_client_color,
+            pieces: Vec::new(),
+            author: color.author,
+        }
+    });
+    let found = header_nodes::Found {
+        producers: nodes.name_color.iter().map(|at| base + at).collect(),
+        color_arg: nodes.name_color_arg,
+    };
+    let layout = body_tint::Layout {
+        message_id: body.message_id,
+        row_colors: body.row_colors,
+    };
+    let say: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    let before = set.len();
+    let prepare = || -> Result<(), String> {
+        // ForceOwnerCrown may read the server list already.
+        if options.only_in_dms && !open_server::reading() {
+            let open = targets.open_server.as_ref().map_err(Clone::clone)?;
+            open_server::configure(open.field, say.clone());
+            // SAFETY: the structural locator's answer for this image, at `base`.
+            unsafe { open_server::prepare(set, base + open.item) }?;
+        }
+        // SAFETY: as above, with the layout decoded from that builder.
+        unsafe { body_tint::prepare(set, base + body.build, layout, None) }
+            .map_err(|e| e.to_string())?;
+        // SAFETY: as above, for the name producers.
+        unsafe { header_nodes::prepare(set, &found, decorate, say) }.map_err(|e| e.to_string())?;
+        Ok(())
+    };
+    match prepare() {
+        Ok(()) => Some(authors),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e)
+        }
+    }
 }
 
 /// UserVoiceShow's id, also its name in `skip::NOT_RUN_ON_MAC`.

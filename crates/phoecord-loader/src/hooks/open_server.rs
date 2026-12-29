@@ -96,6 +96,12 @@ impl Tracker {
         })
     }
 
+    /// [`at_home`].
+    pub fn at_home(&self) -> Option<bool> {
+        let known = self.seen.load(Ordering::Acquire) && !self.unreadable.load(Ordering::Acquire);
+        known.then(|| self.current().is_none())
+    }
+
     /// The server that is open; `None` when none is, or it is not known.
     pub fn current(&self) -> Option<u64> {
         Some(self.open.load(Ordering::Acquire)).filter(|&id| id != 0)
@@ -173,6 +179,12 @@ pub fn owner_unknown(guild: u64, why: &str) {
     {
         log(&line);
     }
+}
+
+/// Whether no server is open (Home, with the direct messages, or another page): `None` when the
+/// server list is not read, has not been drawn yet, or could not be read.
+pub fn at_home() -> Option<bool> {
+    reading().then(|| TRACKER.at_home()).flatten()
 }
 
 /// The server that is open: `None` when none is, when the server list is not read on this build,
@@ -268,6 +280,20 @@ mod tests {
 
     const VQ_DEV: u64 = 1_200_000_000_000_000_001;
     const OTHER: u64 = 1_200_000_000_000_000_002;
+
+    #[test]
+    fn home_is_told_from_an_unknown_server() {
+        let tracker = Tracker::default();
+        assert_eq!(tracker.at_home(), None);
+        for (seen, home) in [
+            (Seen::NoServer, Some(true)),
+            (Seen::Server(VQ_DEV), Some(false)),
+            (Seen::Unreadable(Some(7)), None),
+        ] {
+            tracker.observe(seen);
+            assert_eq!(tracker.at_home(), home);
+        }
+    }
 
     /// A stand-in `Rail`: words by address.
     #[derive(Default)]

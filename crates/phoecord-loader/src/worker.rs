@@ -7071,6 +7071,43 @@ fn body_tint_hook(base: usize, log: &Logger, config: &phoecord_transport::config
     })
 }
 
+/// Lets the header hooks read whose message a header is built for, and says where from. Which
+/// message: told by the body builder's hook ([`crate::hooks::body_tint`]), which builds the header
+/// too, by id. Its author is read off the row's `Rc<Message>` when the row renders (the builder is
+/// not handed a `Message`) and kept by id.
+#[cfg(any(all(windows, target_arch = "x86_64"), target_os = "macos"))]
+pub fn header_authors(layouts: &phoecord_sigs::table::Layouts) -> Result<String, String> {
+    use crate::hooks::header_nodes;
+    let (author, body, row) = match (
+        &layouts.message_author,
+        &layouts.body_colors,
+        &layouts.message_row,
+    ) {
+        (Ok(author), Ok(body), Ok(row)) => (author, body, row),
+        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => return Err(e.clone()),
+    };
+    if row.rc == 0 || row.message_id != author.message_id {
+        return Err(format!(
+            "the row's message id +{:#x} is not the serializer's +{:#x}",
+            row.message_id, author.message_id
+        ));
+    }
+    header_nodes::set_message_layout(header_nodes::MessageLayout {
+        build_id: body.message_id,
+        row_rc: row.rc,
+        row_value: row.value,
+        message_id: author.message_id,
+        guild_id: author.guild_id,
+        author: author.author,
+        user: author.user,
+        user_id: author.user_id,
+    });
+    Ok(format!(
+        "authors read off the row's message (row +{:#x} -> +{:#x}, author +{:#x} -> +{:#x} +{:#x}; builder id +{:#x})",
+        row.rc, row.value, author.author, author.user, author.user_id, body.message_id
+    ))
+}
+
 /// IrcColors' colour, the pronouns and the header marks where message headers are UI nodes
 /// (Discord 2.0.x, [`crate::hooks::header_nodes`]): a detour on the name producers and the name
 /// calls pointed at PhoeCord's, where the structural locators found them. Whether they are in.
@@ -7126,37 +7163,9 @@ fn header_nodes_hook(
     };
     let decorate: header_nodes::Decorate =
         Box::new(move |message| row_ui::header_decor(&plugins, message));
-    // Which message the header is built for: told by the body builder's hook
-    // ([`body_tint_hook`]), which builds the header too, by id. Its author is read off the row's
-    // `Rc<Message>` when the row renders (the builder is not handed a `Message`) and kept by id.
-    let authors = match (
-        &layouts.message_author,
-        &layouts.body_colors,
-        &layouts.message_row,
-    ) {
-        (Ok(author), Ok(body), Ok(row)) if row.rc != 0 && row.message_id == author.message_id => {
-            header_nodes::set_message_layout(header_nodes::MessageLayout {
-                build_id: body.message_id,
-                row_rc: row.rc,
-                row_value: row.value,
-                message_id: author.message_id,
-                guild_id: author.guild_id,
-                author: author.author,
-                user: author.user,
-                user_id: author.user_id,
-            });
-            format!(
-                "authors read off the row's message (row +{:#x} -> +{:#x}, author +{:#x} -> +{:#x} +{:#x}; builder id +{:#x})",
-                row.rc, row.value, author.author, author.user, author.user_id, body.message_id
-            )
-        }
-        (Ok(author), Ok(_), Ok(row)) => format!(
-            "authors from the gateway only (the row's message id +{:#x} is not the serializer's +{:#x})",
-            row.message_id, author.message_id
-        ),
-        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => {
-            format!("authors from the gateway only ({e})")
-        }
+    let authors = match header_authors(layouts) {
+        Ok(read) => read,
+        Err(why) => format!("authors from the gateway only ({why})"),
     };
     let hook_log: crate::hooks::guard::LogFn =
         std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
@@ -7189,7 +7198,10 @@ fn header_nodes_hook(
 
 #[cfg(not(all(windows, target_arch = "x86_64")))]
 fn header_nodes_hook(_: usize, log: &Logger, _: &phoecord_transport::config::Config) -> bool {
-    log.log("message header: node hooks off (Windows x64 only for now)");
+    // macOS says so itself (`prepare_name_colours` in `macos/entry.rs`).
+    if !cfg!(target_os = "macos") {
+        log.log("message header: node hooks off (Windows x64 only for now)");
+    }
     false
 }
 

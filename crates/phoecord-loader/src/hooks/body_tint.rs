@@ -33,7 +33,8 @@
 //! from it), so the hook also tells [`super::header_nodes`] which message is being built, its
 //! author read off the message ([`super::header_nodes::message_at`]): IrcColors, the pronouns
 //! and the header marks on 2.0.x. The hook is then in without MessageLogger's red text, which is
-//! [`prepare`]'s `red` (`None`: nothing is written).
+//! [`prepare`]'s `red` (`None`: nothing is written). So it is on macOS (arm64, #1657), where the
+//! builder takes eight registers and up to four stack words and hands back a node in `x0`.
 
 /// The body text's colour in `row_colors`.
 pub const TEXT: usize = 0;
@@ -104,10 +105,16 @@ pub unsafe fn tinting<R>(
     }
 }
 
-#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+#[cfg(any(
+    all(any(windows, target_os = "linux"), target_arch = "x86_64"),
+    target_os = "macos"
+))]
 pub use install::prepare;
 
-#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+#[cfg(any(
+    all(any(windows, target_os = "linux"), target_arch = "x86_64"),
+    target_os = "macos"
+))]
 mod install {
     use super::*;
     use crate::hook::{HookError, HookSet};
@@ -120,8 +127,9 @@ mod install {
     #[cfg(windows)]
     type Ret = usize;
     /// Two integer words: System V returns this `repr(C)` pair in `rax:rdx`, as it would a
-    /// `u128`, which `improper_ctypes` refuses in an `extern` fn on Rust 1.88 (the MSRV).
-    #[cfg(target_os = "linux")]
+    /// `u128`, which `improper_ctypes` refuses in an `extern` fn on Rust 1.88 (the MSRV). arm64 has
+    /// it in `x0` and `x1`.
+    #[cfg(not(windows))]
     #[repr(C)]
     #[derive(Clone, Copy)]
     struct Ret(u64, u64);
