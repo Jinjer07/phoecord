@@ -610,6 +610,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let viewer = prepare_avatar_viewer(log, &mut set, base);
     let format = prepare_format_bar(log, &mut set, scan, base);
     let organized = prepare_settings_menu(log, &mut set, base);
+    let mentions = prepare_mention_avatars(log, &mut set, scan, base);
     if views.is_empty()
         && settings.is_none()
         && theme.is_none()
@@ -628,6 +629,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && viewer.is_none()
         && format.is_none()
         && organized.is_none()
+        && mentions.is_none()
     {
         log.log("UI hooks: none went in; the client runs untouched");
         return false;
@@ -678,6 +680,13 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                 crate::hooks::header_nodes::set_on();
                 log.log(&format!(
                     "{IRC}: names coloured in the message headers ({authors}), not run on a Mac before"
+                ));
+            }
+            if let Some(m) = mentions {
+                crate::hooks::mention_avatars::installed(log, m);
+                log.log(&format!(
+                    "{}: not run on a Mac before",
+                    crate::hooks::mention_avatars::ID
                 ));
             }
             for on in [quotes, split, search, viewer, format, organized]
@@ -1357,6 +1366,29 @@ fn prepare_settings_menu(
         Ok(()) => Some(format!("{WHAT} on (rva {:#x})", found.finish_call)),
         Err(e) => off(&e),
     }
+}
+
+/// MentionAvatars, if the user switched it on (#1657): a user's avatar before their mention in
+/// messages, square, from the proxy's avatars. What [`crate::hooks::mention_avatars::installed`]
+/// needs once the detours are installed. Out until a live test (`skip::not_run_on_mac`).
+fn prepare_mention_avatars(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> Option<phoecord_sigs::locate::mention_avatars::MentionAvatars> {
+    use crate::hooks::{mention_avatars, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || !mention_avatars::wanted(&config) {
+        return None;
+    }
+    if let Some(why) = skip::not_run_on_mac(mention_avatars::ID) {
+        log.log(&format!("{}: off ({why})", mention_avatars::ID));
+        return None;
+    }
+    // SAFETY: the structural locators ran on the client's image, which is at `base`.
+    unsafe { mention_avatars::prepare_configured(log, set, scan, base) }
 }
 
 /// ForceOwnerCrown's id, also its name in `skip::NOT_RUN_ON_MAC`.

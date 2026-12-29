@@ -16,6 +16,13 @@
 //!
 //! The run detour also carries RoleColorEverywhere's `chatMentions` ([`super::mention_colour`]).
 //!
+//! On macOS (arm64, Stable 2.0.102170 and Canary 2.0.102275) the walk builds the same 0x48-byte
+//! item, and the row's render reads it the same way (`u64::MAX` at 0, the id at 0x20, animated
+//! at 0x28) before it calls `url`, which returns its `String` through `x8`: the URL detour goes
+//! through [`crate::macos::call`]'s stub and thunk. The run and inline pushes are plain calls.
+//! The avatars come from the proxy ([`history`]), as on Linux; square, not round. Not run on a
+//! Mac: out unless `PHOECORD_MAC_TRY=mention_avatars`.
+//!
 //! Checked live on Stable 2.0.101652 (proxy launch): the user's avatar is drawn before the
 //! mention, real custom emoji keep their pictures. Not checked: what copying such a message's
 //! text gives, and clicking the avatar. Off until `[plugins.mention_avatars] enabled = true`. Read when the client starts: a
@@ -63,7 +70,7 @@ pub fn avatar_item(user: u64) -> [u8; ITEM] {
     item
 }
 
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 pub use install::{Fns, attach, installed, prepare, prepare_configured};
 
 #[cfg(all(native_hooks, target_arch = "x86_64", target_os = "linux"))]
@@ -71,7 +78,7 @@ mod highlight;
 #[cfg(all(native_hooks, target_arch = "x86_64", target_os = "linux"))]
 mod round;
 
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 mod install {
     use super::{ITEM, avatar_item, user_of};
     use crate::hook::{HookError, HookSet};
@@ -313,10 +320,18 @@ mod install {
         // hook) it swaps nothing, as no id is noted. Each original is stored right after its add,
         // before any install, so a detour never runs without it.
         if let Some(url) = url {
+            let detour = url_detour as UrlFn as usize;
+            // arm64 passes the `String`'s slot in `x8`: the stub enters the detour with it first,
+            // the thunk calls the original that way.
+            #[cfg(target_os = "macos")]
+            let detour = crate::macos::call::sret_entry(detour)?;
             // SAFETY: forwarded from the caller's contract; each detour has the signature and ABI
-            // of the function it covers and passes every argument on.
-            let url_hook = unsafe { set.add(url as *const (), url_detour as UrlFn as *const ()) }?;
-            URL.store(url_hook.original() as usize, Ordering::Release);
+            // of the function it covers (on macOS through the stub) and passes every argument on.
+            let url_hook = unsafe { set.add(url as *const (), detour as *const ()) }?;
+            let original = url_hook.original() as usize;
+            #[cfg(target_os = "macos")]
+            let original = crate::macos::call::sret_thunk(original)?;
+            URL.store(original, Ordering::Release);
         }
         // The walk before the run push: without a walk there is no resolver, and no colour.
         #[cfg(all(windows, target_arch = "x86_64"))]
@@ -456,9 +471,150 @@ mod install {
             },
         );
     }
+
+    /// The detours over stand-ins with the client's arm64 shapes: the run and inline pushes
+    /// plain, the URL returning its `String` through `x8`.
+    #[cfg(all(test, target_os = "macos"))]
+    pub(super) mod on_macos {
+        use super::*;
+        use std::hint::black_box;
+        use std::sync::Mutex;
+
+        /// The client's `String`: `{cap, ptr, len}`, 24 bytes, so arm64 returns it through `x8`.
+        #[repr(C)]
+        #[derive(Debug)]
+        struct Text {
+            cap: usize,
+            ptr: *mut u8,
+            len: usize,
+        }
+
+        type Run = extern "C-unwind" fn(*mut u8, *const u8, usize, *const u8, *const u8) -> usize;
+        type Inline = extern "C-unwind" fn(*mut u8, *const u8, *const u8);
+        type Url = extern "C-unwind" fn(*const u8, u64, u8, *const u8) -> Text;
+
+        /// What the inline push was given: the builder, the item and the style.
+        static PUSHED: Mutex<Vec<(usize, Vec<u8>, usize)>> = Mutex::new(Vec::new());
+
+        #[inline(never)]
+        extern "C-unwind" fn client_run(
+            builder: *mut u8,
+            _text: *const u8,
+            len: usize,
+            style: *const u8,
+            _link: *const u8,
+        ) -> usize {
+            black_box(builder as usize + len + style as usize)
+        }
+
+        #[inline(never)]
+        extern "C-unwind" fn client_inline(builder: *mut u8, item: *const u8, style: *const u8) {
+            let mut bytes = vec![0u8; ITEM];
+            // SAFETY: the detour's item, ITEM bytes.
+            unsafe { std::ptr::copy_nonoverlapping(item, bytes.as_mut_ptr(), ITEM) };
+            PUSHED
+                .lock()
+                .unwrap()
+                .push((builder as usize, bytes, style as usize));
+        }
+
+        #[inline(never)]
+        extern "C-unwind" fn client_url(
+            _media: *const u8,
+            id: u64,
+            animated: u8,
+            _options: *const u8,
+        ) -> Text {
+            let own = format!(
+                "emoji/{}.{}",
+                black_box(id),
+                if animated != 0 { "gif" } else { "png" }
+            );
+            let mut own = std::mem::ManuallyDrop::new(own.into_bytes());
+            Text {
+                cap: own.capacity(),
+                ptr: own.as_mut_ptr(),
+                len: own.len(),
+            }
+        }
+
+        unsafe extern "C" fn alloc(size: usize, align: usize) -> *mut u8 {
+            // SAFETY: a size that is not 0 and the alignment of bytes.
+            unsafe { std::alloc::alloc(std::alloc::Layout::from_size_align(size, align).unwrap()) }
+        }
+
+        unsafe extern "C" fn dealloc(ptr: *mut u8, size: usize, align: usize) {
+            // SAFETY: a buffer of `size` bytes from `alloc` or a `Vec<u8>` of that capacity.
+            unsafe {
+                std::alloc::dealloc(
+                    ptr,
+                    std::alloc::Layout::from_size_align(size, align).unwrap(),
+                )
+            }
+        }
+
+        fn said(t: &Text) -> String {
+            // SAFETY: what the stand-in or the detour wrote, never freed.
+            let bytes = unsafe { std::slice::from_raw_parts(t.ptr, t.len) };
+            String::from_utf8(bytes.to_vec()).unwrap()
+        }
+
+        pub fn a_mention_gets_the_avatar_and_an_emoji_keeps_its_picture() {
+            let model = Arc::new(Avatars::default());
+            let user = 0x0123_4567_89ab_cdef_u64;
+            let hash = "0123456789abcdef0123456789abcdef";
+            assert!(model.learn(user, Some(hash)));
+            let fns = Fns {
+                inline: client_inline as Inline as usize,
+                allocator: (
+                    alloc as unsafe extern "C" fn(usize, usize) -> *mut u8 as usize,
+                    dealloc as unsafe extern "C" fn(*mut u8, usize, usize) as usize,
+                ),
+            };
+            let log: LogFn = Arc::new(|_| {});
+            assert!(attach(fns, model.clone(), log, true, false));
+            let mut set = HookSet::new();
+            // SAFETY: the stand-ins have the shapes of the client's functions on arm64.
+            set.install_new(|set| unsafe {
+                prepare(
+                    set,
+                    client_run as Run as usize,
+                    Some(client_url as Url as usize),
+                    None,
+                )
+            })
+            .unwrap();
+            // Called through pointers the optimizer does not follow, as the client's code would.
+            let run = black_box(client_run as Run);
+            let url = black_box(client_url as Url);
+
+            let builder = 0x1000 as *mut u8;
+            let style = 0x40 as *const u8;
+            let mention: [u64; 8] = [super::super::USER_LINK, user, 0, 0, 0, 0, 0, 0];
+            let returned = run(builder, b"@x".as_ptr(), 2, style, mention.as_ptr().cast());
+            assert_eq!(
+                returned,
+                0x1000 + 2 + 0x40,
+                "the client's own run, and its result"
+            );
+            let channel: [u64; 8] = [3, user, 0, 0, 0, 0, 0, 0];
+            run(builder, b"#x".as_ptr(), 2, style, channel.as_ptr().cast());
+            let pushed = PUSHED.lock().unwrap().clone();
+            assert_eq!(pushed.len(), 1, "only the user mention gets an item");
+            assert_eq!(pushed[0], (0x1000, avatar_item(user).to_vec(), 0x40));
+            assert!(model.is_shown(user));
+
+            let avatar = url(std::ptr::null(), user, 1, std::ptr::null());
+            assert_eq!(said(&avatar), model.url(user));
+            assert!(said(&avatar).contains(hash));
+            assert!(avatar.cap >= avatar.len);
+            let emoji = url(std::ptr::null(), 42, 0, std::ptr::null());
+            assert_eq!(said(&emoji), "emoji/42.png", "a real emoji keeps its URL");
+        }
+    }
 }
 
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 mod history;
 
 #[cfg(test)]
@@ -486,5 +642,7 @@ mod tests {
         assert_eq!(word(0x20), 0x1122_3344_5566_7788);
         assert_eq!(item[0x28], 1);
         assert!(item[0x29..].iter().all(|&b| b == 0));
+        #[cfg(all(native_hooks, target_os = "macos"))]
+        install::on_macos::a_mention_gets_the_avatar_and_an_emoji_keeps_its_picture();
     }
 }
