@@ -334,6 +334,9 @@ pub mod open_server;
 /// The overlay over the whole client, on the view-render wrap (task 2.3.21).
 pub mod overlay;
 pub mod owner_crown;
+/// CharacterCounter's draft on macOS, read from the pane its row is drawn for (#1657).
+#[cfg(any(target_os = "macos", test))]
+pub mod pane_draft;
 /// Buttons of the plugins on the account panel, beside mute and deafen (#1159).
 pub mod panel_buttons;
 /// Room under the sidebar's lists for the card at the top of the panel stack.

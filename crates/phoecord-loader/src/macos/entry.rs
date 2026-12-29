@@ -613,6 +613,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let gifs = prepare_gif_picker(log, &mut set, scan, base);
     let quotes = prepare_loading_quotes(log, &mut set, base);
     let split = prepare_split_messages(log, &mut set, base);
+    prepare_counter_limit(log, &mut set, base);
     let search = prepare_search_menu(log, &mut set, scan, base);
     let viewer = prepare_avatar_viewer(log, &mut set, base);
     let format = prepare_format_bar(log, &mut set, scan, base);
@@ -1396,6 +1397,21 @@ fn prepare_mention_avatars(
     }
     // SAFETY: the structural locators ran on the client's image, which is at `base`.
     unsafe { mention_avatars::prepare_configured(log, set, scan, base) }
+}
+
+/// CharacterCounter's limit (#1657), when its views were registered: the detour that notes the
+/// client's own answer, unless SplitLargeMessages' does. Without it no count is shown.
+fn prepare_counter_limit(log: &Logger, set: &mut crate::hook::HookSet, base: usize) {
+    use crate::hooks::{pane_draft, send_limit};
+    if !pane_draft::REGISTERED.load(std::sync::atomic::Ordering::Acquire) {
+        return;
+    }
+    // SAFETY: the structural locators ran on the client's image, which is at `base`.
+    if let Err(e) = unsafe { send_limit::prepare_seen(set, base) } {
+        log.log(&format!(
+            "character counter: nothing is shown, the limit is not known ({e})"
+        ));
+    }
 }
 
 /// ForceOwnerCrown's id, also its name in `skip::NOT_RUN_ON_MAC`.

@@ -149,8 +149,17 @@ fn arm64_read(words: &[u8], pc: usize) -> Option<(usize, usize, TextSelection)> 
     ))
 }
 
+/// A read of the selection in arm64 code.
+pub(super) struct Arm64Read {
+    /// Its first instruction.
+    pub at: usize,
+    /// The helper both ends go through, which reads the text.
+    pub helper: usize,
+    selection: TextSelection,
+}
+
 /// Every such read in the image's arm64 code.
-fn arm64_reads(image: &Image<'_>) -> Vec<TextSelection> {
+pub(super) fn arm64_reads(image: &Image<'_>) -> Vec<Arm64Read> {
     /// Its length in bytes.
     const LEN: usize = 9 * 4;
     /// The high bits of the first instruction, `ldr x1, [xN, #imm]`, looked at before decoding.
@@ -165,12 +174,17 @@ fn arm64_reads(image: &Image<'_>) -> Vec<TextSelection> {
             let Some(words) = segment.bytes.get(4 * n..4 * n + LEN) else {
                 break;
             };
-            if let Some((first, second, s)) = arm64_read(words, segment.addr + 4 * n)
-                && first == second
-                && s.end == s.start + 8
-                && s.reversed > s.end
+            let at = segment.addr + 4 * n;
+            if let Some((helper, second, selection)) = arm64_read(words, at)
+                && helper == second
+                && selection.end == selection.start + 8
+                && selection.reversed > selection.end
             {
-                found.push(s);
+                found.push(Arm64Read {
+                    at,
+                    helper,
+                    selection,
+                });
             }
         }
     }
@@ -180,7 +194,8 @@ fn arm64_reads(image: &Image<'_>) -> Vec<TextSelection> {
 /// The selection's offsets, from the one place in the code that reads them as above.
 pub fn text_selection(image: &Image<'_>) -> Found<TextSelection> {
     if image.format == Format::MachO {
-        return only(arm64_reads(image));
+        let reads = arm64_reads(image);
+        return only(reads.into_iter().map(|read| read.selection).collect());
     }
     let read = match image.format {
         Format::Elf => &SYSV,

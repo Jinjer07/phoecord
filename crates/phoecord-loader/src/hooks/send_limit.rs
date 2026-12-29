@@ -44,6 +44,17 @@ const MAX_TEXT: usize = 1 << 20;
 /// The most messages of one text; 0 with the plugin off.
 static MAX_PARTS: AtomicUsize = AtomicUsize::new(0);
 
+/// The longest message the client last said it allows; 0 before it was asked.
+#[cfg(target_os = "macos")]
+static SEEN: AtomicUsize = AtomicUsize::new(0);
+
+/// The client's own limit for CharacterCounter on macOS, 0 while it is not known: the message box
+/// asks for it as it is drawn, and the detour on that function notes the answer.
+#[cfg(target_os = "macos")]
+pub fn seen() -> usize {
+    SEEN.load(Ordering::Relaxed)
+}
+
 /// Takes the settings of `config`: at start and after an edit on the settings page.
 pub fn apply(config: &Config) {
     MAX_PARTS.store(allowed(config), Ordering::Relaxed);
@@ -82,6 +93,8 @@ fn fits(text: &str, limit: usize, max: usize) -> Option<usize> {
 
 #[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 pub use install::prepare_configured;
+#[cfg(target_os = "macos")]
+pub use install::prepare_seen;
 
 #[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 mod install {
@@ -199,6 +212,38 @@ mod install {
         }
     }
 
+    /// Prepares the detour on the limit alone, for [`super::seen`], unless SplitLargeMessages' four
+    /// are prepared: theirs notes it too. `Err` when there is none.
+    ///
+    /// # Safety
+    /// As [`prepare_configured`].
+    #[cfg(target_os = "macos")]
+    pub unsafe fn prepare_seen(set: &mut HookSet, base: usize) -> Result<(), String> {
+        if LIMIT.load(Ordering::Acquire) != 0 {
+            return Ok(());
+        }
+        let found = match crate::structural::layouts().map(|l| &l.send_limit) {
+            Some(Ok(found)) => *found,
+            Some(Err(e)) => return Err(e.clone()),
+            None => return Err("no structural locators on this build".to_owned()),
+        };
+        // SAFETY: the caller's contract; the locator's one match in this image.
+        unsafe { hook_limit(set, base + found.limit) }.map_err(|e| e.to_string())
+    }
+
+    /// Puts the detour on the limit at `at`, with no text noted: it changes no answer.
+    ///
+    /// # Safety
+    /// It must be that function in this process.
+    #[cfg(target_os = "macos")]
+    pub(super) unsafe fn hook_limit(set: &mut HookSet, at: usize) -> Result<(), HookError> {
+        let detour = limit as LimitFn as *const ();
+        // SAFETY: the caller's contract; the detour has the function's signature.
+        let original = unsafe { set.add(at as *const (), detour) }?.original() as usize;
+        LIMIT.store(original, Ordering::Release);
+        Ok(())
+    }
+
     /// Puts the four detours on the functions `found` names in the image at `base`.
     ///
     /// arm64 returns what `compose`, `expand` and `sent` make through `x8`: their detours are
@@ -303,6 +348,8 @@ mod install {
             let original: LimitFn = std::mem::transmute(LIMIT.load(Ordering::Acquire));
             original(ctx, a1, a2, a3)
         };
+        #[cfg(target_os = "macos")]
+        super::SEEN.store(own, Ordering::Relaxed);
         let Some((text, len)) = TEXT.try_with(Cell::get).ok().flatten() else {
             return own;
         };
@@ -366,6 +413,12 @@ mod tests {
             2000 + black_box(ctx)
         }
 
+        /// The limit of a client where only that is hooked.
+        #[inline(never)]
+        pub extern "C-unwind" fn nitro(ctx: usize) -> usize {
+            4000 + black_box(ctx)
+        }
+
         #[inline(never)]
         #[rustfmt::skip]
         #[allow(clippy::too_many_arguments)]
@@ -397,6 +450,19 @@ mod tests {
     #[test]
     fn macos_is_told_a_high_limit_only_for_a_text_that_fits() {
         use std::hint::black_box;
+        // CharacterCounter alone: the limit's detour notes the answer and leaves it. In this test
+        // because the detours keep the client's function in one place.
+        let mut alone = crate::hook::HookSet::new();
+        // SAFETY: the stand-in has the shape of the client's function.
+        alone
+            .install_new(|set| unsafe {
+                install::hook_limit(set, client::nitro as client::Limit as usize)
+            })
+            .unwrap();
+        assert_eq!(seen(), 0);
+        assert_eq!(black_box(client::nitro as client::Limit)(0), 4000);
+        assert_eq!(seen(), 4000);
+        alone.uninstall_all().unwrap();
         let mut set = crate::hook::HookSet::new();
         let found = phoecord_sigs::locate::send_limit::SendLimit {
             limit: client::limit as client::Limit as usize,
@@ -431,6 +497,7 @@ mod tests {
         assert_eq!(calls("hi"), [2000; 3]);
         // The counter asks outside them.
         assert_eq!(black_box(client::limit as client::Limit)(0), 2000);
+        assert_eq!(seen(), 2000, "the client's own answer, not the high one");
     }
 
     /// Without the process's settings, which other tests set at the same time.

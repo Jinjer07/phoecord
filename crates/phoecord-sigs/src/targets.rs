@@ -17,6 +17,7 @@ use crate::{
         calls::CallButtons,
         channel::SidebarWidths,
         chat::PaneCommands,
+        composer_draft::ComposerDraft,
         ctrl_enter::CtrlEnter,
         elements::{ElementIds, ElementLayout, ElementRules},
         folder_icon::FolderGrid,
@@ -177,6 +178,10 @@ pub struct Targets {
     /// like `tweaks`.
     #[serde(default = "text_selection_not_run")]
     pub text_selection: Found<TextSelection>,
+    /// Where the message box's draft is on macOS arm64 (`locate::composer_draft`), offsets only;
+    /// CharacterCounter reads it there. Kept apart from [`Targets::report`] like `tweaks`.
+    #[serde(default = "composer_draft_not_run")]
+    pub composer_draft: Found<ComposerDraft>,
     /// GPUI's `TextSystem::resolve_font` RVA (`locate::resolve_font`); FontChanger (2.4.27)
     /// rewrites the family it is given. Kept apart from [`Targets::report`] like `tweaks`.
     pub resolve_font: Found<usize>,
@@ -405,6 +410,10 @@ fn element_ids_not_run() -> Found<ElementIds> {
 }
 
 fn text_selection_not_run() -> Found<TextSelection> {
+    Err("not located by this locator code".to_owned())
+}
+
+fn composer_draft_not_run() -> Found<ComposerDraft> {
     Err("not located by this locator code".to_owned())
 }
 
@@ -1320,6 +1329,7 @@ impl Targets {
             voice_join: Err(not_x86()),
             ctrl_enter: Err(not_x86()),
             text_selection: Err(not_x86()),
+            composer_draft: Err(not_x86()),
             resolve_font: Err(not_x86()),
             pane_commands: Err(not_x86()),
             user_menu: Err(not_x86()),
@@ -1531,6 +1541,7 @@ impl Targets {
                 ..c
             }),
             text_selection: crate::locate::text_selection::text_selection(ix.image),
+            composer_draft: crate::locate::composer_draft::composer_draft(ix),
             resolve_font: crate::locate::resolve_font(ix).map(|f| rva(f.start)),
             pane_commands: crate::locate::chat::pane_commands(ix).map(|p| PaneCommands {
                 reply: rva(p.reply),
@@ -1800,6 +1811,13 @@ impl Targets {
                             c.div_id
                         )
                     })
+                    .map_err(Clone::clone),
+            ),
+            (
+                "composer_draft",
+                self.composer_draft
+                    .as_ref()
+                    .map(|d| format!("{d:x?}"))
                     .map_err(Clone::clone),
             ),
             (

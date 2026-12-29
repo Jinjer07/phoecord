@@ -276,10 +276,17 @@ pub enum BadText {
     NotUtf8,
 }
 
-/// The text of a `RichTextState` at `state`: the pointer and length `text_for_range` reads,
-/// checked (length at most [`DRAFT_MAX`], a heap pointer, readable, UTF-8).
+/// The text of a `RichTextState` at `state`: the pointer and length `text_for_range` reads
+/// ([`text_at`]).
 pub fn rich_text(mem: &dyn Memory, state: usize) -> Result<String, BadText> {
-    let (Some(ptr), Some(len)) = (mem.word(state + RICH_TEXT), mem.word(state + RICH_LEN)) else {
+    const { assert!(RICH_LEN == RICH_TEXT + 8) };
+    text_at(mem, state + RICH_TEXT)
+}
+
+/// The text whose pointer is at `at` and its length in the word after it, checked (length at most
+/// [`DRAFT_MAX`], a heap pointer, readable, UTF-8).
+pub fn text_at(mem: &dyn Memory, at: usize) -> Result<String, BadText> {
+    let (Some(ptr), Some(len)) = (mem.word(at), mem.word(at + 8)) else {
         return Err(BadText::Unreadable);
     };
     if len > DRAFT_MAX {
@@ -308,7 +315,7 @@ pub struct EntityRef {
 }
 
 impl EntityRef {
-    fn read(mem: &dyn Memory, at: usize) -> Option<EntityRef> {
+    pub fn read(mem: &dyn Memory, at: usize) -> Option<EntityRef> {
         let mut b = [0u8; ENTITY_LEN];
         mem.read(at, &mut b).then(|| EntityRef {
             id: word_at(&b, 0),

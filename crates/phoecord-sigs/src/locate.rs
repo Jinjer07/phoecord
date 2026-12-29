@@ -31,6 +31,8 @@ pub mod commands;
 #[cfg(desktop_locators)]
 pub mod composer;
 #[cfg(desktop_locators)]
+pub mod composer_draft;
+#[cfg(desktop_locators)]
 pub mod counts;
 #[cfg(desktop_locators)]
 pub mod ctrl_enter;

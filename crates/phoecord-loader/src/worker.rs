@@ -892,6 +892,8 @@ pub fn prepare_macos_views(
     let row = mac_message_rows(&mut hooks, scan, base, log);
     member_count_surface(&mut hooks, scan, base, log);
     chat_bar_surface(&mut hooks, scan, base, log);
+    // After the chat bar, which takes the count into its own row.
+    mac_character_counter_surface(&mut hooks, scan, base, log);
     // The roles section's builder on arm64 reads eight register arguments and six stack words
     // (the window the last, the app before it), so it goes through the wide stubs.
     view_wrap::set_args(crate::found::View::ProfileRoles, 14, 13);
@@ -5036,6 +5038,105 @@ pub fn character_counter_surface(
     ));
     character_counter::spawn_fetch(hook.fetcher(), crate::hooks::ProcessMemory, out);
     hooks.add(crate::found::View::Composer, hook);
+}
+
+/// CharacterCounter on macOS (#1657): the same count in the client's button row, its draft and
+/// limit from [`crate::hooks::pane_draft`]. Out until a live test (`skip::not_run_on_mac`).
+/// `macos::entry` prepares the limit's detour once this has registered.
+#[cfg(target_os = "macos")]
+fn mac_character_counter_surface(
+    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+) {
+    use crate::found::View;
+    use crate::hooks::{ProcessMemory, character_counter, element, pane_draft, send_limit, skip};
+    use phoecord_transport::config::{Config, Paths};
+    const ID: &str = phoecord_plugins::character_counter::PLUGIN_ID;
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    if !config.is_enabled(ID) {
+        return;
+    }
+    let off = |why: &str| log.log(&format!("character counter: off ({why})"));
+    if let Some(why) = skip::not_run_on_mac(ID) {
+        return off(&why);
+    }
+    // The kill switch of the draft's reads, as elsewhere.
+    if crate::hooks::input_handler::Mode::from_env().is_none() {
+        return off("PHOECORD_DRAFT_READER=off");
+    }
+    if skip::skipped("patches") || skip::skipped("send_limit") {
+        return off("PHOECORD_SKIP leaves the limit's hook out");
+    }
+    let found = (|| {
+        let targets = &scan
+            .structural
+            .ok_or("no structural locators on this build")?
+            .targets;
+        targets.layouts.send_limit.as_ref()?;
+        let place = *targets.composer_draft.as_ref()?;
+        let text = |e: &dyn std::fmt::Display| e.to_string();
+        scan.view_render(View::ComposerButtons)
+            .map_err(|e| text(&e))?;
+        scan.element_layout().map_err(|e| text(&e))?;
+        Ok::<_, String>((
+            place,
+            scan.element_builders().map_err(|e| text(&e))?,
+            scan.element_text().map_err(|e| text(&e))?,
+            scan.element_styling().map_err(|e| text(&e))?,
+        ))
+    })();
+    let (place, builders, text, styling) = match found {
+        Ok(found) => found,
+        Err(e) => return off(&e),
+    };
+    // SAFETY: each address is the unique match of that function's locator in this image, and
+    // the style's layout was located in it.
+    let builders = unsafe {
+        element::Builders::at(
+            base + builders.rva as usize,
+            base + builders.target.push_child_rva as usize,
+            base + builders.target.into_any_rva as usize,
+        )
+        .with_text(base + text.rva as usize)
+        .with_styling(element::Styling::at(
+            base + styling.rva as usize,
+            base + styling.target.interactivity_rva as usize,
+            base + styling.target.default_style_rva as usize,
+            base + styling.target.alloc_rva as usize,
+        ))
+        .with_layout()
+    };
+    let out: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    let drafts = pane_draft::PaneDrafts::new(
+        ProcessMemory,
+        pane_draft::Source {
+            place,
+            effects: plugin_flag(&config, ID, "colorEffects", true),
+            limit: send_limit::seen,
+            show: character_counter::show,
+        },
+        out.clone(),
+    );
+    crate::hooks::view_wrap::set_args(
+        View::ComposerButtons,
+        pane_draft::ROW_WINDOW,
+        pane_draft::ROW_CX,
+    );
+    hooks.add(View::ComposerButtons, pane_draft::BeforeRow(drafts.clone()));
+    // SAFETY: the builders are the client's own; the hook goes on that row's render.
+    let row = unsafe { character_counter::CounterRow::new(ProcessMemory, builders, out) };
+    hooks.add(View::ComposerButtons, row);
+    crate::hooks::chat_bar::set_lead(character_counter::lead(builders));
+    hooks.add(View::Composer, pane_draft::ComposerSeen(ProcessMemory));
+    // On the frames the overlay watches.
+    crate::hooks::frames::add_task(move |app, _| drafts.after_frame(app));
+    pane_draft::REGISTERED.store(true, std::sync::atomic::Ordering::Release);
+    log.log(&format!(
+        "character counter: on, the draft is read from the pane ({place:x?}), not run on a Mac before"
+    ));
 }
 
 /// PreviewMessage's draft (P.41): registered only when `[plugins.preview_message]` is on at start

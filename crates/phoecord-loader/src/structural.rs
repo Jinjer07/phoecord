@@ -713,6 +713,7 @@ pub(crate) mod tests {
             voice_join: miss(),
             ctrl_enter: miss(),
             text_selection: miss(),
+            composer_draft: miss(),
             resolve_font: miss(),
             pane_commands: miss(),
             user_menu: miss(),

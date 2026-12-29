@@ -439,6 +439,33 @@ fn draws_editor(ix: &Index<'_>, body: &[Step], editor: usize) -> bool {
             _ => None,
         })
         .collect::<Vec<_>>();
+    // arm64 reloads the spilled pane far above the offset, which it puts in a register of its own:
+    // every register whose last write before `at` is such a reload.
+    let reloads = |at: usize| {
+        let mut seen = 0;
+        body[..at]
+            .iter()
+            .rev()
+            .filter_map(|step| {
+                let fresh = step.writes & !seen;
+                seen |= step.writes;
+                match step.op {
+                    Op::Load {
+                        reg,
+                        base,
+                        offset: slot,
+                        size: 8,
+                    } if fresh & (1 << reg) != 0
+                        && ix.isa.caller_saved() & (1 << reg) == 0
+                        && slots.contains(&(base, slot)) =>
+                    {
+                        Some(Expr::Arg(reg).offset(offset))
+                    }
+                    _ => None,
+                }
+            })
+            .collect::<Vec<_>>()
+    };
     body.iter().enumerate().any(|(at, step)| {
         if !matches!(step.op, Op::Offset { offset: n, .. } if n == offset)
             && !matches!(step.op, Op::Imm { value, .. } if value == editor as u64)
@@ -463,27 +490,41 @@ fn draws_editor(ix: &Index<'_>, body: &[Step], editor: usize) -> bool {
                 }),
             _ => None,
         };
+        let reloads = match ix.isa {
+            Isa::Aarch64 => reloads(at),
+            _ => Vec::new(),
+        };
         let window = &body[at..body.len().min(at + 20)];
         let mut clone = None;
-        let mut cloned = false;
+        let mut cloned = None;
+        let mut looked_up = false;
         let mut read = None;
         trace(ix, window, |s, regs| {
             if let Op::Call(target) = s.op {
+                // The map is asked for the clone's own id, its two halves; another entity looked
+                // up nearby says nothing of what is at the offset (macOS Stable 2.0.102170).
+                looked_up |= cloned.as_ref().is_some_and(|out: &Expr| {
+                    [0, 4].map(|at| regs.load(out.clone(), at, 4))
+                        == [1, 2].map(|n| argument(ix, regs, n))
+                });
                 if let Some(out) = clone.take()
                     && argument(ix, regs, 0) == out
                 {
                     read = Some(target);
                 } else if saved.contains(&regs.get(pane))
                     || reloaded.as_ref() == Some(&regs.get(pane))
+                    || reloads.contains(&regs.get(pane))
                 {
                     clone = Some(regs.get(slot));
-                    cloned = true;
+                    cloned = clone.clone();
                 }
             }
         });
         read.and_then(|target| ix.func(target).ok())
             .is_some_and(|get| names_rich(ix, &steps(ix, &get)))
-            || cloned && reads_inline(ix, body, window)
+            || cloned.is_some()
+                && (looked_up || ix.isa != Isa::Aarch64)
+                && reads_inline(ix, body, window)
     })
 }
 
@@ -744,6 +785,63 @@ mod tests {
         assert!(drawn(&[(0x1C00, OTHER_NAME)]).is_empty());
         // Two of them: the caller cannot tell the message's, and refuses.
         assert_eq!(drawn(&[(0x1B28, NAME), (0x1C00, NAME)]), [0x1B28, 0x1C00]);
+    }
+
+    /// The editors an arm64 render draws that spills its pane, reloads it and clones the entity at
+    /// 0x10 and the one at 0x1a80, each before a lookup of the id at `sp + looked_up`.
+    fn drawn_arm64(looked_up: [u32; 2]) -> Vec<usize> {
+        const NOP: u32 = 0xD503_201F;
+        const CLONE: usize = 90;
+        const PANIC: usize = 92;
+        const NAME_AT: usize = 100;
+        let mut words = vec![
+            0xAA00_03F9, // mov x25, x0
+            0xF900_57F9, // str x25, [sp, #0xa8]
+            0xAA1F_03F9, // mov x25, xzr
+            0xF940_57F8, // ldr x24, [sp, #0xa8]
+        ];
+        let take = [
+            vec![0x9100_4300],              // add x0, x24, #0x10
+            vec![0x5283_5009, 0x8B09_0300], // mov w9, #0x1a80; add x0, x24, x9
+        ];
+        for (take, id) in take.into_iter().zip(looked_up) {
+            words.extend(take);
+            words.push(0x9101_03E8); // add x8, sp, #0x40
+            words.push(0x9400_0000 | (CLONE - words.len()) as u32);
+            words.push(0xB940_03E1 | (id / 4) << 10); // ldr w1, [sp, #id]
+            words.push(0xB940_03E2 | (id / 4 + 1) << 10); // ldr w2, [sp, #id + 4]
+            words.push(0x9400_0000 | (CLONE - words.len()) as u32);
+            words.push(0xB400_0000 | ((PANIC - words.len()) as u32) << 5); // cbz x0, panic
+            // The next one is past this one's window.
+            words.extend([NOP; 24]);
+        }
+        words.push(0xD65F_03C0); // ret
+        words.resize(PANIC, NOP);
+        // adrp x2, page; add x2, x2, name; brk
+        words.extend([
+            0x9000_0002,
+            0x9100_0042 | (4 * NAME_AT as u32) << 10,
+            0xD420_0020,
+        ]);
+        words.resize(NAME_AT, NOP);
+        words.extend(RICH.chunks(4).map(|part| {
+            let mut word = [0; 4];
+            word[..part.len()].copy_from_slice(part);
+            u32::from_le_bytes(word)
+        }));
+        let image = crate::index::test_image::arm64_image(&words, &[0]);
+        let ix = Index::new(&image, Isa::Aarch64);
+        let start = image.segments[0].addr;
+        drawn_editors(&ix, &steps(&ix, &ix.func(start).unwrap()))
+    }
+
+    /// macOS Stable 2.0.102170: the pane comes back from its slot long before the editor's
+    /// offset, and an entity cloned from 0x10 is followed by the lookup of another one.
+    #[test]
+    fn an_arm64_editor_is_the_entity_whose_own_id_is_looked_up() {
+        assert_eq!(drawn_arm64([0x80, 0x40]), [0x1A80]);
+        assert_eq!(drawn_arm64([0x40, 0x80]), [0x10]);
+        assert!(drawn_arm64([0x80, 0x80]).is_empty());
     }
 
     #[test]

@@ -112,7 +112,7 @@ fn row_style(shown: Shown) -> Style {
 }
 
 /// The count, the limit, how many messages the text becomes and the colour.
-type Shown = (usize, usize, usize, Tone);
+pub type Shown = (usize, usize, usize, Tone);
 /// What the count in the client's button row shows; `None`: nothing.
 static SHOWN: Mutex<Option<Shown>> = Mutex::new(None);
 /// When the button row's render last ran ([`now_ms`], 0 never): while it does, the count is drawn
@@ -127,7 +127,7 @@ fn row_active() -> bool {
 }
 
 /// Sets what the row shows; whether that is not what it showed.
-fn show(value: Option<Shown>) -> bool {
+pub fn show(value: Option<Shown>) -> bool {
     match SHOWN.lock() {
         Ok(mut shown) => std::mem::replace(&mut *shown, value) != value,
         Err(_) => false,
@@ -138,6 +138,18 @@ fn show(value: Option<Shown>) -> bool {
 /// drawn inside the composer's render, and sees what the composer's hook worked out in the
 /// render before).
 static COMPOSER_ENTITY: AtomicU64 = AtomicU64::new(0);
+
+/// The entity of the composer drawn last, 0 before the first, and setting it: for macOS'
+/// `pane_draft`, which stands in for this file's composer hook there.
+#[cfg(any(target_os = "macos", test))]
+pub fn composer_entity() -> u64 {
+    COMPOSER_ENTITY.load(Ordering::Acquire)
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub fn set_composer_entity(entity: u64) {
+    COMPOSER_ENTITY.store(entity, Ordering::Release);
+}
 
 /// The count's block in the button row: the same pieces, with a gap before the buttons.
 fn row_style_in_row(shown: Shown) -> Style {
