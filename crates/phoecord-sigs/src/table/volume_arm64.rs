@@ -17,9 +17,9 @@ use crate::{
 };
 
 /// `movz wN, #0x4348, lsl #16`, the upper half of `200.0`, without `wN`.
-const MAKES_200: u32 = 0x52A8_6900;
+pub(crate) const MAKES_200: u32 = 0x52A8_6900;
 /// The same for `100.0`.
-const MAKES_100: u32 = 0x52A8_5900;
+pub(crate) const MAKES_100: u32 = 0x52A8_5900;
 /// The same for `1.0`.
 const MAKES_1: u32 = 0x52A7_F000;
 
@@ -31,7 +31,7 @@ const EQ: u8 = 0;
 
 /// The single precision instructions the shapes are made of.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Fp {
+pub(crate) enum Fp {
     /// `fmov sD, wN`.
     FromGp {
         d: u8,
@@ -98,7 +98,7 @@ enum Fp {
     Other,
 }
 
-fn fp(word: u32) -> Fp {
+pub(crate) fn fp(word: u32) -> Fp {
     let d = (word & 0x1F) as u8;
     let n = ((word >> 5) & 0x1F) as u8;
     let m = ((word >> 16) & 0x1F) as u8;
@@ -136,13 +136,13 @@ fn expand(imm: u8) -> f32 {
 }
 
 /// The words around one place that makes `200.0`, `at(0)` being the `movz`.
-struct Site<'c> {
-    code: &'c [u32],
-    index: usize,
+pub(crate) struct Site<'c> {
+    pub(crate) code: &'c [u32],
+    pub(crate) index: usize,
 }
 
 impl Site<'_> {
-    fn word(&self, delta: isize) -> u32 {
+    pub(crate) fn word(&self, delta: isize) -> u32 {
         self.index
             .checked_add_signed(delta)
             .and_then(|at| self.code.get(at))
@@ -150,7 +150,7 @@ impl Site<'_> {
             .unwrap_or(0)
     }
 
-    fn at(&self, delta: isize) -> Fp {
+    pub(crate) fn at(&self, delta: isize) -> Fp {
         fp(self.word(delta))
     }
 
@@ -167,7 +167,7 @@ impl Site<'_> {
 
     /// `v` when the three instructions ending `before` the `movz` are `fcmp v, #0.0;
     /// movi z, #0; fcsel f, z, v, mi`, with the register `f` of `max(v, 0)`.
-    fn floored(&self, before: isize) -> Option<(u8, u8)> {
+    pub(crate) fn floored(&self, before: isize) -> Option<(u8, u8)> {
         match (self.at(before - 2), self.at(before - 1), self.at(before)) {
             (Fp::CmpZero { n: v }, Fp::Zero { d: zero }, Fp::Csel { d, n, m, cond: MI })
                 if n == zero && m == v =>
@@ -180,9 +180,14 @@ impl Site<'_> {
 
     /// The register `min(floor, ceiling)` goes to when the two instructions after the `fmov` are
     /// `fcmp floor, ceiling; fcsel d, ceiling, floor, gt`.
-    fn capped(&self, floor: u8) -> Option<u8> {
-        let ceiling = self.ceiling()?;
-        match (self.at(2), self.at(3)) {
+    pub(crate) fn capped(&self, floor: u8) -> Option<u8> {
+        self.capped_by(self.ceiling()?, floor, 2)
+    }
+
+    /// [`Site::capped`] with the ceiling in the register `ceiling` and the compare `after` words
+    /// on.
+    pub(crate) fn capped_by(&self, ceiling: u8, floor: u8, after: isize) -> Option<u8> {
+        match (self.at(after), self.at(after + 1)) {
             (
                 Fp::Cmp { n, m },
                 Fp::Csel {

@@ -18,7 +18,7 @@ pub mod views;
 pub mod voice;
 pub mod voice_over;
 pub mod volume;
-mod volume_arm64;
+pub(crate) mod volume_arm64;
 
 /// The table names [`locate`] covers, in the order it reports them.
 pub const NAMES: &[&str] = &[
