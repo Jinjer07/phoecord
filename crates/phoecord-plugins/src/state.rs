@@ -548,6 +548,13 @@ impl VoiceStates {
         self.quiet.get(&user).copied()
     }
 
+    /// Everyone in voice, with how they are silenced.
+    pub fn everyone(&self) -> impl Iterator<Item = (u64, Option<Quiet>)> + '_ {
+        self.users
+            .keys()
+            .map(|&user| (user, self.quiet.get(&user).copied()))
+    }
+
     /// The channel a user is in.
     pub fn channel_of(&self, user: u64) -> Option<u64> {
         self.users.get(&user).map(|&(_, c)| c)

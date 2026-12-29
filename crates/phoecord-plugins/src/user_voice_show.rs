@@ -39,12 +39,32 @@ use phoecord_core::client_link::ClientLink;
 use phoecord_core::route::lists_messages;
 use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
 use std::collections::{BTreeMap, HashMap};
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::Duration;
 
 const PLUGIN_ID: &str = "user_voice_show";
 /// Messages whose author is kept for the header icon, the oldest dropped first.
 const AUTHORS: usize = 4096;
 const GREEN: u32 = 0x23A55A;
 const RED: u32 = 0xF23F43;
+
+/// The voice events seen by this process, for [`wait_changed`].
+static CHANGES: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
+
+/// The number of voice events so far.
+pub fn generation() -> u64 {
+    *CHANGES.0.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Waits up to `limit` for a voice event after generation `seen`; returns the generation then.
+pub fn wait_changed(seen: u64, limit: Duration) -> u64 {
+    let count = CHANGES.0.lock().unwrap_or_else(PoisonError::into_inner);
+    let (count, _) = CHANGES
+        .1
+        .wait_timeout_while(count, limit, |count| *count == seen)
+        .unwrap_or_else(PoisonError::into_inner);
+    *count
+}
 
 /// The icon of someone in voice: its glyph and colour.
 pub fn icon(quiet: Option<Quiet>) -> (&'static str, u32) {
@@ -159,6 +179,9 @@ impl State {
         }
         if is_one_of(name, VoiceStates::EVENTS) {
             self.voice.observe(name, d);
+            let (count, changed) = &CHANGES;
+            *count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+            changed.notify_all();
         }
     }
 
@@ -268,6 +291,12 @@ impl Voice {
     /// The channel `user` is in voice in, if any.
     pub fn channel_of(&self, user: u64) -> Option<u64> {
         self.0.lock().voice.channel_of(user)
+    }
+
+    /// Everyone in voice, with how they are silenced (what the proxy pushes to a loader that draws
+    /// the badges itself, `voice.push`).
+    pub fn everyone(&self) -> HashMap<u64, Option<Quiet>> {
+        self.0.lock().voice.everyone().collect()
     }
 
     /// Whether the other user of the one-to-one DM `channel` is in voice.
@@ -509,6 +538,36 @@ mod tests {
                 .map(|s| vec![("user".to_string(), s.to_string())])
                 .unwrap_or_default(),
         }
+    }
+
+    #[test]
+    fn everyone_in_voice_is_told_with_how_they_are_silenced() {
+        let voice = Voice::default();
+        let before = generation();
+        for (user, channel, more) in [
+            (1, "\"5\"", ""),
+            (2, "\"5\"", r#","self_mute":true"#),
+            (3, "\"6\"", r#","self_mute":true,"self_deaf":true"#),
+            (4, "\"6\"", ""),
+            (4, "null", ""),
+        ] {
+            voice.observe(
+                "VOICE_STATE_UPDATE",
+                &j(&format!(
+                    r#"{{"guild_id":"9","user_id":"{user}","channel_id":{channel}{more}}}"#
+                )),
+            );
+        }
+        assert_eq!(
+            voice.everyone(),
+            HashMap::from([
+                (1, None),
+                (2, Some(Quiet::Muted)),
+                (3, Some(Quiet::Deafened))
+            ])
+        );
+        // Other tests' events count too: at least these five.
+        assert!(wait_changed(before, Duration::ZERO) >= before + 5);
     }
 
     #[test]

@@ -11,6 +11,10 @@
 //! in the status colour (as Vencord's), a node SVG leaf of the message header's (`svg_new`,
 //! `push_svg`); where the leaf is not located it stays a text glyph.
 //!
+//! macOS (arm64, #1657) draws the voice badge alone, without the tooltip and the click. There the
+//! hooks are on the entries of the builder, its copy and the adds, which nothing but the rows calls
+//! (`MemberNodes::add_funcs`), and who is in voice comes from the proxy (`hooks::voice_feed`).
+//!
 //! Third-party code (EUPL-1.2): see LICENSES/.
 //!
 //! What is drawn comes from the same plugin state the 0.1.0.2498 member-row surfaces read:
@@ -186,8 +190,12 @@ pub fn inline_text(text: &str) -> [u8; 24] {
     super::header_nodes::inline_text(text)
 }
 
+#[cfg(target_os = "macos")]
+pub use install::prepare_entries;
 #[cfg(all(windows, target_arch = "x86_64"))]
-pub use install::{Decorate, Explain, NodeFns, SvgFns, prepare};
+pub use install::{Decorate, Explain, prepare};
+#[cfg(any(all(windows, target_arch = "x86_64"), target_os = "macos"))]
+pub use install::{NodeFns, SvgFns};
 
 /// What the plugins know about one member row, for the log of the first rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -266,7 +274,7 @@ pub fn explain_row(user: u64, facts: RowFacts) -> String {
     why.join(", ")
 }
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(all(windows, target_arch = "x86_64"), target_os = "macos"))]
 mod install {
     use super::{ICON_SIZE, LEAF, Piece, inline_text};
     use crate::hook::HookError;
@@ -278,10 +286,18 @@ mod install {
 
     /// `builder(user_id, ..) -> node`: four registers and up to four stack words are passed on;
     /// the spare ones are the caller's own stack, which the builder never reads.
-    type BuilderFn =
-        unsafe extern "C" fn(u64, usize, usize, usize, usize, usize, usize, usize) -> *mut c_void;
+    type BuilderFn = unsafe extern "C-unwind" fn(
+        u64,
+        usize,
+        usize,
+        usize,
+        usize,
+        usize,
+        usize,
+        usize,
+    ) -> *mut c_void;
     /// `add(row, &parts) -> row`.
-    type AddFn = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
+    type AddFn = unsafe extern "C-unwind" fn(*mut c_void, *mut c_void) -> *mut c_void;
     type ChildNodeFn = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
     type NodeNewFn = unsafe extern "C" fn() -> *mut c_void;
     type TextColorFn = unsafe extern "C" fn(*mut c_void, u32) -> *mut c_void;
@@ -334,7 +350,7 @@ mod install {
     }
 
     struct State {
-        builder: BuilderFn,
+        builders: [Option<BuilderFn>; BUILDERS],
         adds: [Option<AddFn>; ADDS],
         child_node: ChildNodeFn,
         node_new: NodeNewFn,
@@ -362,7 +378,10 @@ mod install {
 
     /// One detour per call adding a name, as each may call its own copy of `add`.
     const ADDS: usize = 4;
+    /// The builder, and the copy of it macOS keeps.
+    const BUILDERS: usize = 2;
     /// The most builder calls hooked.
+    #[cfg(windows)]
     const SITES: usize = 8;
     /// Snowflakes from 2015 on are far above this; anything below is not a user id.
     const MIN_SNOWFLAKE: u64 = 1 << 40;
@@ -383,6 +402,47 @@ mod install {
         }
     }
 
+    /// Keeps what the detours call and draw with.
+    ///
+    /// # Safety
+    /// `fns` must be the client's node functions with the signatures above.
+    unsafe fn keep(
+        builders: [Option<BuilderFn>; BUILDERS],
+        adds: [Option<AddFn>; ADDS],
+        fns: NodeFns,
+        decorate: Decorate,
+        explain: Explain,
+        log: LogFn,
+    ) -> Result<(), HookError> {
+        // SAFETY: the caller's contract for each address and signature.
+        let state = unsafe {
+            State {
+                builders,
+                adds,
+                child_node: std::mem::transmute::<usize, ChildNodeFn>(fns.child_node),
+                node_new: std::mem::transmute::<usize, NodeNewFn>(fns.node_new),
+                text_color: std::mem::transmute::<usize, TextColorFn>(fns.text_color),
+                push_text: std::mem::transmute::<usize, PushTextFn>(fns.push_text),
+                style_mut: fns
+                    .style
+                    .map(|at| std::mem::transmute::<usize, StyleMutFn>(at)),
+                svg: fns.svg.filter(|svg| svg.fits()).map(|svg| Svg {
+                    new: std::mem::transmute::<usize, SvgNewFn>(svg.new),
+                    push: std::mem::transmute::<usize, PushSvgFn>(svg.push),
+                    color: svg.color,
+                }),
+                decorate,
+                explain,
+                log,
+                breaker: Breaker::new("member_nodes"),
+            }
+        };
+        if STATE.set(state).is_err() {
+            return Err(HookError::Detour("member nodes already prepared".into()));
+        }
+        Ok(())
+    }
+
     /// Points every call of the name builder at [`builder_detour`] and every call adding the name
     /// at [`add_detour`]. Returns how many calls were pointed.
     ///
@@ -390,6 +450,7 @@ mod install {
     /// `builder` must be the member name builder, `sites` `call rel32`s of it reading at most
     /// `stack_args <= 4` stack words, `adds` `call rel32`s of two-argument adds of a node to a
     /// row, and `fns` the client's node functions with the signatures above.
+    #[cfg(windows)]
     #[expect(
         clippy::too_many_arguments,
         reason = "the located sites, the client's functions and the two callbacks"
@@ -420,32 +481,19 @@ mod install {
             // SAFETY: the caller's contract: a two-argument add.
             *slot = Some(unsafe { std::mem::transmute::<usize, AddFn>(target) });
         }
-        // SAFETY: the caller's contract for each address and signature.
-        let state = unsafe {
-            State {
-                builder: std::mem::transmute::<usize, BuilderFn>(builder),
-                adds: originals,
-                child_node: std::mem::transmute::<usize, ChildNodeFn>(fns.child_node),
-                node_new: std::mem::transmute::<usize, NodeNewFn>(fns.node_new),
-                text_color: std::mem::transmute::<usize, TextColorFn>(fns.text_color),
-                push_text: std::mem::transmute::<usize, PushTextFn>(fns.push_text),
-                style_mut: fns
-                    .style
-                    .map(|at| std::mem::transmute::<usize, StyleMutFn>(at)),
-                svg: fns.svg.filter(|svg| svg.fits()).map(|svg| Svg {
-                    new: std::mem::transmute::<usize, SvgNewFn>(svg.new),
-                    push: std::mem::transmute::<usize, PushSvgFn>(svg.push),
-                    color: svg.color,
-                }),
+        // SAFETY: the caller's contract for the address and its signature.
+        let builder_fn = unsafe { std::mem::transmute::<usize, BuilderFn>(builder) };
+        // SAFETY: the caller's contract for `fns`.
+        unsafe {
+            keep(
+                [Some(builder_fn), None],
+                originals,
+                fns,
                 decorate,
                 explain,
                 log,
-                breaker: Breaker::new("member_nodes"),
-            }
-        };
-        if STATE.set(state).is_err() {
-            return Err(HookError::Detour("member nodes already prepared".into()));
-        }
+            )
+        }?;
         let mut pointed = 0;
         for &site in sites {
             // SAFETY: a `call rel32` of the builder (caller's contract); the detour takes and
@@ -453,7 +501,7 @@ mod install {
             let old = unsafe {
                 crate::hooks::context_menu::redirect_call(
                     site,
-                    builder_detour as *const () as usize,
+                    builder_detour::<0> as *const () as usize,
                 )
             }?;
             if old != builder {
@@ -479,6 +527,7 @@ mod install {
     }
 
     /// The target of the `call rel32` at `site`.
+    #[cfg(windows)]
     fn call_target(site: usize) -> Option<usize> {
         use crate::hooks::abi::Memory;
         let mut b = [0u8; 5];
@@ -489,8 +538,64 @@ mod install {
         (site + 5).checked_add_signed(rel as isize)
     }
 
+    /// Hooks the entries of the name `builders` and of the `adds`, all absolute addresses, in
+    /// `set`; the caller installs it.
+    ///
+    /// # Safety
+    /// `builders` must be the member name builder and its copies, taking register arguments only,
+    /// `adds` the two-argument adds of a built name to its row, called from nowhere else, and
+    /// `fns` the client's node functions.
+    #[cfg(target_os = "macos")]
+    pub unsafe fn prepare_entries(
+        set: &mut crate::hook::HookSet,
+        builders: &[usize],
+        adds: &[usize],
+        mut fns: NodeFns,
+        decorate: Decorate,
+        explain: Explain,
+        log: LogFn,
+    ) -> Result<(), HookError> {
+        if builders.len() > BUILDERS || adds.len() > ADDS || adds.is_empty() {
+            return Err(HookError::Detour(format!(
+                "{} name builders and {} adds",
+                builders.len(),
+                adds.len()
+            )));
+        }
+        if let Some(svg) = &mut fns.svg {
+            // The leaf is returned through `x8`.
+            svg.new = crate::macos::call::sret_thunk(svg.new)?;
+        }
+        let mut names = [None; BUILDERS];
+        let detours: [BuilderFn; BUILDERS] = [builder_detour::<0>, builder_detour::<1>];
+        for ((slot, &at), detour) in names.iter_mut().zip(builders).zip(detours) {
+            // SAFETY: the caller's contract; the detour has the builder's ABI, and what the hook
+            // gives back is called as the builder.
+            *slot = Some(unsafe {
+                let hook = set.add(at as *const (), detour as *const ())?;
+                std::mem::transmute::<*const (), BuilderFn>(hook.original())
+            });
+        }
+        let mut rows = [None; ADDS];
+        let detours: [AddFn; ADDS] = [
+            add_detour::<0>,
+            add_detour::<1>,
+            add_detour::<2>,
+            add_detour::<3>,
+        ];
+        for ((slot, &at), detour) in rows.iter_mut().zip(adds).zip(detours) {
+            // SAFETY: as above, for an add.
+            *slot = Some(unsafe {
+                let hook = set.add(at as *const (), detour as *const ())?;
+                std::mem::transmute::<*const (), AddFn>(hook.original())
+            });
+        }
+        // SAFETY: the caller's contract for `fns`, the leaf's constructor behind its thunk.
+        unsafe { keep(names, rows, fns, decorate, explain, log) }
+    }
+
     /// Notes the user id the name builder takes, then runs it with every argument as it came.
-    unsafe extern "C" fn builder_detour(
+    unsafe extern "C-unwind" fn builder_detour<const COPY: usize>(
         user_id: u64,
         a1: usize,
         a2: usize,
@@ -503,13 +608,16 @@ mod install {
         let Some(state) = STATE.get() else {
             return std::ptr::null_mut();
         };
+        let Some(builder) = state.builders[COPY] else {
+            return std::ptr::null_mut();
+        };
         BUILT_FOR.set(user_id);
         // SAFETY: forwards the builder's own arguments.
-        unsafe { (state.builder)(user_id, a1, a2, a3, a4, a5, a6, a7) }
+        unsafe { builder(user_id, a1, a2, a3, a4, a5, a6, a7) }
     }
 
     /// Adds the built name to the row, then PhoeCord's marks for the user the builder took.
-    unsafe extern "C" fn add_detour<const SITE: usize>(
+    unsafe extern "C-unwind" fn add_detour<const SITE: usize>(
         row: *mut c_void,
         parts: *mut c_void,
     ) -> *mut c_void {
@@ -571,6 +679,7 @@ mod install {
         });
         for piece in pieces {
             // A piece with a hint is a node of its own, which is what gets the tooltip.
+            #[cfg(windows)]
             if let (Some(svg), Some(path), Some(hint)) = (state.svg, piece.icon, &piece.hint) {
                 // SAFETY: as below; the node is PhoeCord's own until the row takes it.
                 let next = unsafe {
@@ -709,6 +818,153 @@ mod install {
 mod tests {
     use super::*;
     use phoecord_plugins::platform_indicators::Platform;
+
+    /// Stand-ins for the client's functions in their arm64 shapes, noting what they are given.
+    #[cfg(target_os = "macos")]
+    mod client {
+        use std::ffi::c_void;
+        use std::sync::Mutex;
+
+        pub static CALLS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+        pub fn note(call: String) {
+            CALLS.lock().unwrap().push(call);
+        }
+
+        /// The icon's leaf, returned through `x8`.
+        #[repr(C)]
+        pub struct Icon {
+            head: u64,
+            tint: [u32; 2],
+            rest: [u64; 5],
+        }
+
+        #[inline(never)]
+        pub extern "C-unwind" fn builder(user: u64, a: usize, b: usize) -> *mut c_void {
+            note(format!("build {user} {a} {b}"));
+            0x10 as *mut c_void
+        }
+        #[inline(never)]
+        pub extern "C-unwind" fn copy(user: u64, a: usize, b: usize) -> *mut c_void {
+            note(format!("copy {user} {a} {b}"));
+            0x20 as *mut c_void
+        }
+        #[inline(never)]
+        pub extern "C-unwind" fn add(row: *mut c_void, parts: *mut c_void) -> *mut c_void {
+            note(format!("add {row:?} {parts:?}"));
+            row
+        }
+        pub extern "C" fn child_node(row: *mut c_void, node: *mut c_void) -> *mut c_void {
+            note(format!("child {row:?} {node:?}"));
+            row
+        }
+        pub extern "C" fn node_new() -> *mut c_void {
+            0x30 as *mut c_void
+        }
+        pub extern "C" fn text_color(node: *mut c_void, rgba: u32) -> *mut c_void {
+            note(format!("color {rgba:x}"));
+            node
+        }
+        pub unsafe extern "C" fn push_text(
+            node: *mut c_void,
+            text: *const [u8; 24],
+        ) -> *mut c_void {
+            // SAFETY: the hook's own inline text.
+            note(format!(
+                "text {:?}",
+                unsafe { &*text } == &super::inline_text(" ")
+            ));
+            node
+        }
+        pub unsafe extern "C" fn svg_new(path: *const u8, len: usize, size: f32) -> Icon {
+            // SAFETY: the hook's own path.
+            let path = unsafe { std::slice::from_raw_parts(path, len) };
+            note(format!("svg {} {size}", str::from_utf8(path).unwrap()));
+            Icon {
+                head: 7,
+                tint: [0; 2],
+                rest: [9; 5],
+            }
+        }
+        pub unsafe extern "C" fn svg_push(row: *mut c_void, leaf: *const Icon) -> *mut c_void {
+            // SAFETY: the leaf the hook had built.
+            let leaf = unsafe { &*leaf };
+            let whole = leaf.head == 7 && leaf.rest == [9; 5];
+            note(format!("push {row:?} {:x?} {whole}", leaf.tint));
+            row
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_macos_row_gets_the_badge_of_who_its_name_was_built_for() {
+        use phoecord_plugins::state::Quiet;
+        use std::ffi::c_void;
+        const IN_VOICE: u64 = 1 << 50;
+        let fns = NodeFns {
+            child_node: client::child_node as *const () as usize,
+            node_new: client::node_new as *const () as usize,
+            text_color: client::text_color as *const () as usize,
+            push_text: client::push_text as *const () as usize,
+            style: None,
+            svg: Some(SvgFns {
+                new: client::svg_new as *const () as usize,
+                push: client::svg_push as *const () as usize,
+                color: 8,
+                size: size_of::<client::Icon>(),
+            }),
+        };
+        let builders = [
+            client::builder as *const () as usize,
+            client::copy as *const () as usize,
+        ];
+        let adds = [client::add as *const () as usize];
+        let mut set = crate::hook::HookSet::new();
+        // SAFETY: the stand-ins above have the client's shapes.
+        set.install_new(|set| unsafe {
+            prepare_entries(
+                set,
+                &builders,
+                &adds,
+                fns,
+                Box::new(|user| {
+                    let badge = (user == IN_VOICE).then(|| Badge::of(Some(Quiet::Muted)));
+                    pieces(badge.map(|badge| (badge, None)), &[], None, &[])
+                }),
+                Box::new(|_| String::new()),
+                std::sync::Arc::new(|_: &str| {}),
+            )
+        })
+        .unwrap();
+        type Build = extern "C-unwind" fn(u64, usize, usize) -> *mut c_void;
+        type Add = extern "C-unwind" fn(*mut c_void, *mut c_void) -> *mut c_void;
+        let row = 0x40 as *mut c_void;
+        // Called through pointers the optimizer does not follow, as the client's code would.
+        let add = std::hint::black_box(client::add as Add);
+        let drawn = |build: Option<Build>, user: u64| {
+            client::CALLS.lock().unwrap().clear();
+            if let Some(build) = build {
+                std::hint::black_box(build)(user, 1, 2);
+            }
+            assert_eq!(add(row, 0x50 as *mut c_void), row);
+            std::mem::take(&mut *client::CALLS.lock().unwrap())
+        };
+        let badge = [
+            "add 0x40 0x50",
+            "text true",
+            "child 0x40 0x30",
+            "svg icons/MicrophoneSlash.svg 14",
+            "push 0x40 [1, f23f43ff] true",
+        ];
+        for (build, name) in [(client::builder as Build, "build"), (client::copy, "copy")] {
+            let calls = drawn(Some(build), IN_VOICE);
+            assert_eq!(calls[0], format!("{name} {IN_VOICE} 1 2"));
+            assert_eq!(calls[1..], badge);
+        }
+        // Not in voice, and an add no name was built for.
+        assert_eq!(drawn(Some(client::builder), 1 << 51).len(), 2);
+        assert_eq!(drawn(None, 0), ["add 0x40 0x50"]);
+    }
 
     #[test]
     fn a_row_says_why_it_got_no_crown() {

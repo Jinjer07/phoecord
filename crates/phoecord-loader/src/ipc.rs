@@ -58,6 +58,8 @@
 //! | `mic.push` | proxy → loader | `id`, `until?`, `gain?`, `samples?`, `more?` (SoundboardToVoice: play a sound, or without `gain` ask about the microphone) |
 //! | `mic.done` | loader → proxy | `id`, `mic` ([`WireMic`]), `full?` (the answer, on its own connection) |
 //! | `voice.outcome` | loader → proxy | `works` (whether the voice server answered, for the bypass ladder) |
+//! | `voice.sub` | loader → proxy | who is in voice (UserVoiceShow's badges in a macOS member list); the proxy keeps this connection and pushes `voice.push` lines on it |
+//! | `voice.push` | proxy → loader | `reset?`, `open`, `muted`, `deafened` (user ids now in voice, by how they are silenced), `remove` (user ids that left); see [`voice_lines`] |
 //! | `fonts.sub` | loader → proxy | subscribe to FontLoader's active cached font packs; the proxy keeps this connection and pushes `fonts.push` lines on it |
 //! | `fonts.push` | proxy → loader | `generation`, `main?`, `mono?` ([`WireFontPack`]: family, slug, files; no font bytes) |
 //!
@@ -550,6 +552,27 @@ pub enum Msg {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         remove: Vec<u64>,
     },
+    /// Subscribe to who is in voice: the loader draws UserVoiceShow's badges and sees no gateway
+    /// itself (macOS). An older proxy drops the connection, and no badge is drawn.
+    #[serde(rename = "voice.sub")]
+    VoiceSub,
+    /// A change to who is in voice (pushed on `voice.sub`): `reset` first empties the loader's
+    /// copy; everyone in `open`, `muted` and `deafened` is in voice, silenced as the list says,
+    /// and everyone in `remove` left. No channel is named. A line with nothing in it is a
+    /// keep-alive.
+    #[serde(rename = "voice.push")]
+    VoicePush {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reset: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        open: Vec<u64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        muted: Vec<u64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        deafened: Vec<u64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remove: Vec<u64>,
+    },
     /// Subscribe to the track SpotifyControls asked Spotify for while your status is Invisible or
     /// the track is paused (no gateway event names it then): the loader's card shows it. An older proxy drops the
     /// connection.
@@ -867,6 +890,46 @@ pub fn logger_lines(reset: bool, marks: Vec<WireMark>, remove: &[u64]) -> Vec<Ms
         });
     } else if let Some(Msg::LoggerPush { reset: r, .. }) = lines.first_mut() {
         *r = reset;
+    }
+    lines
+}
+
+/// The `voice.push` lines that put `users` in voice and take `remove` out, `reset` on the first.
+/// Always at least one line.
+pub fn voice_lines(
+    reset: bool,
+    users: &[(u64, Option<phoecord_plugins::state::Quiet>)],
+    remove: &[u64],
+) -> Vec<Msg> {
+    use phoecord_plugins::state::Quiet;
+    let mut lines: Vec<Msg> = users
+        .chunks(GATE_CHUNK)
+        .map(|chunk| {
+            let of = |quiet| {
+                let these = chunk.iter().filter(|(_, q)| *q == quiet);
+                these.map(|&(user, _)| user).collect()
+            };
+            Msg::VoicePush {
+                reset: false,
+                open: of(None),
+                muted: of(Some(Quiet::Muted)),
+                deafened: of(Some(Quiet::Deafened)),
+                remove: Vec::new(),
+            }
+        })
+        .collect();
+    // With nothing to say, the one empty line a reset or a keep-alive is.
+    let none = (users.is_empty() && remove.is_empty()).then(Vec::new);
+    let gone = remove.chunks(GATE_CHUNK).map(<[u64]>::to_vec);
+    lines.extend(gone.chain(none).map(|remove| Msg::VoicePush {
+        reset: false,
+        open: Vec::new(),
+        muted: Vec::new(),
+        deafened: Vec::new(),
+        remove,
+    }));
+    if let Some(Msg::VoicePush { reset: first, .. }) = lines.first_mut() {
+        *first = reset;
     }
     lines
 }
@@ -2071,6 +2134,27 @@ mod tests {
             assert!(wire.len() < 128);
             assert_eq!(super::decode_line(&wire).unwrap(), msg);
         }
+    }
+
+    #[test]
+    fn a_full_voice_push_fits_its_lines() {
+        use phoecord_plugins::state::Quiet;
+        let kinds = [None, Some(Quiet::Muted), Some(Quiet::Deafened)];
+        let users: Vec<_> = (0..super::GATE_CHUNK + 1)
+            .map(|i| (u64::MAX - i as u64, kinds[i % 3]))
+            .collect();
+        let gone: Vec<u64> = users.iter().map(|&(user, _)| user).collect();
+        let lines = super::voice_lines(true, &users, &gone);
+        assert_eq!(lines.len(), 4);
+        for (i, msg) in lines.iter().enumerate() {
+            let wire = super::encode_line(msg).unwrap();
+            assert!(wire.len() <= super::MAX_LINE, "{}", wire.len());
+            assert_eq!(super::decode_line(&wire).unwrap(), *msg);
+            assert!(matches!(msg, super::Msg::VoicePush { reset, .. } if *reset == (i == 0)));
+        }
+        let wire = super::encode_line(&super::Msg::VoiceSub).unwrap();
+        assert_eq!(super::decode_line(&wire).unwrap(), super::Msg::VoiceSub);
+        assert_eq!(super::voice_lines(false, &[], &[]).len(), 1);
     }
 
     #[test]

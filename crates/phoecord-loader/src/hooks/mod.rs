@@ -455,6 +455,9 @@ pub mod view_wrap;
 /// UserVoiceShow's speaker icon on the DM list (task P.82).
 #[cfg(feature = "dll")]
 pub mod voice_dm;
+/// Who is in voice, pushed by the proxy for the member list's badges on macOS.
+#[cfg(all(feature = "dll", any(target_os = "macos", test)))]
+pub mod voice_feed;
 /// FakeDeafen's marks on your own voice row (P.98).
 pub mod voice_mark;
 /// VoiceTimeMachine's state, hotkey and saving; its red mark is on the account panel.

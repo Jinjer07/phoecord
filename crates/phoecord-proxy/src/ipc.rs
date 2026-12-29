@@ -647,6 +647,7 @@ pub fn serve_connection<R: BufRead, W: Write>(
                     FAKE_TICK,
                 );
             }
+            Msg::VoiceSub => break serve_voice(&mut writer, GATE_TICK),
             Msg::SpotifySub => {
                 #[cfg(windows)]
                 crate::media::watch();
@@ -696,6 +697,7 @@ pub fn serve_connection<R: BufRead, W: Write>(
             | Msg::PicturesPush { .. }
             | Msg::TranslatePush { .. }
             | Msg::FakeNitroPush { .. }
+            | Msg::VoicePush { .. }
             | Msg::SpotifyPush { .. }
             | Msg::MicPush { .. }
             | Msg::ReplayPush { .. }
@@ -1275,6 +1277,53 @@ fn serve_spotify<W: Write>(
             return format!("spotify push: write failed: {e}");
         }
         player.wait_asked(seen, tick);
+    }
+}
+
+type InVoice = HashMap<u64, Option<phoecord_plugins::state::Quiet>>;
+
+/// The lines that bring a loader's copy of who is in voice from `sent` (`None`: it has none) to
+/// `now`. Empty when nothing changed.
+fn voice_changes(sent: Option<&InVoice>, now: &InVoice) -> Vec<Msg> {
+    let mut put: Vec<_> = now
+        .iter()
+        .filter(|&(user, quiet)| sent.and_then(|sent| sent.get(user)) != Some(quiet))
+        .map(|(&user, &quiet)| (user, quiet))
+        .collect();
+    put.sort_unstable_by_key(|&(user, _)| user);
+    let mut gone: Vec<u64> = sent
+        .into_iter()
+        .flat_map(HashMap::keys)
+        .copied()
+        .filter(|user| !now.contains_key(user))
+        .collect();
+    gone.sort_unstable();
+    if sent.is_some() && put.is_empty() && gone.is_empty() {
+        return Vec::new();
+    }
+    ipc::voice_lines(sent.is_none(), &put, &gone)
+}
+
+/// Pushes who is in voice to the loader on `writer`: everyone at once, then what each voice event
+/// changed, until a write fails. Returns why it ended, for the log.
+fn serve_voice<W: Write>(writer: &mut W, tick: Duration) -> String {
+    use phoecord_plugins::user_voice_show::{generation, shared_voice, wait_changed};
+    let voice = shared_voice();
+    let mut sent = None;
+    loop {
+        let seen = generation();
+        let now = voice.everyone();
+        let mut lines = voice_changes(sent.as_ref(), &now);
+        sent = Some(now);
+        if lines.is_empty() {
+            lines = ipc::voice_lines(false, &[], &[]);
+        }
+        if let Err(e) = lines.iter().try_for_each(|m| reply_to(writer, m)) {
+            return format!("voice push: write failed: {e}");
+        }
+        if wait_changed(seen, tick) != seen {
+            std::thread::sleep(GATE_DEBOUNCE);
+        }
     }
 }
 
@@ -1903,6 +1952,39 @@ mod tests {
         // The first push of nothing still says the copy is empty.
         let empty = LoggerPusher::default().next(&Vec::new());
         assert!(matches!(&empty[..], [Msg::LoggerPush { reset: true, .. }]));
+    }
+
+    #[test]
+    fn the_voice_push_sends_everyone_first_then_only_the_difference() {
+        use phoecord_plugins::state::Quiet;
+        let push =
+            |reset, open: &[u64], muted: &[u64], deafened: &[u64], remove: &[u64]| Msg::VoicePush {
+                reset,
+                open: open.to_vec(),
+                muted: muted.to_vec(),
+                deafened: deafened.to_vec(),
+                remove: remove.to_vec(),
+            };
+        let first = InVoice::from([(1, None), (2, Some(Quiet::Muted)), (3, None)]);
+        assert_eq!(
+            voice_changes(None, &first),
+            [push(true, &[1, 3], &[2], &[], &[])]
+        );
+        assert!(voice_changes(Some(&first), &first).is_empty());
+        // 1 deafened now, 2 stays as it was, 3 left.
+        let next = InVoice::from([(1, Some(Quiet::Deafened)), (2, Some(Quiet::Muted))]);
+        assert_eq!(
+            voice_changes(Some(&first), &next),
+            [
+                push(false, &[], &[], &[1], &[]),
+                push(false, &[], &[], &[], &[3])
+            ]
+        );
+        // Nobody in voice still empties a new loader's copy.
+        assert_eq!(
+            voice_changes(None, &InVoice::new()),
+            [push(true, &[], &[], &[], &[])]
+        );
     }
 
     #[test]

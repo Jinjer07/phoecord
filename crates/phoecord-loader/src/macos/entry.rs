@@ -600,6 +600,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let enter = prepare_ctrl_enter_send(log, &mut set, scan, base);
     let pins = prepare_pin_dms(log, &mut set, scan, base);
     let crown = prepare_owner_crown(log, &mut set, scan, base);
+    let badges = prepare_voice_badges(log, &mut set, scan, base);
     if views.is_empty()
         && settings.is_none()
         && theme.is_none()
@@ -609,6 +610,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && !enter
         && pins.is_none()
         && crown.is_none()
+        && !badges
     {
         log.log("UI hooks: none went in; the client runs untouched");
         return false;
@@ -653,6 +655,12 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
             if let Some(rows) = crown {
                 log.log(&format!(
                     "{CROWN}: the client's own crown in the member list ({rows} kinds of row), not run on a Mac before"
+                ));
+            }
+            if badges {
+                crate::hooks::voice_feed::start();
+                log.log(&format!(
+                    "{VOICE}: voice badges in the member list, not run on a Mac before"
                 ));
             }
             // The plugins run in the proxy: the rows draw its MessageLogger's marks
@@ -855,6 +863,93 @@ fn prepare_pin_dms(
     }
     crate::worker::seed_pins(log);
     Some(sync.is_ok())
+}
+
+/// UserVoiceShow's id, also its name in `skip::NOT_RUN_ON_MAC`.
+const VOICE: &str = "user_voice_show";
+
+/// Prepares the hooks that put UserVoiceShow's badge after the name of who is in voice in the
+/// member list (`hooks::member_nodes`), when the plugin and its `showInMemberList` are on at start.
+/// Whether they were prepared; who is in voice then has to be asked for (`hooks::voice_feed`).
+fn prepare_voice_badges(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> bool {
+    use crate::hooks::member_nodes::{self, NodeFns, SvgFns};
+    use crate::hooks::{skip, voice_feed::IN_VOICE};
+    use phoecord_transport::config::{Config, Paths};
+    if skip::skipped("patches")
+        || !Config::load(&Paths::resolve().config).is_ok_and(|cfg| {
+            cfg.is_enabled(VOICE)
+                && crate::worker::plugin_flag(&cfg, VOICE, "showInMemberList", true)
+        })
+    {
+        return false;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{VOICE}: no badges in the member list ({why})"));
+        false
+    };
+    if let Some(why) = skip::not_run_on_mac(VOICE) {
+        return off(&why);
+    }
+    let nodes = match scan.structural.map(|s| &s.targets.layouts.member_nodes) {
+        Some(Ok(nodes)) => nodes,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural locators on this build"),
+    };
+    if nodes.stack_args > 0 {
+        return off("the name builder takes stack arguments");
+    }
+    if nodes.add_funcs.is_empty() {
+        return off("the functions adding a name to its row cannot be hooked");
+    }
+    let builders: Vec<usize> = std::iter::once(&nodes.builder)
+        .chain(&nodes.copies)
+        .map(|at| base + at)
+        .collect();
+    let adds: Vec<usize> = nodes.add_funcs.iter().map(|at| base + at).collect();
+    let fns = NodeFns {
+        child_node: base + nodes.child_node,
+        node_new: base + nodes.node_new,
+        text_color: base + nodes.text_color,
+        push_text: base + nodes.push_text,
+        style: nodes.style.map(|at| base + at),
+        svg: nodes.svg.map(|svg| SvgFns {
+            new: base + svg.new,
+            push: base + svg.push,
+            color: svg.color,
+            size: svg.size,
+        }),
+    };
+    let before = set.len();
+    // SAFETY: each address is the structural locators' answer for this image, at `base`.
+    let prepared = unsafe {
+        member_nodes::prepare_entries(
+            set,
+            &builders,
+            &adds,
+            fns,
+            Box::new(|user| {
+                let badge = IN_VOICE.badge_of(user).map(|badge| (badge, None));
+                member_nodes::pieces(badge, &[], None, &[])
+            }),
+            Box::new(|user| {
+                let known = IN_VOICE.badge_of(user).is_some();
+                if known { "in voice" } else { "not in voice" }.to_owned()
+            }),
+            std::sync::Arc::new(|line: &str| Logger::from_env().log(line)),
+        )
+    };
+    match prepared {
+        Ok(()) => true,
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e.to_string())
+        }
+    }
 }
 
 /// ForceOwnerCrown's id, also its name in `skip::NOT_RUN_ON_MAC`.
