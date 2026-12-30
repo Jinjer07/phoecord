@@ -666,6 +666,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let emojis = prepare_no_server_emojis(log, &mut set, base);
     let codecs = prepare_stream_codecs(log, &mut set, base);
     let gif_paste = prepare_gif_paste(log, &mut set, base);
+    let upload = prepare_upload_button(log, &mut set, base);
     let column = prepare_no_mosaic(log, &mut set, base);
     let headers = prepare_role_headers(log, &mut set, scan, base);
     let voices = prepare_voice_colours(log, &mut set, scan, base);
@@ -697,6 +698,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && !reply_ping
         && emojis.is_none()
         && gif_paste.is_none()
+        && upload.is_none()
         && codecs.is_none()
         && column.is_none()
         && headers.is_none()
@@ -782,8 +784,8 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                 crate::hooks::friends_page::feed();
             }
             for on in [
-                quotes, split, search, viewer, emojis, gif_paste, codecs, column, headers, voices,
-                friends, edit_last, badges, trust, jump, format, organized,
+                quotes, split, search, viewer, emojis, gif_paste, upload, codecs, column, headers,
+                voices, friends, edit_last, badges, trust, jump, format, organized,
             ]
             .into_iter()
             .flatten()
@@ -1740,6 +1742,48 @@ fn prepare_gif_paste(log: &Logger, set: &mut crate::hook::HookSet, base: usize) 
     match unsafe { gif_paste::prepare(set, base + send) } {
         Ok(()) => Some(format!(
             "{id}: a chosen GIF's link goes into the message box (GIF send rva {send:#x})"
+        )),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e.to_string())
+        }
+    }
+}
+
+/// BetterUploadButton, if the user switched it on (#1657): a click on "+" opens the file dialog,
+/// Shift+click the menu. What to log once the detour is installed. Out until a live test
+/// (`skip::not_run_on_mac`).
+fn prepare_upload_button(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{skip, upload_button};
+    use phoecord_transport::config::{Config, Paths};
+    let id = upload_button::ID;
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || skip::skipped("upload_button") || !config.is_enabled(id) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{id}: off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac(id) {
+        return off(&why);
+    }
+    let click = match crate::structural::layouts().map(|l| &l.attach_button) {
+        Some(Ok(found)) => found.click,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural locators on this build"),
+    };
+    let before = set.len();
+    // SAFETY: the target is the unique match of its locator in the image at `base`: the button's
+    // listener, which takes its four arguments in registers and returns nothing. The file dialog's
+    // opener is not located, so none is given.
+    match unsafe { upload_button::prepare(set, base + click, 0) } {
+        Ok(()) => Some(format!(
+            "{id}: a click on \"+\" picks \"Upload a File\" in its menu (click rva {click:#x})"
         )),
         Err(e) => {
             let _ = set.roll_back(before);

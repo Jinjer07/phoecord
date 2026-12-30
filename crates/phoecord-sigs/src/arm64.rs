@@ -371,6 +371,19 @@ pub const fn add_shifted(insn: Insn) -> Option<(Reg, Reg, Reg, u32)> {
     }
 }
 
+/// `(rt, rn, rm)` of `strb wt, [xn, xm]`, a byte at an offset too far for the instruction.
+#[must_use]
+pub const fn store_byte_at(insn: Insn) -> Option<(Reg, Reg, Reg)> {
+    match insn {
+        Insn::Other(word) if word & 0xFFE0_FC00 == 0x3820_6800 => Some((
+            (word & 0x1F) as Reg,
+            ((word >> 5) & 0x1F) as Reg,
+            ((word >> 16) & 0x1F) as Reg,
+        )),
+        _ => None,
+    }
+}
+
 /// `(rd, rn, rm, ra)` of `madd xd, xn, xm, xa`, an element's address where its size is no power
 /// of two.
 #[must_use]

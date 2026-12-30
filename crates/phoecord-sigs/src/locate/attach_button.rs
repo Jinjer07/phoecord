@@ -13,10 +13,16 @@
 //!
 //! Found as the one function whose head has that test, which stores those three fields and calls
 //! a function of `composer.rs`. Its unwind copy stores the same fields but calls nothing.
+//!
+//! On macOS arm64 (Stable 2.0.102170, Canary 2.0.102275) the handler has a function of its own,
+//! `fn(pane, window, cx)`, that a branch in the closure's vtable leads to. It tests the first word
+//! of the pane instead (`ldr x8, [x0]; cbz x8, end`) and stores the same three fields. The menu's
+//! kind tells it from the pane's other menu, which one more function opens the same way.
 
 use crate::{
     Found,
-    index::{Isa, Op, Step, Value},
+    arm64::{Insn, store_byte_at},
+    index::{Isa, Native, Op, Reg, Step, Value},
 };
 
 /// The menu field's offsets relative to the slot: the kind, and the shown byte.
@@ -45,8 +51,10 @@ pub fn attach_button(ix: &crate::index::Index<'_>) -> Found<AttachButton> {
     match ix.isa {
         Isa::X86_64 { win64: true } => {}
         Isa::X86_64 { win64: false } => return Err(NOT_ON_LINUX.to_owned()),
-        _ => return Err("only Windows x86-64 is supported".to_owned()),
+        Isa::Aarch64 if ix.image.format == crate::image::Format::MachO => {}
+        _ => return Err("only Windows x86-64 and macOS arm64 are supported".to_owned()),
     }
+    let arm64 = ix.isa == Isa::Aarch64;
     let composer = ix
         .source("composer.rs")
         .iter()
@@ -56,10 +64,20 @@ pub fn attach_button(ix: &crate::index::Index<'_>) -> Found<AttachButton> {
         return Err("no function of composer.rs".to_owned());
     }
     let found = ix
-        .heads(HEAD, |head| head.iter().any(tests_first_word))
+        .heads(HEAD, |head| {
+            if arm64 {
+                tests_the_pane(head)
+            } else {
+                head.iter().any(tests_first_word)
+            }
+        })
         .iter()
         .filter_map(|func| {
-            let menu = opens_menu(&func.flat_steps())?;
+            let menu = if arm64 {
+                opens_attach_menu(&func.steps())?
+            } else {
+                opens_menu(&func.flat_steps())?
+            };
             func.calls()
                 .iter()
                 .any(|c| composer.contains(c))
@@ -112,6 +130,76 @@ fn opens_menu(steps: &[Step]) -> Option<isize> {
                 })
         })
         .map(|&(_, _, offset, _)| offset)
+        .collect::<std::collections::BTreeSet<_>>();
+    match found.len() {
+        1 => found.first().copied(),
+        _ => None,
+    }
+}
+
+/// `ldr x8, [x0]; cbz x8, _`: arm64's test of the pane's first word.
+fn tests_the_pane(head: &[Step]) -> bool {
+    head.windows(2).any(|pair| {
+        matches!(
+            (pair[0].op, pair[1].native),
+            (
+                Op::Load { reg, base: 0, offset: 0, size: 8 },
+                Native::Arm64(Insn::Cbz { rt, nonzero: false, .. }),
+            ) if rt == reg
+        )
+    })
+}
+
+/// [`opens_menu`] on arm64, for the attach menu alone: the kind is stored as 0 too. The shown byte
+/// is often past what `strb` reaches, so its offset comes in a register.
+fn opens_attach_menu(steps: &[Step]) -> Option<isize> {
+    let mut constants = [None::<u64>; 32];
+    let mut cleared = std::collections::BTreeSet::<(Reg, isize)>::new();
+    let mut shown = Vec::new();
+    for step in steps {
+        let constant = |reg: Reg| constants[usize::from(reg)];
+        match step.op {
+            Op::Store {
+                value,
+                base,
+                offset,
+                size: 8,
+            } if Isa::Aarch64.is_zero(value) => {
+                cleared.insert((base, offset));
+            }
+            Op::Store {
+                value: Value::Reg(value),
+                base,
+                offset,
+                size: 1,
+            } if constant(value) == Some(0xFF) => shown.push((base, offset)),
+            _ => {}
+        }
+        if let Native::Arm64(insn) = step.native
+            && let Some((value, base, index)) = store_byte_at(insn)
+            && constant(value) == Some(0xFF)
+            && let Some(offset) = constant(index).and_then(|o| isize::try_from(o).ok())
+        {
+            shown.push((base, offset));
+        }
+        for (reg, held) in (0u32..).zip(&mut constants) {
+            if step.writes & 1 << reg != 0 {
+                *held = None;
+            }
+        }
+        if let Op::Imm { reg, value } = step.op {
+            constants[usize::from(reg)] = Some(value);
+        }
+    }
+    let found = shown
+        .into_iter()
+        .map(|(base, offset)| (base, offset - SHOWN))
+        .filter(|&(base, slot)| {
+            SLOT.contains(&slot)
+                && cleared.contains(&(base, slot))
+                && cleared.contains(&(base, slot + KIND))
+        })
+        .map(|(_, slot)| slot)
         .collect::<std::collections::BTreeSet<_>>();
     match found.len() {
         1 => found.first().copied(),
@@ -182,5 +270,48 @@ mod tests {
         let img = image(Format::Elf, vec![0xC3]);
         let ix = crate::index::Index::new(&img, Isa::X86_64 { win64: false });
         assert_eq!(attach_button(&ix), Err(NOT_ON_LINUX.to_owned()));
+    }
+
+    /// `str xzr, [x21, #slot]; str xzr, [x21, #kind]; mov w8, #shown; mov w9, #0xff;
+    /// strb w9, [x21, x8]`, with the register whose value is the kind's.
+    fn opens_on_arm64(kind: u32) -> Vec<u32> {
+        let store = |reg: u32, offset: u32| 0xF900_0000 | (offset / 8) << 10 | 21 << 5 | reg;
+        let mov = |reg: u32, value: u32| 0x5280_0000 | value << 5 | reg;
+        vec![
+            store(31, 0x1150),
+            store(kind, 0x1160),
+            mov(8, 0x1188),
+            mov(9, 0xFF),
+            0x3820_6800 | 8 << 16 | 21 << 5 | 9,
+        ]
+    }
+
+    #[test]
+    fn the_attach_menu_is_told_from_the_other_one_on_arm64() {
+        use crate::index::test_image::arm64;
+        let slot = |words: &[u32]| {
+            arm64(words, |ix| {
+                opens_attach_menu(&ix.func(BASE).unwrap().steps())
+            })
+        };
+        assert_eq!(slot(&opens_on_arm64(31)), Some(0x1150));
+        // The other menu's kind is in a register.
+        assert_eq!(slot(&opens_on_arm64(8)), None);
+        // Hidden, not shown.
+        let mut hidden = opens_on_arm64(31);
+        hidden[3] = 0x5280_0009;
+        assert_eq!(slot(&hidden), None);
+    }
+
+    #[test]
+    fn the_panes_first_word_is_tested_on_arm64() {
+        use crate::index::test_image::arm64;
+        let tests =
+            |words: &[u32]| arm64(words, |ix| tests_the_pane(&ix.func(BASE).unwrap().steps()));
+        // ldr x8, [x0]; cbz x8, +4
+        assert!(tests(&[0xF940_0008, 0xB400_0028, 0xD65F_03C0]));
+        // cbz x9; ldr x8, [x1]
+        assert!(!tests(&[0xF940_0008, 0xB400_0029, 0xD65F_03C0]));
+        assert!(!tests(&[0xF940_0028, 0xB400_0028, 0xD65F_03C0]));
     }
 }

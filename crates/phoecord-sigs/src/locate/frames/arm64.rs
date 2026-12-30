@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use super::{RC_BORROW, WindowRefresh};
 use crate::{
     Found,
-    arm64::{Insn, add_shifted},
+    arm64::{Insn, add_shifted, store_byte_at},
     index::{Index, Isa, Native, Op, Reg, Step, Value},
     only,
 };
@@ -186,8 +186,8 @@ fn refreshed(isa: Isa, before: &[Step], by_ref: bool) -> Option<(usize, usize)> 
                     .or(set);
             }
             _ => match step.native {
-                Native::Arm64(Insn::Other(word)) if stored_byte(word).is_some() => {
-                    let (value, base, index) = stored_byte(word)?;
+                Native::Arm64(insn) if store_byte_at(insn).is_some() => {
+                    let (value, base, index) = store_byte_at(insn)?;
                     if imm(value) == Some(1)
                         && let Some(index) = imm(index).and_then(|i| usize::try_from(i).ok())
                     {
@@ -238,19 +238,6 @@ fn refreshed(isa: Isa, before: &[Step], by_ref: bool) -> Option<(usize, usize)> 
     };
     let dirty = held[usize::from(DIRTY)] == Some(Held::Imm(1));
     (dirty && base == window && invalidator != refreshing).then_some((invalidator, refreshing))
-}
-
-/// `(value, base, index)` of `strb wt, [xn, xm]`.
-const fn stored_byte(word: u32) -> Option<(Reg, Reg, Reg)> {
-    if word & 0xFFE0_FC00 != 0x3820_6800 {
-        return None;
-    }
-    let [low, _, high, _] = word.to_le_bytes();
-    Some((
-        low & 0x1F,
-        ((word >> 5) & 0x1F).to_le_bytes()[0],
-        high & 0x1F,
-    ))
 }
 
 #[cfg(test)]

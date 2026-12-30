@@ -14,7 +14,8 @@
 //! runs behind a run-time dispatch, probes v19–v25); once it is, `prepare` takes it as `opener`
 //! and a plain click calls it instead, without the menu.
 //!
-//! Windows x64. `[plugins.better_upload_button]`, off by default, read once when the loader
+//! Windows x64, and macOS arm64 (#1657, out until a live test: `skip::NOT_RUN_ON_MAC`), where the
+//! same keys are posted to the client itself (`macos::keys`). `[plugins.better_upload_button]`, off by default, read once when the loader
 //! starts.
 
 /// The plugin's table in `config.toml`.
@@ -54,10 +55,10 @@ pub fn useful(opener: usize) -> bool {
     opener != 0 || !MENU_KEYS.is_empty()
 }
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(all(windows, target_arch = "x86_64"), target_os = "macos"))]
 pub use install::prepare;
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(all(windows, target_arch = "x86_64"), target_os = "macos"))]
 mod install {
     use super::{Route, route};
     use crate::hook::{HookError, HookSet};
@@ -74,8 +75,24 @@ mod install {
     static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
     static OPENER: AtomicUsize = AtomicUsize::new(0);
 
+    /// Presses [`super::MENU_KEYS`] once the menu had time to open.
+    #[cfg(target_os = "macos")]
+    fn press_menu_keys() {
+        use crate::macos::keys;
+        keys::press_later(&keys::DOWN_RETURN, crate::ui::clipboard::SETTLE);
+    }
+
+    #[cfg(target_os = "macos")]
+    use crate::macos::keys::shift_held;
+
+    #[cfg(windows)]
+    fn press_menu_keys() {
+        press_later(super::MENU_KEYS);
+    }
+
     /// Presses `keys` (down and up, in order) after the menu had time to open, on a thread of its
     /// own, only if a window of the client is still in front then.
+    #[cfg(windows)]
     fn press_later(keys: &'static [u16]) {
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
             INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
@@ -114,6 +131,7 @@ mod install {
             });
     }
 
+    #[cfg(windows)]
     fn shift_held() -> bool {
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT};
         // SAFETY: reads the calling thread's key state, the UI thread that runs the click.
@@ -149,7 +167,7 @@ mod install {
                     original(pane, event, window, cx, a4, a5, a6, a7);
                 }
                 if route == Route::MenuThenKeys {
-                    press_later(super::MENU_KEYS);
+                    press_menu_keys();
                 }
             }
         }
