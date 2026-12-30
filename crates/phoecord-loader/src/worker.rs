@@ -934,6 +934,9 @@ pub fn prepare_macos_views(
     #[cfg(target_arch = "aarch64")]
     prepare_mac_panel_stack(set, scan, base, log);
     title_bar_surface(&mut hooks, scan, base, log);
+    // The quick toggles are the settings page's switch rows: their state and clicks go through
+    // the page's host, which asks the proxy for the plugins and writes `config.toml` for it.
+    account_surface(&mut hooks, scan, structural_settings_page(), base, log);
     call_timer_surface(&mut hooks, scan, base, log);
     radial_status_surface(&mut hooks, Some(&mut *set), scan, base, log);
     quest_card_surface(&mut hooks, scan, base, log);
@@ -8354,6 +8357,10 @@ pub fn account_surface(
     if ids.is_empty() {
         return;
     }
+    #[cfg(target_os = "macos")]
+    if let Some(why) = crate::hooks::skip::not_run_on_mac("account_toggles") {
+        return log.log(&format!("account panel surface: off ({why})"));
+    }
     // The switches are a card pinned over the panel's root: styled, laid out (2.3.17, run on
     // 0.1.0.2208).
     let found = scan
@@ -8421,6 +8428,8 @@ pub fn account_surface(
             out,
         )
     };
+    #[cfg(target_os = "macos")]
+    log.log("account panel surface: on, not run on a Mac before");
     hooks.add(crate::found::View::AccountPanel, surface);
 }
 
