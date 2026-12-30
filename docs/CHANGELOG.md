@@ -6,6 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- macOS: MessageLogger's red text and earlier versions can be put inside the message's own text with `PHOECORD_MAC_TRY=message_body` (#1657). Without it they stay on the row, as before. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 - macOS: BetterFolders can be tried with `PHOECORD_MAC_TRY=better_folders` (#1657): on Stable 2.0.102170 an open folder's column, `serverColumns` and the settings that open and close folders (`closeOthers` and the others). On Canary 2.0.102275 only those settings: there is no column there, as on Windows and Linux (#1646). From Canary 2.0.102293 on it does nothing yet, as the server list's render gives a UI node there. Not tried live.
 - macOS: ChannelTabs' bookmarks can be tried with `PHOECORD_MAC_TRY=channel_tabs` (#1657): a click on a bookmark opens its channel, handed to the running client as a `discord://` link, and the star knows the channel on screen. Without it nothing changes on a Mac. Not tried live yet.
 - macOS: CollapsibleUI can be tried with `PHOECORD_MAC_TRY=collapsible_ui` (#1657): its button in the title bar and its menu, as on Linux; add `sidebar_widths` to hide the server and channel lists too. The proxy says whether you are in a call (`in_call.sub`), so the channel list stays while you are. No keys or window edge on a Mac.

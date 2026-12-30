@@ -352,9 +352,37 @@ pub struct DivStyle {
 
 impl DivStyle {
     /// The shape above in `code`, the accessor's first bytes: Windows x64's, or the same function
-    /// on System V ([`DivStyle::decode_sysv`]).
+    /// on System V ([`DivStyle::decode_sysv`]) or arm64 ([`DivStyle::decode_arm64`]).
     pub fn decode(code: &[u8]) -> Option<DivStyle> {
-        Self::decode_win64(code).or_else(|| Self::decode_sysv(code))
+        Self::decode_win64(code)
+            .or_else(|| Self::decode_sysv(code))
+            .or_else(|| Self::decode_arm64(code))
+    }
+
+    /// The macOS arm64 build of the same accessor (Stable 2.0.102170, `0xab73f2c`; Canary
+    /// 2.0.102275, `0xbfb9090`): the `Div` in `x0`, the panic after the `ret`:
+    ///
+    /// ```text
+    /// ldr x8, [x0]; cbz x8, ok
+    /// ldrb w8, [x8, #flag]; tbz w8, #0, panic     ; a taken Div
+    /// ok: ldr x8, [x0, #boxed]; ldr x0, [x8, #style]; ret
+    /// ```
+    pub fn decode_arm64(code: &[u8]) -> Option<DivStyle> {
+        // Everything but the three offsets (`imm12`, bits 10 to 21) has to be as above, the two
+        // branches' targets too.
+        const IMM12: u32 = 0xFFF << 10;
+        let [load, ok, flag, panic, boxed, style, ret] = arm64_words::<7>(code)?;
+        let offset = |word: u32, shape: u32, scale: usize| {
+            (word & !IMM12 == shape).then_some(((word & IMM12) >> 10) as usize * scale)
+        };
+        if (load, ok, panic, ret) != (0xF940_0008, 0xB400_0068, 0x3600_0088, ARM64_RET) {
+            return None;
+        }
+        Some(DivStyle {
+            flag: offset(flag, 0x3940_0108, 1)?,
+            boxed: offset(boxed, 0xF940_0008, 8)?,
+            style: offset(style, 0xF940_0100, 8)?,
+        })
     }
 
     /// The System V build of the same accessor (Linux Stable 2.0.101321, `0x141cca40`): the `Div`
@@ -444,8 +472,28 @@ impl DivStyle {
     }
 }
 
+const ARM64_RET: u32 = 0xD65F_03C0;
+
+/// The first `N` arm64 instructions of `code`.
+fn arm64_words<const N: usize>(code: &[u8]) -> Option<[u32; N]> {
+    let words = code.as_chunks::<4>().0.first_chunk::<N>()?;
+    Some(words.map(u32::from_le_bytes))
+}
+
+/// [`inner_offset`] in arm64 code, which returns the element's own vtable in `x1` first:
+/// `adrp x1, page; add x1, x1, #low; add x0, x0, #n; ret`.
+fn inner_offset_arm64(code: &[u8]) -> Option<usize> {
+    const IMM12: u32 = 0xFFF << 10;
+    let [page, low, inner, ret] = arm64_words::<4>(code)?;
+    (page & 0x9F00_001F == 0x9000_0001
+        && low & !IMM12 == 0x9100_0021
+        && inner & !IMM12 == 0x9100_0000
+        && ret == ARM64_RET)
+        .then_some(((inner & IMM12) >> 10) as usize)
+}
+
 /// Where an element vtable's `inner_element` (its fourth word) finds the element in its data:
-/// `lea rax, [rcx + n]` (`n`), or `mov rax, rcx` (0).
+/// `lea rax, [rcx + n]` (`n`), or `mov rax, rcx` (0); on arm64 [`inner_offset_arm64`].
 pub fn inner_offset(mem: &dyn Memory, vtable: usize) -> Option<usize> {
     let inner = mem.word(vtable.checked_add(24)?)?;
     let mut code = [0u8; 7];
@@ -456,7 +504,12 @@ pub fn inner_offset(mem: &dyn Memory, vtable: usize) -> Option<usize> {
         [0x48, 0x8D, 0x81, a, b, c, d] => Some(u32::from_le_bytes([a, b, c, d]) as usize),
         [0x48, 0x8D, 0x41, n, ..] => Some(n.into()),
         [0x48, 0x89, 0xC8, ..] => Some(0),
-        _ => None,
+        _ => {
+            let mut code = [0u8; 16];
+            mem.read(inner, &mut code)
+                .then(|| inner_offset_arm64(&code))
+                .flatten()
+        }
     }
 }
 
@@ -960,6 +1013,66 @@ mod tests {
         other[16] = 0x4f;
         assert_eq!(DivStyle::decode(&other), None);
         assert_eq!(DivStyle::decode(&LINUX_STABLE_STYLE[..25]), None);
+    }
+
+    fn arm64(words: &[u32]) -> Vec<u8> {
+        words.iter().flat_map(|w| w.to_le_bytes()).collect()
+    }
+
+    /// The same accessor on macOS arm64, alike on Stable 2.0.102170 and Canary 2.0.102275.
+    const MAC_STYLE: [u32; 7] = [
+        0xF940_0008,
+        0xB400_0068,
+        0x3940_4108,
+        0x3600_0088,
+        0xF940_0408,
+        0xF942_2500,
+        ARM64_RET,
+    ];
+
+    #[test]
+    fn the_div_style_accessor_of_macos_is_read() {
+        assert_eq!(
+            DivStyle::decode(&arm64(&MAC_STYLE)),
+            Some(DivStyle {
+                flag: 0x10,
+                boxed: 8,
+                style: 0x448
+            })
+        );
+        assert_eq!(DivStyle::decode(&arm64(&MAC_STYLE)[..27]), None);
+        // Any other register, branch target or instruction in any place is refused.
+        for at in 0..MAC_STYLE.len() {
+            for bit in [0, 5, 23, 30] {
+                let mut other = MAC_STYLE;
+                other[at] ^= 1 << bit;
+                assert_eq!(DivStyle::decode(&arm64(&other)), None, "{at} {bit}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_element_in_a_macos_div_is_found() {
+        // adrp x1; add x1, x1, #0x878; add x0, x0, #0x88; ret
+        let code = [0xB000_0001, 0x9121_E021, 0x9102_2000, ARM64_RET];
+        let read = |words: &[u32]| {
+            let mem = Bytes::default();
+            vtable(&mem, DIV, 0x110, &arm64(words));
+            inner_offset(&mem, DIV)
+        };
+        assert_eq!(read(&code), Some(0x88));
+        assert_eq!(read(&code[..3]), None, "cut short");
+        for (at, word) in [
+            (0, 0xB000_0002),
+            (1, 0x9121_E022),
+            (2, 0x9102_2020),
+            (2, 0xD102_2000),
+            (3, 0x1400_0001),
+        ] {
+            let mut other = code;
+            other[at] = word;
+            assert_eq!(read(&other), None, "{at} {word:#x}");
+        }
     }
 
     /// Stand-in memory: bytes at addresses.

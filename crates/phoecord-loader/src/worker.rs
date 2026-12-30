@@ -8228,6 +8228,10 @@ fn message_body_surface(
     builders: crate::hooks::element::Builders,
 ) {
     use crate::hooks::{abi, message_body};
+    #[cfg(target_os = "macos")]
+    if let Some(why) = crate::hooks::skip::not_run_on_mac("message_body") {
+        return log.log(&format!("message rows: body: off ({why})"));
+    }
     let Some(layouts) = crate::structural::layouts() else {
         return;
     };

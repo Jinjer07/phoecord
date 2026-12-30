@@ -14,8 +14,9 @@
 
 use crate::{
     Found,
-    index::{Index, Op},
+    index::{Index, Isa, Op},
     locate,
+    table::body_arm64,
 };
 
 /// The body's type name, which its view element keeps beside the value (`&'static str`).
@@ -92,6 +93,13 @@ pub fn message_body(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<Messa
                 .map(|copy| copy.len),
         );
     }
+    if lens.is_empty() && matches!(ix.isa, Isa::Aarch64) {
+        lens = loaders
+            .iter()
+            .filter_map(|func| body_arm64::taken(ix.isa, &func.steps()))
+            .filter(|len| LEN.contains(len))
+            .collect();
+    }
     lens.sort_unstable();
     lens.dedup();
     let len = crate::one("the body's builder copy", &lens)?;
@@ -155,12 +163,16 @@ pub fn message_body(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<Messa
         let copies_value = locate::copies(ix, &steps, &regs)
             .iter()
             .any(|copy| copy.len + 1 == len || copy.len == len);
-        if !copies_value {
+        let loaded = matches!(ix.isa, Isa::Aarch64)
+            .then(|| body_arm64::taken_from_cell(ix.isa, &steps))
+            .flatten()
+            .filter(|&(_, loaded)| loaded == len);
+        if !copies_value && loaded.is_none() {
             continue;
         }
         closures.push(BodyClosure {
             rva: rva(call_mut),
-            cell: if flagged { 8 } else { 0 },
+            cell: loaded.map_or(if flagged { 8 } else { 0 }, |(cell, _)| cell),
         });
     }
     if closures.is_empty() || closures.len() > MOST {
