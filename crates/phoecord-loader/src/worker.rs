@@ -3429,10 +3429,10 @@ pub fn start_linux_settings(log: &Logger, s: LinuxSettings) {
     }
 }
 
-/// The user or channel menu of a grow-mode build on Linux, as `entry::grow_target` on Windows: the
+/// The user or channel menu of a grow-mode build on Linux and macOS, as `entry::grow_target` on Windows: the
 /// grow its builder calls (`<menu>_menu_push`), the pass it hands its finished Vec to
 /// (`<menu>_menu_rows`) and its anchor. `found` reads a structural name as an absolute address.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn grow_target(
     kind: phoecord_core::MenuKind,
     ids: crate::hooks::context_menu::IdSource,
@@ -3469,7 +3469,10 @@ fn grow_target(
 /// The 2.0.x server menu's record-to-item pass and the client's allocator, for a build whose server
 /// builder has no push helper (`hooks::context_menu::Records`); `found` reads a structural name
 /// as an absolute address.
-#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+#[cfg(any(
+    target_os = "macos",
+    all(any(windows, target_os = "linux"), target_arch = "x86_64")
+))]
 pub fn server_records(
     scan: &crate::hooks::found::Scan<'_>,
     base: usize,
@@ -3497,10 +3500,44 @@ pub fn server_records(
     })
 }
 
+/// A DM row's menu in the DM list gets the user menu's entries on a grow-mode build, as on Windows
+/// (`entry`): its builder is one of its own, or inlined into the user builder's caller. Call after
+/// `context_menu::prepare`, before `set` is installed.
+#[cfg(target_os = "macos")]
+fn hook_dm_menu(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    found: &dyn Fn(&str) -> Option<Result<usize, String>>,
+) {
+    let at = |name: &str| found(name).unwrap_or_else(|| Err("not located".into()));
+    let builder = at("dm_menu_builder")
+        .map(|entry| (entry, false))
+        .or_else(|why| {
+            at("dm_menu_inline")
+                .map(|entry| (entry, true))
+                .map_err(|_| why)
+        });
+    let hooked = builder.and_then(|(entry, inline)| {
+        // SAFETY: the unique match of the DM row menu's builder in this image, checked to be
+        // hookable; the detour passes every argument register on.
+        unsafe { crate::hooks::context_menu::hook_dm_builder(set, entry, inline) }
+            .map_err(|e| e.to_string())
+    });
+    match hooked {
+        Ok(()) => {
+            log.log("context menu: DM row menu builder hooked; DM rows get the user menu's entries")
+        }
+        Err(e) => log.log(&format!("context menu: DM row menu off ({e})")),
+    }
+}
+
 /// The menu of a group chat in the DM list (#1584) gets the user menu's entries that need no
 /// user (PinDMs'), on a build whose menu builders inline their push. Call after
 /// `context_menu::prepare`, before `set` is installed.
-#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+#[cfg(any(
+    target_os = "macos",
+    all(any(windows, target_os = "linux"), target_arch = "x86_64")
+))]
 pub fn hook_group_menu(
     log: &Logger,
     set: &mut crate::hook::HookSet,
@@ -3546,15 +3583,13 @@ pub fn prepare_unix_menus(
         return None;
     };
     // A build whose builders inline `Vec<MenuItem>::push` (2.0.101652, task 2.4.34): the push
-    // names are the client's grow, and PhoeCord's records go into the finished Vecs. Grow mode has
-    // System V entries (Linux) and no arm64 ones yet.
+    // names are the client's grow, and PhoeCord's records go into the finished Vecs.
     let grows = crate::structural::layouts()
         .is_some_and(|l| l.menu_push_grows.as_ref().ok() == Some(&true));
     if grows {
-        if cfg!(target_os = "macos") {
-            log.log(
-                "context menu: off (the menu builders inline their push; no arm64 entries yet)",
-            );
+        #[cfg(target_os = "macos")]
+        if let Some(why) = crate::hooks::skip::not_run_on_mac("menus") {
+            log.log(&format!("context menu: off ({why})"));
             return None;
         }
         log.log("context menu: the menu builders inline their push; PhoeCord's entries go into the built menus");
@@ -3642,8 +3677,7 @@ pub fn prepare_unix_menus(
             IdSource::BuilderArgs(_) => Some(layout::USER_SECTION_ANCHOR_ID),
             _ => None,
         };
-        // Grow mode (Linux): the user and channel menus get their records at their rows pass.
-        #[cfg(target_os = "linux")]
+        // Grow mode: the user and channel menus get their records at their rows pass.
         if grows && kind != MenuKind::Server {
             match grow_target(kind, ids, anchor_id, &found) {
                 Ok(t) => targets.push(t),
@@ -3661,9 +3695,9 @@ pub fn prepare_unix_menus(
                 hide: None,
                 grows: None,
             }),
-            // The server menu with no push helper (Linux 2.0.101652): its PhoeCord record goes into
-            // its finished records, as on Windows.
-            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            // The server menu with no push helper (Linux 2.0.101652, macOS 2.0.102170): its
+            // PhoeCord record goes into its finished records, as on Windows.
+            #[cfg(any(target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))]
             Err(e) if matches!(ids, IdSource::Dispatcher { .. }) => {
                 let IdSource::Dispatcher { entry, submenu, .. } = ids else {
                     continue;
@@ -3744,7 +3778,11 @@ pub fn prepare_unix_menus(
     // take System V arguments on Linux and AAPCS64 arguments on macOS.
     match unsafe { context_menu::prepare(set, targets, menus.item_size, icons, sink, hook_log) } {
         Ok(()) => {
-            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            #[cfg(target_os = "macos")]
+            if grows {
+                hook_dm_menu(log, set, &found);
+            }
+            #[cfg(any(target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))]
             if grows {
                 hook_group_menu(log, set, &found);
             }

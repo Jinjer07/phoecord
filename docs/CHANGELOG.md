@@ -6,6 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- macOS: plugins' entries in the context menus can be tried on Stable 2.0.102170 and Canary 2.0.102275 with `PHOECORD_MAC_TRY=menus`: the menus of a message, a person, a channel, a server, a DM and a group chat (#1657). These builds inline the push the older hooks sit on, and the menus had no entries there. Not tried live.
 - PlainCallTiles (`plain_call_tiles`, off by default): the coloured tiles of a call, and the background behind them, black or a colour you choose. It follows the setting without a restart, and your own Quick CSS wins over it.
 - FullSearchContext: from a search result you can now reply, add a reaction, mark unread and edit your own message. Not tried live.
 - macOS: the search finds the server list's render and an open folder's area where they are nodes (Canary 2.0.102275), so `server_row` and `server_row_nodes` are found there. HorizontalServerList itself has no hooks on a Mac yet.
