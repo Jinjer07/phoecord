@@ -112,20 +112,24 @@ fn type_id(image: &Image<'_>, at: usize) -> Option<[u64; 2]> {
     // The register being filled, its value and which 16-bit parts it has.
     let mut open: Option<(u8, u64, u8)> = None;
     for at in (at.checked_sub(4 * CHECK)?..at).step_by(4) {
-        match insn(image, at)? {
-            Insn::MovZ {
-                rd,
-                imm,
-                wide: true,
-            } if imm <= 0xFFFF => open = Some((rd, imm, 1)),
-            Insn::MovK {
-                rd,
-                imm,
-                shift,
-                wide: true,
-            } if let Some((reg, value, parts)) = open
-                && reg == rd =>
-            {
+        match (insn(image, at)?, open) {
+            (
+                Insn::MovZ {
+                    rd,
+                    imm,
+                    wide: true,
+                },
+                _,
+            ) if imm <= 0xFFFF => open = Some((rd, imm, 1)),
+            (
+                Insn::MovK {
+                    rd,
+                    imm,
+                    shift,
+                    wide: true,
+                },
+                Some((reg, value, parts)),
+            ) if reg == rd => {
                 let value = value | u64::from(imm) << shift;
                 let parts = parts | 1 << (shift / 16);
                 open = Some((rd, value, parts));
