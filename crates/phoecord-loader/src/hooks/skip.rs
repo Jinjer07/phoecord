@@ -32,7 +32,7 @@ pub fn skipped(part: &str) -> bool {
 /// stay out there until a live test, which names them in [`TRY`]; one that passed it leaves this
 /// list.
 #[cfg(any(target_os = "macos", test))]
-const NOT_RUN_ON_MAC: [&str; 70] = [
+const NOT_RUN_ON_MAC: [&str; 71] = [
     "account_profile",
     "account_toggles",
     "always_trust",
@@ -40,6 +40,7 @@ const NOT_RUN_ON_MAC: [&str; 70] = [
     "avatar_viewer",
     "backdrop",
     "badge_play",
+    "better_folders",
     "better_upload_button",
     "call_timer_stack",
     "channel_tabs",
@@ -141,6 +142,8 @@ mod tests {
         assert!(held_back("expand_roles", "call_timer_stack, expand_roles").is_none());
         assert!(held_back("radial_status", "expand_roles").is_some());
         assert!(held_back("radial_status", "radial_status").is_none());
+        assert!(held_back("better_folders", "sidebar_widths").is_some());
+        assert!(held_back("better_folders", "better_folders").is_none());
         assert!(held_back("ctrl_enter_send", "").is_some());
         assert!(held_back("ctrl_enter_send", "ctrl_enter_send").is_none());
         assert!(held_back("force_owner_crown", "").is_some());

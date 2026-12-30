@@ -831,7 +831,7 @@ impl Style {
     }
 
     /// What `field` holds.
-    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))] // only the server row reads
+    #[cfg_attr(not(native_hooks), allow(dead_code))] // only the server list's hooks read
     pub(crate) fn read<T: Copy>(&self, field: usize) -> Option<T> {
         (field + size_of::<T>() <= self.at.bytes)
             // SAFETY: `ptr` is a live `StyleRefinement` of `at.bytes` bytes, and the read is

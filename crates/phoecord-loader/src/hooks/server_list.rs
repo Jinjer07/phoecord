@@ -18,8 +18,9 @@
 //! Checked on Linux x86-64 Stable 2.0.101652: both buttons fit under Home, with the other
 //! entries moved down. The Read All action itself was not invoked.
 
-// The detours run on x86-64 Windows and Linux; elsewhere they are never called.
-#![cfg_attr(not(all(native_hooks, target_arch = "x86_64")), allow(dead_code))]
+// The detours run where the client's functions are hooked; elsewhere they are never called. On macOS
+// (#1657) they are there for BetterFolders, without plugin buttons.
+#![cfg_attr(not(native_hooks), allow(dead_code))]
 
 use crate::hooks::abi::Memory;
 use crate::hooks::element::{Block, Builders, Child, Composed, intern};
@@ -28,6 +29,8 @@ use crate::hooks::hover_card::{self, Tip};
 use crate::hooks::kit_draw::{KitDraw, surface_style};
 use crate::hooks::menu_sink::{Item, MenuSink};
 use crate::hooks::pending_redraw::PendingRedraws;
+#[cfg(native_hooks)]
+use crate::hooks::rail_parts::add_slotted;
 use crate::hooks::style::{Edges, Length, Style};
 use crate::ui::kit::{Axis, Hover, Node, Press, RAIL_BUTTON, RAIL_TAB, Size, Surface, Tone};
 use phoecord_core::MenuKind;
@@ -505,7 +508,7 @@ impl Live {
     ///
     /// # Safety
     /// `window` is the live window being drawn, on the UI thread.
-    #[cfg(all(native_hooks, target_arch = "x86_64"))]
+    #[cfg(native_hooks)]
     unsafe fn draw_again(&self, window: usize) {
         let entity = ENTITY.load(Ordering::Relaxed);
         if ROW_ASKED.swap(true, Ordering::Relaxed) {
@@ -523,7 +526,7 @@ impl Live {
 }
 
 /// Whether the row already asked to be drawn again since its last render.
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(native_hooks)]
 static ROW_ASKED: AtomicBool = AtomicBool::new(false);
 
 static LIVE: OnceLock<Live> = OnceLock::new();
@@ -566,7 +569,7 @@ unsafe extern "C-unwind" fn entry_detour(
             }
         });
         // The same for the list in columns.
-        #[cfg(all(native_hooks, target_arch = "x86_64"))]
+        #[cfg(native_hooks)]
         if std::panic::catch_unwind(|| crate::hooks::server_grid::saw(index, a3, a4, a5, a6))
             .unwrap_or_else(|_| {
                 crate::hooks::server_grid::give_up("a panic while reading an entry's badges");
@@ -578,17 +581,17 @@ unsafe extern "C-unwind" fn entry_detour(
         }
     }
     // An open folder is drawn as a closed one while its servers have a column.
-    #[cfg(all(native_hooks, target_arch = "x86_64"))]
+    #[cfg(native_hooks)]
     // SAFETY: the live list, inside the drawer's call.
     let folder = unsafe { crate::hooks::folder_column::entry(rail, index, a3, a4) };
-    #[cfg(all(native_hooks, target_arch = "x86_64"))]
+    #[cfg(native_hooks)]
     if let (Some((_, true)), Some(live)) = (&folder, LIVE.get()) {
         // SAFETY: the window the list is being drawn in, on the UI thread.
         unsafe { live.draw_again(a6) };
     }
     // SAFETY: the client's own call, with the arguments it made it with.
     let returned = unsafe { original(out, rail, index, a3, a4, a5, a6, a7) };
-    #[cfg(all(native_hooks, target_arch = "x86_64"))]
+    #[cfg(native_hooks)]
     drop(folder);
     if index == HOME
         && returned != 0
@@ -636,7 +639,7 @@ unsafe fn before_render(rail: usize, window: usize, cx: usize) {
             if let Some(entity) = crate::hooks::frames::entity_of(live.memory.as_ref(), cx) {
                 ENTITY.store(entity, Ordering::Relaxed);
             }
-            #[cfg(all(native_hooks, target_arch = "x86_64"))]
+            #[cfg(native_hooks)]
             // SAFETY: the list, window and context of the render that is about to run.
             if unsafe { crate::hooks::folder_column::follow(rail, window, cx) } {
                 live.buttons.remeasure_again();
@@ -670,15 +673,18 @@ unsafe extern "C-unwind" fn render_detour(
     unsafe { before_render(rail, window, cx) };
     // SAFETY: `prepare` stored the trampoline before the detour could be installed.
     let original: RenderFn = unsafe { std::mem::transmute(RENDER.load(Ordering::Acquire)) };
-    #[cfg(all(native_hooks, target_arch = "x86_64"))]
+    #[cfg(native_hooks)]
     let folders = crate::hooks::folder_column::list(rail);
     // SAFETY: the client's own call, with the arguments it made it with.
     let returned = unsafe { original(out, rail, window, cx) };
-    #[cfg(all(native_hooks, target_arch = "x86_64"))]
+    #[cfg(native_hooks)]
     drop(folders);
+    #[cfg(native_hooks)]
+    if returned != 0 {
+        ROW_ASKED.store(false, Ordering::Relaxed);
+    }
     #[cfg(all(native_hooks, target_arch = "x86_64"))]
     if returned != 0 && crate::hooks::server_row::active() {
-        ROW_ASKED.store(false, Ordering::Relaxed);
         crate::hooks::server_row::guard("building the row", || {
             // The row stands in for the list, so its entries get the buttons too.
             let draw = |index: usize, state: crate::hooks::server_row::State| {
@@ -694,8 +700,10 @@ unsafe extern "C-unwind" fn render_detour(
             // SAFETY: the render's finished `Div`, on the drawing thread.
             unsafe { crate::hooks::server_row::wrap(returned, rail, window, draw) };
         });
-    } else if returned != 0 {
-        ROW_ASKED.store(false, Ordering::Relaxed);
+        return returned;
+    }
+    #[cfg(native_hooks)]
+    if returned != 0 {
         let draw = |index: usize, [count, marked, media]: [usize; 3]| {
             let mut slot = [0usize; 4];
             let at = slot.as_mut_ptr() as usize;
@@ -716,7 +724,7 @@ unsafe extern "C-unwind" fn render_detour(
 /// `entry` and `render` are the entry functions of the server list's entries and render in this
 /// process ([`phoecord_sigs::targets::Rail`]), the render giving a node back when `node`,
 /// `state.remeasure` its `ListState::remeasure`, and `builders` the client's own functions.
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(native_hooks)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe fn prepare(
     set: &mut crate::hook::HookSet,
@@ -743,8 +751,9 @@ pub unsafe fn prepare(
         return Err("the server list is already wrapped".into());
     }
     // SAFETY: forwarded from the caller's contract; each detour has its target's signature and
-    // calls the original with the same arguments.
-    let first = unsafe { set.add(entry as *const (), entry_detour as *const ()) }
+    // calls the original with the same arguments. Both return through a slot, but
+    // for a render giving a node.
+    let first = unsafe { add_slotted(set, entry, entry_detour as EntryFn as usize) }
         .map_err(|e| e.to_string())?;
     let detour = if node {
         node_render_detour as NodeRenderFn as *const ()
@@ -752,10 +761,18 @@ pub unsafe fn prepare(
         render_detour as RenderFn as *const ()
     };
     // SAFETY: as above.
-    let second = unsafe { set.add(render as *const (), detour) }.map_err(|e| e.to_string())?;
+    let second = unsafe {
+        if node {
+            set.add(render as *const (), detour)
+                .map(|hook| hook.original() as usize)
+        } else {
+            add_slotted(set, render, detour as usize)
+        }
+    }
+    .map_err(|e| e.to_string())?;
     // Both stored before the set is installed, so a detour never runs without them.
-    ENTRY.store(first.original() as usize, Ordering::Release);
-    RENDER.store(second.original() as usize, Ordering::Release);
+    ENTRY.store(first, Ordering::Release);
+    RENDER.store(second, Ordering::Release);
     Ok(())
 }
 

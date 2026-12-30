@@ -253,6 +253,12 @@ mod install {
     /// `entry` is the server list's entry function in this process
     /// (`phoecord_sigs::targets::OpenServer::item`), and nothing else detours it.
     pub unsafe fn prepare(set: &mut crate::hook::HookSet, entry: usize) -> Result<(), String> {
+        // On macOS several plugins ask for it, and BetterFolders' detour on the same function reads
+        // it too: a second one there would break the first.
+        #[cfg(target_os = "macos")]
+        if super::reading() {
+            return Ok(());
+        }
         let detour = entry_detour as *const () as usize;
         #[cfg(target_os = "macos")]
         let shape = |e| crate::hook::HookError::from(e).to_string();

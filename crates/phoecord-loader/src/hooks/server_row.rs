@@ -22,13 +22,18 @@
 //!
 //! Third-party code (EUPL-1.2): see LICENSES/.
 
-use crate::hooks::element::{ANY_ELEMENT_WORDS, Builders, intern};
+use crate::hooks::element::{Builders, intern};
 use crate::hooks::element_ids::Call;
 use crate::hooks::element_rules::layout::{
     LENGTH_AUTO, NO_ID, Style, base_of, children, fraction, gpui_px,
 };
 use crate::hooks::element_rules::{self, FOUND, Found};
 use crate::hooks::folder_nodes::Part;
+pub(crate) use crate::hooks::rail_parts::vec_of;
+use crate::hooks::rail_parts::{
+    AreaFn, AreaNodeFn, Captures, ContainsFn, Element, TransitionFn, div_in, folder_of,
+    has_style_mut, node_style, settle,
+};
 use crate::log::Logger;
 use phoecord_sigs::locate::gpui_layout::StyleOffsets;
 use phoecord_sigs::locate::server_row::{Folders, Tooltip};
@@ -62,8 +67,6 @@ const LIST_PX: f32 = 100_000.0;
 /// How the width of the list's box compares to the getter's (64, 72 or 80 pixels, by the density
 /// Discord is set to): the window's zoom.
 const ZOOMS: std::ops::RangeInclusive<f32> = 0.3..=3.2;
-/// More entries or tiles than an account has servers: the list was not read right.
-const MOST: usize = 1 << 16;
 
 const POSITION_ABSOLUTE: u8 = 1;
 const DISPLAY_FLEX: u8 = 1;
@@ -78,54 +81,10 @@ const ABOVE: usize = 0;
 const BELOW: usize = 1;
 const RIGHT: u8 = 3;
 
-/// An `AnyElement`'s words.
-pub type Element = [usize; ANY_ELEMENT_WORDS];
-
 /// `f32 width()`.
 type WidthFn = unsafe extern "C-unwind" fn() -> f32;
 /// `fn(out, &AnyView, &mut StyleRefinement, cached: bool) -> out`, which boxes a view.
 type BoxFn = unsafe extern "C-unwind" fn(usize, usize, usize, usize) -> usize;
-/// `fn(out, div, &Captures) -> out`, which sizes an open folder's servers.
-pub(crate) type AreaFn = unsafe extern "C-unwind" fn(usize, usize, *const Captures) -> usize;
-/// `fn(node, &Captures) -> node`, the same where an open folder's servers are a UI node (Canary
-/// 2.0.102272 and later).
-pub(crate) type AreaNodeFn = unsafe extern "C-unwind" fn(usize, *const Captures) -> usize;
-/// `style_mut(&mut node) -> *mut StyleRefinement`, the call every node style setter starts with.
-type StyleMutFn = unsafe extern "C-unwind" fn(*mut usize) -> *mut u8;
-/// [`StyleMutFn`] of this process, 0 until [`set_style_mut`].
-static STYLE_MUT: AtomicUsize = AtomicUsize::new(0);
-
-/// Gives the row and BetterFolders the client's `style_mut`, for an area that is a node.
-pub fn set_style_mut(at: usize) {
-    STYLE_MUT.store(at, Ordering::Release);
-}
-
-/// Whether [`set_style_mut`] was given one.
-pub fn has_style_mut() -> bool {
-    STYLE_MUT.load(Ordering::Acquire) != 0
-}
-
-/// The style of the node `*node`, to change fields the client has set already.
-///
-/// # Safety
-/// `node` is a live node handle the client is building, on its UI thread; the client's
-/// `style_mut` may hand it back moved, so the caller goes on with `*node`. Nothing else touches the
-/// style while the result is used.
-pub(crate) unsafe fn node_style(node: &mut usize) -> Option<Style> {
-    let (at, found) = (STYLE_MUT.load(Ordering::Acquire), FOUND.get()?);
-    if at == 0 || *node == 0 {
-        return None;
-    }
-    // SAFETY: the client's `style_mut`, with the caller's live handle.
-    unsafe {
-        let style = std::mem::transmute::<usize, StyleMutFn>(at)(node);
-        (!style.is_null()).then(|| Style::at(style, &found.rules.style))
-    }
-}
-
-/// `fn(out, id, open: bool, cx, window, config) -> out`, a folder's open transition.
-pub(crate) type TransitionFn =
-    unsafe extern "C-unwind" fn(usize, usize, usize, usize, usize, usize) -> usize;
 /// What gives an entry the tooltip with its name: `fn(out, ..) -> out`. The last arguments are
 /// past those some of them take.
 type TooltipFn = unsafe extern "C-unwind" fn(
@@ -139,28 +98,6 @@ type TooltipFn = unsafe extern "C-unwind" fn(
     usize,
     usize,
 ) -> usize;
-/// `fn(&HashSet<u64>, &u64) -> bool`.
-pub(crate) type ContainsFn = unsafe extern "C-unwind" fn(usize, *const u64) -> bool;
-
-/// What the folder's closure takes by reference.
-#[repr(C)]
-pub(crate) struct Captures {
-    sliding: *const u8,
-    height: *const f32,
-    progress: *const f32,
-}
-
-impl Captures {
-    /// Those of a folder that does not slide.
-    pub(crate) const fn rest() -> Captures {
-        Captures {
-            sliding: &0,
-            height: &0.0,
-            progress: &0.0,
-        }
-    }
-}
-
 /// What the row runs on, as addresses of this process.
 struct Live {
     builders: Builders,
@@ -842,20 +779,6 @@ unsafe extern "C-unwind" fn transition(
     returned
 }
 
-/// Puts what a folder's transition returned, at `state`, at its end.
-///
-/// # Safety
-/// `state` holds the transition's two progress values and then whether the folder is open.
-pub(crate) unsafe fn settle(state: usize, open: bool) {
-    let at = if open { 1.0_f32 } else { 0.0 };
-    // SAFETY: as the caller promises.
-    unsafe {
-        (state as *mut f32).write_unaligned(at);
-        ((state + 4) as *mut f32).write_unaligned(at);
-        ((state + 8) as *mut u8).write(u8::from(open));
-    }
-}
-
 /// Opens an entry's tooltip away from the row's edge instead of over the next entry. Only the
 /// server list calls these; it draws the servers of an open folder after the row itself, so this
 /// goes by the row being there, not by [`drawing`].
@@ -1222,22 +1145,6 @@ unsafe fn root_div(element: &Element) -> Option<usize> {
     unsafe { div_in(&LIVE.get()?.builders, element) }
 }
 
-/// [`root_div`] with the client's `builders`.
-///
-/// # Safety
-/// As [`root_div`].
-pub(crate) unsafe fn div_in(builders: &Builders, element: &Element) -> Option<usize> {
-    static SHAPE: OnceLock<Option<(usize, usize)>> = OnceLock::new();
-    let found = FOUND.get()?;
-    let (vtable, offset) = (*SHAPE.get_or_init(|| {
-        let div = &found.rules.div;
-        // SAFETY: the client's builders, on its UI thread during a draw.
-        unsafe { builders.div_shape(div.interactivity, div.size) }
-    }))?;
-    let [_, data, held, _] = *element;
-    (held == vtable && data != 0).then(|| data + offset)
-}
-
 /// Levels the entry `element` with the row's middle, and turns the line between the direct messages
 /// and the servers upright.
 ///
@@ -1355,18 +1262,6 @@ fn flip_style(s: &Style, row: Row) {
     s.length(s.at.gap[0], gpui_px(-2.0 * row.side()));
 }
 
-/// The data and count of the `Vec` whose pointer is at `base + field`, its capacity before it and
-/// its count after, when that is plausible.
-///
-/// # Safety
-/// `base` is live and holds such a `Vec` there.
-pub(crate) unsafe fn vec_of(base: usize, field: isize) -> Option<(usize, usize)> {
-    let at = base.checked_add_signed(field)?;
-    // SAFETY: as the caller promises.
-    let [cap, ptr, len] = unsafe { ((at - 8) as *const [usize; 3]).read_unaligned() };
-    (ptr != 0 && ptr.is_multiple_of(8) && len <= cap && len <= MOST).then_some((ptr, len))
-}
-
 /// What each entry of the list at `rail` is: each opens with its kind.
 ///
 /// # Safety
@@ -1398,48 +1293,6 @@ unsafe fn is_open(rail: usize, folders: &Folders, index: usize) -> bool {
     unsafe {
         let contains = std::mem::transmute::<usize, ContainsFn>(folders.contains);
         contains(open.1, &raw const open.0)
-    }
-}
-
-/// The tile entry `index` draws when it is a folder's, with the folder's id and where the set of
-/// open ones is.
-///
-/// # Safety
-/// `rail` is live and laid out as `folders` says.
-pub(crate) unsafe fn folder_of(
-    rail: usize,
-    folders: &Folders,
-    index: usize,
-) -> Option<(usize, (u64, usize))> {
-    /// A tile's servers' capacity for a lone server, and for no tile at all.
-    const LONE: usize = usize::MAX;
-    const NO_TILE: usize = usize::MAX - 1;
-    // SAFETY: as the caller promises; every read is bounded by the vectors' own counts.
-    unsafe {
-        let (entries, count) = vec_of(rail, folders.entries)?;
-        if index >= count {
-            return None;
-        }
-        let entry = entries + index * folders.entry_size;
-        if (entry as *const u32).read_unaligned() != folders.tile_kind {
-            return None;
-        }
-        let at = entry.checked_add_signed(folders.tile_index)? as *const usize;
-        let (tiles, count) = vec_of(rail, folders.tiles)?;
-        let at = at.read_unaligned();
-        if at >= count {
-            return None;
-        }
-        let tile = tiles + at * folders.tile_size;
-        let servers = tile.checked_add_signed(folders.servers)? as *const usize;
-        if matches!(servers.read_unaligned(), LONE | NO_TILE) {
-            return None;
-        }
-        let id = tile.checked_add_signed(folders.folder_id)? as *const u64;
-        Some((
-            tile,
-            (id.read_unaligned(), rail.checked_add_signed(folders.open)?),
-        ))
     }
 }
 
