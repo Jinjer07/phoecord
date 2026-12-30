@@ -89,7 +89,7 @@ pub fn for_build(file_version: Option<&str>) -> Option<ViewerLayout> {
 
 /// The layout decoded from the running build's code (2.0.x Stable and Canary): the zoom and pan
 /// the viewer's render reads right after their animation ids, the mouse the window's tooltip code
-/// reads. Writing the zoom is taken as on 0.1.0.2498, where the same render reads the same field
+/// reads (not on macOS). Writing the zoom is taken as on 0.1.0.2498, where the same render reads the same field
 /// every frame (probe v7); not confirmed live on these builds.
 fn structural_layout() -> Option<ViewerLayout> {
     use phoecord_sigs::table::views::Pan;
@@ -108,7 +108,7 @@ fn structural_layout() -> Option<ViewerLayout> {
                 offset,
             },
         },
-        window_mouse: Some(found.window_mouse),
+        window_mouse: found.window_mouse,
         zoom_writable: true,
     })
 }
@@ -153,7 +153,7 @@ impl<M: MemoryWrite> ViewerZoom<M> {
             inbox: &WHEEL,
             hook_messages: true,
             layout,
-            // The first is Windows' own, the second is set at start on Linux.
+            // The first is Windows' own, the second is set at start on Linux and macOS.
             image: crate::hooks::input_handler::image_range().or_else(crate::hooks::image_range),
             settings,
             session: Mutex::new(Session::new()),

@@ -222,7 +222,8 @@ pub fn entities_of(
 }
 
 /// The 16-byte type id an `Any` vtable's `type_id` returns, and where it is loaded from, read
-/// from the function's bytes (it must be one of the [`TYPE_ID_FNS`] shapes, all of it in the image).
+/// from the function's bytes (it must be one of the [`TYPE_ID_FNS`] shapes, or
+/// [`type_id_arm64`]'s, all of it in the image).
 pub fn type_id_of(
     mem: &dyn Memory,
     image: &Range<usize>,
@@ -243,16 +244,48 @@ pub fn type_id_of(
             .zip(shape)
             .all(|(b, want)| want.is_none_or(|w| *b == w))
     });
-    if !shaped {
-        return None;
-    }
-    let disp = i32::from_le_bytes(code[TYPE_ID_DISP..TYPE_ID_DISP + 4].try_into().unwrap());
-    let at = (f + TYPE_ID_RIP).checked_add_signed(disp as isize)?;
+    let at = if shaped {
+        let disp = i32::from_le_bytes(code[TYPE_ID_DISP..TYPE_ID_DISP + 4].try_into().unwrap());
+        (f + TYPE_ID_RIP).checked_add_signed(disp as isize)?
+    } else {
+        type_id_arm64(mem, f)?
+    };
     if !image.contains(&at) {
         return None;
     }
     let mut id = [0u8; 16];
     mem.read(at, &mut id).then_some((at, id))
+}
+
+/// Where the `type_id` function at `f` loads the id from on macOS arm64: `adrp xn,page;
+/// add xn,xn,#low; ldr q0,[xn]; str q0,[x8]; ret`, or the `add` left out and its offset in the
+/// load (Stable 2.0.102170, Canary 2.0.102275).
+fn type_id_arm64(mem: &dyn Memory, f: usize) -> Option<usize> {
+    use phoecord_sigs::arm64::{FloatAccess, Insn, decode, float_access};
+    let insn = |n: usize| {
+        let mut word = [0u8; 4];
+        mem.read(f + 4 * n, &mut word)
+            .then(|| decode(u32::from_le_bytes(word), f + 4 * n))
+    };
+    let Insn::Adrp { rd: page_reg, page } = insn(0)? else {
+        return None;
+    };
+    let (low, next) = match insn(1)? {
+        Insn::AddImm { rd, rn, imm } if rd == page_reg && rn == page_reg => (imm, 2),
+        _ => (0, 1),
+    };
+    // `q0` alone, 16 bytes.
+    let q0 = |access: &FloatAccess| access.size == 16 && access.regs == (0, None);
+    let load = float_access(insn(next)?).filter(q0)?;
+    let store = float_access(insn(next + 1)?).filter(q0)?;
+    let shaped = load.load
+        && load.base == page_reg
+        && !store.load
+        && (store.base, store.offset) == (8, 0)
+        && matches!(insn(next + 2)?, Insn::Ret);
+    shaped
+        .then(|| (page + low).checked_add_signed(load.offset))
+        .flatten()
 }
 
 /// Whether the type id at `at` is `RichTextState`'s: its name follows it.
@@ -1241,6 +1274,44 @@ mod tests {
         assert_eq!(type_id_of(&w.mem, &img, w.view()), None);
         put_bytes(&mut w.image[..], 0x400, &[0x55]);
         assert_eq!(type_id_of(&w.mem, &img, img.start + 0x100), None);
+    }
+
+    #[test]
+    fn a_type_is_told_from_an_arm64_type_id_function_too() {
+        let mut w = World::new();
+        let img = w.image();
+        let (f, x) = (0x400, 0x600);
+        let id_at = img.start + x;
+        let low = (id_at & 0xFFF) as u32;
+        // adrp x9, page; add x9, x9, #low; ldr q0, [x9]; str q0, [x8]; ret
+        let words = [
+            phoecord_sigs::arm64::adrp(img.start + f, id_at & !0xFFF, 9).unwrap(),
+            0x9100_0129 | low << 10,
+            0x3DC0_0120,
+            0x3D80_0100,
+            0xD65F_03C0,
+        ];
+        let write = |w: &mut World, words: &[u32]| {
+            let code = words
+                .iter()
+                .flat_map(|w| w.to_le_bytes())
+                .collect::<Vec<_>>();
+            put_bytes(&mut w.image[..], f, &code);
+        };
+        write(&mut w, &words);
+        let vtable = img.start + 0x100;
+        assert_eq!(type_id_of(&w.mem, &img, vtable), Some((id_at, RICH_ID)));
+        // The offset in the load, the `add` left out.
+        assert_eq!(low % 16, 0, "the ids are 16 bytes apart in the block");
+        let short = [words[0], words[2] | (low / 16) << 10, words[3], words[4]];
+        write(&mut w, &short);
+        assert_eq!(type_id_of(&w.mem, &img, vtable), Some((id_at, RICH_ID)));
+        // Stored somewhere else than the return slot.
+        write(
+            &mut w,
+            &[words[0], words[1], words[2], 0x3D80_0120, words[4]],
+        );
+        assert_eq!(type_id_of(&w.mem, &img, vtable), None);
     }
 
     #[test]

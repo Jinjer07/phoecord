@@ -10,7 +10,7 @@
 use iced_x86::{Decoder, DecoderOptions, Mnemonic, OpKind, Register};
 
 use crate::{
-    Found,
+    Found, arm64,
     index::{Func, Index, Isa, Native, Op, Step, flow},
     locate, one,
 };
@@ -52,8 +52,8 @@ pub struct ViewerLayoutFound {
     pub zoom: usize,
     /// Where the pan (two `f32`, x then y) is kept.
     pub pan: Pan,
-    /// The mouse in `Window` (two `f32`).
-    pub window_mouse: usize,
+    /// The mouse in `Window` (two `f32`); `None` on macOS, where it is not read.
+    pub window_mouse: Option<usize>,
 }
 
 /// Where the media viewer keeps its pan.
@@ -217,7 +217,10 @@ pub fn viewer_layout(ix: &Index<'_>) -> Found<ViewerLayoutFound> {
         // Canary 2.0.101722 animates the zoom down there too.
         Err(field) => stage(ix).map_err(|stage| format!("{field}; {stage}"))?,
     };
-    let window_mouse = window_mouse(ix)?;
+    let window_mouse = match ix.isa {
+        Isa::Aarch64 => None,
+        _ => Some(window_mouse(ix)?),
+    };
     Ok(ViewerLayoutFound {
         zoom,
         pan,
@@ -247,10 +250,13 @@ fn loaders(ix: &Index<'_>, id: &[u8]) -> Vec<usize> {
 ///
 /// System V counts the floats apart, so on Linux they are the first two float registers, and the
 /// function keeps them in its frame, no xmm register living through a call there (read on 2.0.101989
-/// to 2.0.102198).
+/// to 2.0.102198). macOS arm64 does the same ([`stage_arm64`]).
 fn stage(ix: &Index<'_>) -> Found<(usize, Pan)> {
+    if ix.isa == Isa::Aarch64 {
+        return stage_arm64(ix);
+    }
     let Isa::X86_64 { win64 } = ix.isa else {
-        return Err("the function animating zoom and pan is read on x86-64 only".to_owned());
+        return Err("the function animating zoom and pan is not read on this ISA".to_owned());
     };
     let (zoom_arg, pan_arg) = if win64 {
         (Register::XMM2, Register::XMM3)
@@ -295,6 +301,208 @@ fn stage(ix: &Index<'_>) -> Found<(usize, Pan)> {
         ));
     }
     Ok((usize::try_from(zoom).map_err(|_| "the zoom's offset")?, pan))
+}
+
+/// [`stage`] on macOS arm64 (Stable 2.0.102170, Canary 2.0.102275): the zoom in `s0`, the pan in
+/// `s1` and `s2`, and the pan's entity checked against a `TypeId` built from immediates.
+fn stage_arm64(ix: &Index<'_>) -> Found<(usize, Pan)> {
+    let zooms = animators(ix, ZOOM_ID, 2);
+    let pans = animators(ix, PAN_ID, 2);
+    let both = zooms
+        .iter()
+        .copied()
+        .filter(|start| pans.contains(start))
+        .collect::<Vec<_>>();
+    let stage = ix.func(one("the function animating zoom and pan", &both)?)?;
+    let floats = (
+        float_handed_arm64(&stage, &zooms),
+        float_handed_arm64(&stage, &pans),
+    );
+    if floats != (Some(0), Some(1)) {
+        return Err(format!("the zoom and pan are animated from {floats:?}"));
+    }
+    let gpui = locate::gpui::gpui(ix)?;
+    let render = ix.func(locate::views::view_render(ix, VIEWER, gpui.div_into_any)?)?;
+    let window = before_call(&render, &[stage.start])?;
+    viewer_fields_arm64(&window)
+}
+
+/// The zoom and the pan's entity from the steps of the viewer's render that lead to its call of
+/// the function animating them.
+fn viewer_fields_arm64(window: &[Step]) -> Found<(usize, Pan)> {
+    // Each float is the last one loaded into its argument register before the call.
+    let read = |arg: crate::index::Reg| {
+        window.iter().rev().find_map(|step| {
+            let access = float_access_of(step).filter(|access| access.load && access.size == 4)?;
+            if access.regs.0 == arg {
+                Some((access.base, access.offset))
+            } else {
+                (access.regs.1 == Some(arg)).then_some((access.base, access.offset + 4))
+            }
+        })
+    };
+    let (viewer, zoom) = read(0).ok_or("no zoom read into the animation")?;
+    let (state, x) = read(1).ok_or("no pan read into the animation")?;
+    if read(2) != Some((state, x + 4)) {
+        return Err(format!("the pan reads register {state}+{x:#x} alone"));
+    }
+    let (owner, id, lookup) = entity_lookup(window, state, 1)?;
+    if owner != viewer {
+        return Err(format!(
+            "the zoom is read from register {viewer}, the pan's entity from register {owner}"
+        ));
+    }
+    let type_id =
+        type_id_arm64(&window[lookup + 1..]).ok_or("no type check of the pan's entity")?;
+    Ok((
+        usize::try_from(zoom).map_err(|_| "the zoom's offset")?,
+        Pan::Entity {
+            id,
+            type_id,
+            offset: usize::try_from(x).map_err(|_| "the pan's offset")?,
+        },
+    ))
+}
+
+/// `step`'s load or store of floating-point registers, on arm64.
+const fn float_access_of(step: &Step) -> Option<arm64::FloatAccess> {
+    match step.native {
+        Native::Arm64(insn) => arm64::float_access(insn),
+        _ => None,
+    }
+}
+
+/// [`float_handed`] on arm64: the number of the float argument `func` hands on in `s0`. Callers
+/// keep it over a call in `v8` to `v15`.
+fn float_handed_arm64(func: &Func<'_>, callees: &[usize]) -> Option<u8> {
+    // What each vector register holds: the argument that came in it.
+    let mut holds: [Option<u8>; 32] =
+        std::array::from_fn(|n| u8::try_from(n).ok().filter(|&n| n < 8));
+    for step in func.steps() {
+        if flow::calls(&step) {
+            if matches!(step.op, Op::Call(callee) if callees.contains(&callee)) {
+                return holds[0];
+            }
+            for (n, held) in holds.iter_mut().enumerate() {
+                if !(8..16).contains(&n) {
+                    *held = None;
+                }
+            }
+            continue;
+        }
+        if let Some(access) = float_access_of(&step) {
+            if access.load {
+                holds[usize::from(access.regs.0)] = None;
+                if let Some(second) = access.regs.1 {
+                    holds[usize::from(second)] = None;
+                }
+            }
+            continue;
+        }
+        let Native::Arm64(arm64::Insn::Other(word)) = step.native else {
+            continue;
+        };
+        let reg = |at: u32| ((word >> at) & 31) as usize;
+        // `mov vd.16b, vn.16b` (`orr` of a register with itself), `fmov sd, sn`.
+        let copy = word & 0xBFE0_FC00 == 0x0EA0_1C00 && reg(5) == reg(16)
+            || word & 0xFFFF_FC00 == 0x1E20_4000;
+        // Any other data processing on vector registers: the low register is written.
+        let written = word & 0x0E00_0000 == 0x0E00_0000;
+        if copy {
+            holds[reg(0)] = holds[reg(5)];
+        } else if written {
+            holds[reg(0)] = None;
+        }
+    }
+    None
+}
+
+/// The `TypeId` the 16 bytes a call returned on the stack are compared with: each half loaded,
+/// and `eor`ed with a constant.
+fn type_id_arm64(steps: &[Step]) -> Option<[u8; 16]> {
+    use arm64::Insn;
+    /// The stack pointer's number as a base.
+    const SP: crate::index::Reg = 31;
+    let mut slot = None;
+    let mut words = [None::<isize>; 32];
+    let mut constants = [None::<u64>; 32];
+    let mut halves = std::collections::BTreeMap::new();
+    for step in steps {
+        let Native::Arm64(insn) = step.native else {
+            return None;
+        };
+        if flow::calls(step) {
+            words = [None; 32];
+            constants = [None; 32];
+            continue;
+        }
+        match (insn, step.op) {
+            (Insn::MovZ { rd, imm, .. }, _) => {
+                words[usize::from(rd)] = None;
+                constants[usize::from(rd)] = Some(imm);
+            }
+            (Insn::MovK { rd, imm, shift, .. }, _) => {
+                let kept = &mut constants[usize::from(rd)];
+                *kept = kept.map(|value| value & !(0xFFFF << shift) | u64::from(imm) << shift);
+            }
+            (
+                _,
+                Op::Load {
+                    reg,
+                    base: SP,
+                    offset,
+                    size: 8,
+                },
+            ) => {
+                words[usize::from(reg)] = Some(offset);
+                constants[usize::from(reg)] = None;
+            }
+            (
+                _,
+                Op::LoadPair {
+                    regs: [first, second],
+                    base: SP,
+                    offset,
+                    size: 8,
+                },
+            ) => {
+                for (reg, offset) in [(first, offset), (second, offset + 8)] {
+                    words[usize::from(reg)] = Some(offset);
+                    constants[usize::from(reg)] = None;
+                }
+            }
+            // `eor xd, xn, xm` with no shift.
+            (Insn::Other(word), _) if word & 0xFFE0_FC00 == 0xCA00_0000 => {
+                let reg = |at: u32| ((word >> at) & 31) as usize;
+                let (n, m) = (reg(5), reg(16));
+                let half = words[n]
+                    .zip(constants[m])
+                    .or_else(|| words[m].zip(constants[n]));
+                if let Some((offset, value)) = half {
+                    halves.insert(offset, value);
+                    slot = Some(slot.map_or(offset, |low: isize| low.min(offset)));
+                }
+                words[reg(0)] = None;
+                constants[reg(0)] = None;
+            }
+            _ => {
+                for n in 0..31 {
+                    if step.writes & 1 << n != 0 {
+                        words[n] = None;
+                        constants[n] = None;
+                    }
+                }
+            }
+        }
+        if halves.len() == 2 {
+            let low = slot?;
+            let mut id = [0; 16];
+            id[..8].copy_from_slice(&halves.get(&low)?.to_le_bytes());
+            id[8..].copy_from_slice(&halves.get(&(low + 8))?.to_le_bytes());
+            return Some(id);
+        }
+    }
+    None
 }
 
 /// Which of `func`'s own float arguments `args`, the first of them being where a callee takes its
@@ -470,37 +678,9 @@ fn entity_pan(
     base: Register,
     x: u64,
 ) -> Found<(crate::index::Reg, Pan)> {
-    // The entity lookup: the call whose result lands in the pan's base register.
     let base_reg = gpr(base).ok_or("the pan's base is no general-purpose register")?;
-    let moved = window
-        .iter()
-        .rposition(|step| {
-            step.op
-                == Op::Move {
-                    dst: base_reg,
-                    src: 0,
-                }
-        })
-        .ok_or("the pan's base is not the result of a call")?;
-    let lookup = window[..moved]
-        .iter()
-        .rposition(|step| matches!(step.op, Op::Call(_)))
-        .ok_or("no entity lookup before the pan")?;
     let id_reg = ix.isa.arg(1).ok_or("no second argument register")?;
-    let (owner, id) = window[..lookup]
-        .iter()
-        .rev()
-        .take(4)
-        .find_map(|step| match step.op {
-            Op::Load {
-                reg,
-                base,
-                offset,
-                size: 4,
-            } if reg == id_reg => Some((base, usize::try_from(offset).ok()?)),
-            _ => None,
-        })
-        .ok_or("the entity lookup takes no id from the viewer")?;
+    let (owner, id, lookup) = entity_lookup(window, base_reg, id_reg)?;
     // The type check between the lookup and the pan.
     let type_id = window[lookup..]
         .iter()
@@ -521,6 +701,44 @@ fn entity_pan(
             offset,
         },
     ))
+}
+
+/// The entity lookup in `window` whose result lands in `base_reg`: the view's register and the
+/// offset in it of the id handed over in `id_reg`, and the call's place.
+fn entity_lookup(
+    window: &[Step],
+    base_reg: crate::index::Reg,
+    id_reg: crate::index::Reg,
+) -> Found<(crate::index::Reg, usize, usize)> {
+    let moved = window
+        .iter()
+        .rposition(|step| {
+            step.op
+                == Op::Move {
+                    dst: base_reg,
+                    src: 0,
+                }
+        })
+        .ok_or("the pan's base is not the result of a call")?;
+    let lookup = window[..moved]
+        .iter()
+        .rposition(|step| matches!(step.op, Op::Call(_)))
+        .ok_or("no entity lookup before the pan")?;
+    let (owner, id) = window[..lookup]
+        .iter()
+        .rev()
+        .take(4)
+        .find_map(|step| match step.op {
+            Op::Load {
+                reg,
+                base,
+                offset,
+                size: 4,
+            } if reg == id_reg => Some((base, usize::try_from(offset).ok()?)),
+            _ => None,
+        })
+        .ok_or("the entity lookup takes no id from the viewer")?;
+    Ok((owner, id, lookup))
 }
 
 /// The functions that load `id`, and those up to `depth` calls above them.
@@ -1012,7 +1230,7 @@ mod tests {
         image::Format,
         index::{
             op,
-            test_image::{BASE, arm64, image},
+            test_image::{BASE, arm64, arm64_functions, arm64_image, image},
         },
     };
 
@@ -1147,5 +1365,90 @@ mod tests {
         };
         assert_eq!(build(false), Ok(true));
         assert_eq!(build(true), Ok(false));
+    }
+
+    /// A made-up render on arm64 up to its call of the animation: the entity of `[x20, #0x120]`
+    /// looked up, its type compared, the pan read from it and the zoom from the view.
+    const RENDER: [u32; 25] = [
+        0xF940_0268, // ldr x8, [x19]
+        0xB941_2281, // ldr w1, [x20, #0x120]
+        0xB941_2682, // ldr w2, [x20, #0x124]
+        0x9100_A100, // add x0, x8, #0x28
+        0x9400_0015, // bl
+        0xAA00_03F6, // mov x22, x0
+        0xB400_0260, // cbz x0
+        0xF940_0C29, // ldr x9, [x1, #0x18]
+        0x9101_03E8, // add x8, sp, #0x40
+        0xD63F_0120, // blr x9
+        0xA944_27E8, // ldp x8, x9, [sp, #0x40]
+        0xD284_422A, // mov x10, #0x2211
+        0xF2A8_866A, // movk x10, #0x4433, lsl #16
+        0xF2CC_CAAA, // movk x10, #0x6655, lsl #32
+        0xF2F1_0EEA, // movk x10, #0x8877, lsl #48
+        0xCA0A_0129, // eor x9, x9, x10
+        0xD280_402A, // mov x10, #0x0201
+        0xF2A0_806A, // movk x10, #0x0403, lsl #16
+        0xF2C0_C0AA, // movk x10, #0x0605, lsl #32
+        0xF2E1_00EA, // movk x10, #0x0807, lsl #48
+        0xCA0A_0108, // eor x8, x8, x10
+        0xAA09_0108, // orr x8, x8, x9
+        0xB500_0068, // cbnz x8
+        0x2D46_0AC1, // ldp s1, s2, [x22, #0x30]
+        0xBD41_5E80, // ldr s0, [x20, #0x15c]
+    ];
+
+    fn arm64_steps(words: &[u32]) -> Vec<Step> {
+        let img = arm64_image(words, &[0]);
+        op::decode(&img, Isa::Aarch64, BASE, BASE + 4 * words.len())
+    }
+
+    #[test]
+    fn an_arm64_viewers_zoom_and_pan_are_read_before_the_animation() {
+        assert_eq!(
+            viewer_fields_arm64(&arm64_steps(&RENDER)),
+            Ok((
+                0x15C,
+                Pan::Entity {
+                    id: 0x120,
+                    type_id: [
+                        1, 2, 3, 4, 5, 6, 7, 8, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88
+                    ],
+                    offset: 0x30,
+                }
+            ))
+        );
+        // ldr s1, [x22, #0x30]: no second float, so not a pan.
+        let mut alone = RENDER;
+        alone[23] = 0xBD40_32C1;
+        assert!(viewer_fields_arm64(&arm64_steps(&alone)).is_err());
+        // The type is not compared.
+        let mut unchecked = RENDER;
+        unchecked[20] = 0xD503_201F;
+        assert!(viewer_fields_arm64(&arm64_steps(&unchecked)).is_err());
+        // The zoom comes from another object than the entity's id: ldr s0, [x19, #0x15c].
+        let mut other = RENDER;
+        other[24] = 0xBD41_5E60;
+        assert!(viewer_fields_arm64(&arm64_steps(&other)).is_err());
+    }
+
+    #[test]
+    fn an_arm64_float_is_followed_over_a_call() {
+        let code = [
+            0x4EA2_1C48, // mov v8, v2
+            0x4EA1_1C29, // mov v9, v1
+            0x4EA0_1C0A, // mov v10, v0
+            0x4EAA_1D40, // mov v0, v10
+            0x9400_0004, // bl the first
+            0x4EA9_1D20, // mov v0, v9
+            0x9400_0003, // bl the second
+            0xD65F_03C0, // ret
+            0xD65F_03C0, // the first
+            0xD65F_03C0, // the second
+        ];
+        arm64_functions(&code, &[0, 8, 9], |ix| {
+            let func = ix.func(BASE).unwrap();
+            let handed = |callee: usize| float_handed_arm64(&func, &[BASE + 4 * callee]);
+            assert_eq!((handed(8), handed(9)), (Some(0), Some(1)));
+        });
     }
 }

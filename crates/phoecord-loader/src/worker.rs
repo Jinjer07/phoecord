@@ -998,6 +998,9 @@ pub fn prepare_macos_views(
     quest_card_surface(&mut hooks, scan, base, log);
     media_buttons_surface(&mut hooks, scan, base, log);
     mac_typing_surface(&mut hooks, scan, base, log);
+    // ImageZoom's kept zoom in the client's viewer, out until a live test.
+    let tried = crate::hooks::skip::not_run_on_mac("image_zoom").map_or(Ok(()), Err);
+    image_zoom_surface(&mut hooks, Some(scan.build), tried, log);
     // PinDMs' pin or categories' headers, with the order `macos::entry` prepares (#1657). Only
     // where the row's render is found: registered without it, a collapsed category would send
     // its DMs to the end of the list with no header to open it by.
@@ -8150,9 +8153,10 @@ pub fn dm_name_surface(scan: &crate::hooks::found::Scan<'_>, base: usize, log: &
 /// ImageZoom on the client's media viewer (2.3.18): registered on `Viewer`'s render only when
 /// `image_zoom` is on at start, the build is `checked` and its viewer layout has something the
 /// callback may do (`hooks::image_zoom::wanted`: the zoom write, confirmed on 0.1.0.2498 by probe
-/// v7). The message menu's zoom window stays the plugin's other way in, on every build. The wheel's zoom and the lens are Win32's: on Linux only the kept zoom
-/// (`saveZoomValues`) is written.
-#[cfg(target_arch = "x86_64")]
+/// v7). The message menu's zoom window stays the plugin's other way in, on every build. The wheel's
+/// zoom and the lens are Win32's: on Linux and macOS only the kept zoom (`saveZoomValues`) is
+/// written.
+#[cfg(any(target_arch = "x86_64", target_os = "macos"))]
 pub fn image_zoom_surface(
     hooks: &mut crate::hooks::view_wrap::ViewHooks,
     build: Option<&str>,
@@ -8186,6 +8190,9 @@ pub fn image_zoom_surface(
         crate::found::View::MediaViewer,
         image_zoom::ViewerZoom::new(crate::hooks::ProcessMemory, layout, settings, out),
     );
+    // The plugin list says that the wheel and the lens are missing, as on Linux.
+    #[cfg(target_os = "macos")]
+    phoecord_transport::parts::mark_off(phoecord_transport::parts::IMAGE_VIEWER);
     log.log("image zoom: on the media viewer");
 }
 
