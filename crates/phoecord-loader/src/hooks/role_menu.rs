@@ -24,12 +24,15 @@
 //! Once the menus are hooked ([`in_place`]), the shield and the colour dots under a profile's roles
 //! are not drawn (`hooks::role_button`, `hooks::role_dots`): the menu has both.
 //!
-//! x86-64, Discord 2.0.x. On Linux "Edit Role" is not offered in a pill's menu (the client's
-//! workspace is not found there), and "View Role Icon" always opens the window. The functions
+//! Discord 2.0.x. On Linux and macOS "Edit Role" is not offered in a pill's menu (the client's
+//! workspace is not found there), and "View Role Icon" always opens the window. On macOS (#1657)
+//! the plugins run in the proxy, which tells what the menus show of each role
+//! ([`crate::hooks::role_feed`]) but not who has it, so there is no "View Role Members"; nothing is hooked until `PHOECORD_MAC_TRY` names
+//! `role_menus`. The functions
 //! come from `phoecord_sigs::locate::role_menu`; a build where they are not found keeps its own
 //! menus.
 
-#![cfg_attr(not(all(native_hooks, target_arch = "x86_64")), allow(dead_code))]
+#![cfg_attr(not(native_hooks), allow(dead_code))]
 
 use crate::ui::context_menu::{IconFields, RecordShape, inline_id, known_label_form, write_icon};
 use phoecord_plugins::better_role_context::{self as plugin, Entry};
@@ -40,6 +43,10 @@ use std::sync::{Mutex, PoisonError};
 
 /// The plugin's table in `config.toml`.
 pub const ID: &str = plugin::PLUGIN_ID;
+
+/// The part's name in `PHOECORD_MAC_TRY`.
+#[cfg(target_os = "macos")]
+pub const PART: &str = "role_menus";
 
 /// Whether a plugin with an entry in the role menus is on in `cfg`.
 pub fn wanted(cfg: &Config) -> bool {
@@ -247,10 +254,10 @@ fn element_id(entry: Entry) -> &'static str {
     }
 }
 
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(native_hooks)]
 pub use install::{Parts, Workspace, prepare};
 
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(native_hooks)]
 mod install {
     use super::{Added, ID, click_of, clicked, element_id, insert, last, record, viewable};
     use crate::hook::{HookError, HookSet};
@@ -259,11 +266,12 @@ mod install {
     #[cfg(windows)]
     use phoecord_plugins::better_role_context::SIDE;
     use phoecord_plugins::better_role_context::{
-        Entry, KEY_FORMAT, entries, format_of, icon_url, members_window, window,
+        Entry, KEY_FORMAT, entries, format_of, icon_url, window,
     };
     use phoecord_plugins::better_role_dot;
-    use phoecord_plugins::names::shared_names;
-    use phoecord_plugins::permissions_viewer::{self, shared_permissions};
+    use phoecord_plugins::names::RoleFacts;
+    use phoecord_plugins::permissions_viewer;
+    use phoecord_transport::config::Config;
     use phoecord_transport::modal::ModalSink;
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -468,22 +476,92 @@ mod install {
             return Err(HookError::Detour("already prepared".into()));
         }
         // SAFETY: forwarded from the caller's contract; each detour has the signature of the
-        // function it covers and passes every argument on.
+        // function it covers and passes every argument on. arm64 returns the entry and the `Vec`
+        // through `x8`: the stubs give and take that shape.
         unsafe {
-            let hook = set.add(at.0 as *const (), copy_id as CopyIdFn as *const ())?;
-            COPY_ID.store(hook.original() as usize, Ordering::Release);
+            let hook = set.add(at.0 as *const (), entry(copy_id as CopyIdFn as usize)?)?;
+            COPY_ID.store(own(hook.original() as usize)?, Ordering::Release);
             let hook = set.add(at.1 as *const (), open as OpenFn as *const ())?;
             OPEN.store(hook.original() as usize, Ordering::Release);
-            let hook = set.add(at.2 as *const (), mention as MentionFn as *const ())?;
-            MENTION.store(hook.original() as usize, Ordering::Release);
+            let hook = set.add(at.2 as *const (), entry(mention as MentionFn as usize)?)?;
+            MENTION.store(own(hook.original() as usize)?, Ordering::Release);
         }
         Ok(())
     }
 
+    /// `detour` as the client calls a function that returns through a slot.
+    fn entry(detour: usize) -> Result<*const (), HookError> {
+        #[cfg(target_arch = "aarch64")]
+        let detour = crate::macos::call::sret_entry(detour).map_err(HookError::from)?;
+        Ok(detour as *const ())
+    }
+
+    /// The client's function at `original`, which returns through a slot, as a detour calls it.
+    fn own(original: usize) -> Result<usize, HookError> {
+        #[cfg(target_arch = "aarch64")]
+        let original = crate::macos::call::sret_thunk(original).map_err(HookError::from)?;
+        Ok(original)
+    }
+
     /// The accounts on screen among the signed-in ones: the account panel's, which
     /// [`crate::hooks::shown_account`] says also in this process.
+    #[cfg(not(target_os = "macos"))]
     fn on_screen(known: &std::collections::BTreeSet<u64>) -> Vec<u64> {
         phoecord_transport::on_screen::shown(known, None)
+    }
+
+    /// What this process knows of `role`, and the server PermissionsViewer knows it in.
+    #[cfg(not(target_os = "macos"))]
+    fn known(role: u64) -> (Option<RoleFacts>, Option<u64>) {
+        let facts = phoecord_plugins::names::shared_names().role(role, on_screen);
+        let server = phoecord_plugins::permissions_viewer::shared_permissions().server_of(role);
+        (facts, server)
+    }
+
+    /// What the proxy told of `role`: this process sees no gateway. Whether you may edit it is not
+    /// told, as no entry asks for it here.
+    #[cfg(target_os = "macos")]
+    fn known(role: u64) -> (Option<RoleFacts>, Option<u64>) {
+        let told = crate::hooks::role_feed::MENUS.of(role);
+        let facts = told.map(|(guild, color, icon)| RoleFacts {
+            guild,
+            color,
+            icon,
+            can_edit: false,
+            me: None,
+        });
+        (facts, None)
+    }
+
+    /// The settings as they are now; `None` without them.
+    #[cfg(not(target_os = "macos"))]
+    fn settings() -> Option<std::sync::Arc<Config>> {
+        Some(crate::start::engine()?.cfg())
+    }
+
+    /// The file's settings, read again: no engine of this process has them. Only a menu that opens
+    /// and a click ask.
+    #[cfg(target_os = "macos")]
+    fn settings() -> Option<std::sync::Arc<Config>> {
+        let paths = phoecord_transport::config::Paths::resolve();
+        Config::load(&paths.config).ok().map(std::sync::Arc::new)
+    }
+
+    /// The text `key` of `plugin` in the user's language.
+    #[cfg(not(target_os = "macos"))]
+    fn text(_: &Config, plugin: &str, key: &str) -> String {
+        crate::start::engine().map_or_else(String::new, |e| e.plugin_text(plugin, key))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn text(config: &Config, plugin: &str, key: &str) -> String {
+        static STRINGS: std::sync::LazyLock<phoecord_i18n::PluginStrings> =
+            std::sync::LazyLock::new(|| {
+                let strings = phoecord_i18n::PluginStrings::new();
+                phoecord_plugins::register_strings(&strings);
+                strings
+            });
+        STRINGS.t(plugin, &crate::ui::settings::language(config), key, &[])
     }
 
     /// Adds the entries for `role` to the finished menu at `items`. `editable`: the menu has no
@@ -493,11 +571,7 @@ mod install {
     /// `items` must be the `Vec` of records a client's role menu is about to show, or its `None`.
     unsafe fn extend(state: &State, items: *mut usize, role: u64, editable: bool) {
         let parts = &state.parts;
-        let Some(engine) = crate::start::engine() else {
-            return;
-        };
-        let facts = shared_names().role(role, on_screen);
-        let server = shared_permissions().server_of(role);
+        let (facts, server) = known(role);
         let Some(guild) = facts.as_ref().map(|f| f.guild).or(server) else {
             return;
         };
@@ -505,12 +579,15 @@ mod install {
         let Some(template) = (unsafe { last(items, parts.size) }) else {
             return;
         };
+        let Some(cfg) = settings() else {
+            return;
+        };
         let made = |entries: Vec<Entry>| -> Option<Vec<Vec<u8>>> {
             entries
                 .into_iter()
                 .map(|entry| {
                     let added = Added {
-                        label: intern(&engine.plugin_text(entry.plugins()[0], entry.label()))?,
+                        label: intern(&text(&cfg, entry.plugins()[0], entry.label()))?,
                         icon: (parts.icon)(entry.icon()),
                         click: (click_of(entry, guild, role)?, state.vtable),
                         id: element_id(entry),
@@ -520,11 +597,16 @@ mod install {
                 .collect()
         };
         // A plugin can be switched off while the client runs.
-        let cfg = engine.cfg();
         let on = |id: &str| cfg.is_enabled(id);
         let in_process = crate::worker::in_process().is_some();
         let permissions = viewable(server.is_some(), facts.is_some(), in_process);
         let (before, after) = entries(facts.as_ref(), permissions, editable, on);
+        // The proxy alone knows who has the role.
+        #[cfg(target_os = "macos")]
+        let after = after
+            .into_iter()
+            .filter(|entry| *entry != Entry::ViewMembers)
+            .collect();
         let (Some(before), Some(after)) = (made(before), made(after)) else {
             if !state.logged.swap(true, Ordering::Relaxed) {
                 (state.log)(&format!("{ID}: a role menu's entry is in no known form"));
@@ -654,13 +736,14 @@ mod install {
                     unsafe { crate::hooks::modal::watch(win) };
                     return;
                 }
+                #[cfg(not(target_os = "macos"))]
                 if entry == Entry::ViewMembers {
                     let Some(engine) = crate::start::engine() else {
                         return;
                     };
-                    let modal = members_window(
+                    let modal = phoecord_plugins::better_role_context::members_window(
                         |key, args| engine.plugin_text_with(ID, key, args),
-                        &shared_names().members_with_role(role),
+                        &phoecord_plugins::names::shared_names().members_with_role(role),
                     );
                     if let Err(e) = crate::ui::modal::SharedSink.open(ID, modal) {
                         (state.log)(&format!("{ID}: no window for the members ({e})"));
@@ -670,11 +753,11 @@ mod install {
                     unsafe { crate::hooks::modal::watch(win) };
                     return;
                 }
-                let Some(facts) = shared_names().role(role, on_screen) else {
+                let (Some(facts), _) = known(role) else {
                     return;
                 };
                 if entry == Entry::CopyColor {
-                    let config = crate::start::engine().map(|e| e.cfg());
+                    let config = settings();
                     let table = config
                         .as_ref()
                         .filter(|c| c.is_enabled(better_role_dot::ID))
@@ -686,10 +769,9 @@ mod install {
                     ));
                     return;
                 }
-                let (Some(hash), Some(engine)) = (facts.icon, crate::start::engine()) else {
+                let (Some(hash), Some(config)) = (facts.icon, settings()) else {
                     return;
                 };
-                let config = engine.cfg();
                 let format = config
                     .plugins
                     .get(ID)
@@ -708,7 +790,7 @@ mod install {
                 {
                     return;
                 }
-                let modal = window(|key| engine.plugin_text(ID, key), role, &hash, format);
+                let modal = window(|key| text(&config, ID, key), role, &hash, format);
                 if let Err(e) = crate::ui::modal::SharedSink.open(ID, modal) {
                     (state.log)(&format!("{ID}: no window for the icon ({e})"));
                     return;
@@ -874,5 +956,68 @@ mod tests {
         assert_eq!(click_of(Entry::ViewIcon, 10, 301), Some(at));
         assert_ne!(click_of(Entry::CopyColor, 10, 301), Some(at));
         assert_eq!(clicked([9, 0, 0]), None);
+    }
+
+    /// What a function of the client's gave back through `x8`, with the arguments it was given.
+    #[cfg(target_os = "macos")]
+    #[repr(C)]
+    #[derive(Debug, PartialEq, Clone, Copy)]
+    struct Given([u64; 7]);
+
+    /// The arguments of the function that opens a menu.
+    #[cfg(target_os = "macos")]
+    type Opening = (usize, usize, f32, f32, usize, usize);
+
+    #[cfg(target_os = "macos")]
+    static OPENED: Mutex<Option<Opening>> = Mutex::new(None);
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn on_macos_every_argument_and_result_goes_through_the_detours() {
+        type CopyId = extern "C-unwind" fn(u64) -> Given;
+        type Mention = extern "C-unwind" fn(u64, u64, u64, u64, u64, u64) -> Given;
+        type Open = extern "C-unwind" fn(usize, usize, f32, f32, *mut usize, usize);
+
+        #[inline(never)]
+        extern "C-unwind" fn copy_id(role: u64) -> Given {
+            Given([std::hint::black_box(role), 1, 2, 3, 4, 5, 6])
+        }
+        // An empty `Vec` first, as no role is known here and nothing may be added.
+        #[inline(never)]
+        extern "C-unwind" fn mention(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> Given {
+            Given([std::hint::black_box(0), 8, 0, a * 10 + b, c, d, e * 10 + f])
+        }
+        #[inline(never)]
+        extern "C-unwind" fn open(a: usize, b: usize, x: f32, y: f32, c: *mut usize, d: usize) {
+            *OPENED.lock().unwrap() = Some(std::hint::black_box((a, b, x, y, c as usize, d)));
+        }
+
+        let parts = Parts {
+            copy_id: copy_id as CopyId as usize,
+            open: open as Open as usize,
+            mention: mention as Mention as usize,
+            settings: 0,
+            workspace: None,
+            allocator: (alloc as *const () as usize, dealloc as *const () as usize),
+            size: SIZE,
+            icons: ICONS,
+            icon: Box::new(|_| 0x123),
+        };
+        let mut set = crate::hook::HookSet::new();
+        let say = std::sync::Arc::new(|_: &str| {});
+        // SAFETY: the stand-ins have the shapes of the client's functions on arm64.
+        set.install_new(|set| unsafe { prepare(set, parts, say) })
+            .unwrap();
+        // Called through pointers the optimizer does not follow, as the client's code would.
+        let made = std::hint::black_box(copy_id as CopyId)(77);
+        assert_eq!(made, Given([77, 1, 2, 3, 4, 5, 6]));
+        let mut items = [0usize, 8, 0];
+        let at = items.as_mut_ptr();
+        std::hint::black_box(open as Open)(1, 2, 3.5, 4.5, at, 6);
+        let opened = OPENED.lock().unwrap().take();
+        assert_eq!(opened, Some((1, 2, 3.5, 4.5, at as usize, 6)));
+        assert_eq!(items, [0, 8, 0]);
+        let made = std::hint::black_box(mention as Mention)(1, 2, 3, 4, 5, 6);
+        assert_eq!(made, Given([0, 8, 0, 12, 3, 4, 56]));
     }
 }

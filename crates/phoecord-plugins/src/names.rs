@@ -613,6 +613,9 @@ pub struct Names {
     voices_read: Reads,
 }
 
+/// What a role's menu shows of it: its server, its colour (0 for none) and its picture's hash.
+pub type MenuRole = (u64, u32, Option<String>);
+
 /// How many dispatches of one kind were read, and who waits for the next.
 #[derive(Debug, Default)]
 pub(crate) struct Reads {
@@ -729,6 +732,17 @@ impl Names {
         roles
             .filter(|(_, role)| role.color != 0)
             .map(|(&id, role)| (id, role.color))
+            .collect()
+    }
+
+    /// Every role with what its menu shows: its server, its colour (`0xRRGGBB`, 0 for none) and its
+    /// picture's hash.
+    pub fn menu_roles(&self) -> HashMap<u64, MenuRole> {
+        let state = self.lock();
+        let servers = state.servers.iter();
+        servers
+            .flat_map(|(&guild, server)| server.roles.iter().map(move |role| (guild, role)))
+            .map(|(guild, (&id, role))| (id, (guild, role.color, role.icon.clone())))
             .collect()
     }
 
@@ -1173,6 +1187,20 @@ mod tests {
         );
         assert_eq!(names.voice_colors(), HashMap::from([(3, (9, 7))]));
         assert_eq!(names.voice_colors_seen(), seen + 3);
+    }
+
+    #[test]
+    fn every_role_is_told_for_its_menu_with_or_without_a_colour() {
+        let names = Names::default();
+        let hash = "0123456789abcdef0123456789abcdef";
+        let server = format!(
+            r#"{{"id":"9","roles":[{{"id":"301","color":255,"icon":"{hash}"}},{{"id":"302","color":0}}]}}"#
+        );
+        names.observe("GUILD_CREATE", &crate::testutil::j(&server));
+        assert_eq!(
+            names.menu_roles(),
+            HashMap::from([(301, (9, 255, Some(hash.to_owned()))), (302, (9, 0, None))])
+        );
     }
 
     #[test]

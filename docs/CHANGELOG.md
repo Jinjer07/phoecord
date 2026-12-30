@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Added
+
+- macOS: the entries in a role's right-click menu can be tried with `PHOECORD_MAC_TRY=role_menus` (#1657): Copy Role Color, View Role Icon and View Permissions, of BetterRoleContext, BetterRoleDot and PermissionsViewer. A profile's menu gets no Edit Role there. It needs the proxy of the same version, which tells the client the roles. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
+
 ### Fixed
 
 - Discord's settings, closed on one of PhoeCord's pages and opened again, showed Account while the sidebar still highlighted PhoeCord's page. The highlight now goes by the page that is shown.
