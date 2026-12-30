@@ -653,6 +653,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let viewer = prepare_avatar_viewer(log, &mut set, base);
     let reply_ping = prepare_reply_ping(log, &mut set, base);
     let emojis = prepare_no_server_emojis(log, &mut set, base);
+    let gif_paste = prepare_gif_paste(log, &mut set, base);
     let headers = prepare_role_headers(log, &mut set, scan, base);
     let voices = prepare_voice_colours(log, &mut set, scan, base);
     let edit_last = prepare_edit_last(log, &mut set, base);
@@ -679,6 +680,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && viewer.is_none()
         && !reply_ping
         && emojis.is_none()
+        && gif_paste.is_none()
         && headers.is_none()
         && voices.is_none()
         && edit_last.is_none()
@@ -753,8 +755,8 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                 crate::hooks::role_feed::start_voices();
             }
             for on in [
-                quotes, split, search, viewer, emojis, headers, voices, edit_last, trust, jump,
-                format, organized,
+                quotes, split, search, viewer, emojis, gif_paste, headers, voices, edit_last,
+                trust, jump, format, organized,
             ]
             .into_iter()
             .flatten()
@@ -1575,6 +1577,42 @@ fn prepare_no_server_emojis(
         Err(e) => {
             let _ = set.roll_back(before);
             off(&e)
+        }
+    }
+}
+
+/// GifPaste, if the user switched it on (#1657): a chosen GIF's link goes into the message box. What
+/// to log once the detour is installed. Out until a live test (`skip::not_run_on_mac`).
+fn prepare_gif_paste(log: &Logger, set: &mut crate::hook::HookSet, base: usize) -> Option<String> {
+    use crate::hooks::{gif_paste, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let id = gif_paste::ID;
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || !config.is_enabled(id) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{id}: off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac(id) {
+        return off(&why);
+    }
+    let send = match crate::structural::current().map(|s| &s.targets.gif_send) {
+        Some(Ok(send)) => *send,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural locators on this build"),
+    };
+    let before = set.len();
+    // SAFETY: the target is the unique match of its locator in the image at `base`: the picker's
+    // send, which takes its seven arguments in registers and returns nothing.
+    match unsafe { gif_paste::prepare(set, base + send) } {
+        Ok(()) => Some(format!(
+            "{id}: a chosen GIF's link goes into the message box (GIF send rva {send:#x})"
+        )),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e.to_string())
         }
     }
 }

@@ -182,15 +182,21 @@ pub fn is_client_window(owner: u32, own: u32, client: u32) -> bool {
 /// Puts `text` in the client's message box: on the clipboard, then Ctrl+V to the client after
 /// [`SETTLE`], once a menu or picker that had the keyboard has closed. Only while the client is in
 /// front (a window of this process, or of the client's process on the proxy transport): `false` otherwise, before anything
-/// is copied, and when the copy failed. The text stays on the clipboard. Elsewhere than on
-/// Windows, always `false`.
+/// is copied, and when the copy failed. The text stays on the clipboard. On macOS inside the client
+/// only, with Cmd+V ([`crate::macos::keys`]); on Linux always `false`.
 pub fn paste_text(text: &str) -> bool {
     #[cfg(windows)]
     {
         let client = paste_client();
         windows::ours(client) && windows::copy(text) && windows::paste_later(client)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        use crate::macos::keys;
+        std::ffi::CString::new(text).is_ok_and(|text| keys::copy(&text))
+            && keys::press_later(&keys::PASTE, SETTLE)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = text;
         false

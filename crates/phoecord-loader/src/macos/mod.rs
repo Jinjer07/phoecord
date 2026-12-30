@@ -26,6 +26,9 @@ pub mod detour;
 /// The constructor and the worker thread.
 #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "dll"))]
 pub mod entry;
+/// Key presses and the pasteboard inside the client (#1657).
+#[cfg(target_os = "macos")]
+pub mod keys;
 #[cfg(target_os = "macos")]
 pub mod mach;
 #[cfg(target_os = "macos")]

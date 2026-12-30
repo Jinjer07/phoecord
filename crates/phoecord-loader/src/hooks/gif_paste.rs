@@ -36,15 +36,22 @@ pub unsafe fn pasted(link: *const [usize; 3]) -> Option<String> {
     text.starts_with("https://").then(|| format!("{text} "))
 }
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(native_hooks, target_os = "macos")
+))]
 pub use install::prepare;
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(native_hooks, target_os = "macos")
+))]
 mod install {
     use crate::hook::{HookError, HookSet};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    /// `chat_send_gif_link`'s argument words: more than it has on every desktop.
+    /// `chat_send_gif_link`'s argument words: more than it has on every desktop (seven on
+    /// macOS, all in registers).
     type SendFn =
         unsafe extern "C" fn(usize, usize, *const [usize; 3], usize, usize, usize, usize, usize);
 
