@@ -1,4 +1,4 @@
-//! CharacterCounter's draft and limit on macOS (#1657).
+//! CharacterCounter's draft and limit, and PreviewMessage's draft, on macOS (#1657).
 //!
 //! Elsewhere the draft's editor is looked for through the window's input handler
 //! ([`super::input_handler`]), by type names that sit beside their ids; a macOS build keeps the
@@ -23,7 +23,7 @@ use crate::hooks::view_wrap::{RenderCall, ViewHook};
 use phoecord_plugins::character_counter::{Tone, count};
 use phoecord_sigs::locate::composer_draft::ComposerDraft;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// How many panes' drafts are read after frames, and how often at most, in ms.
 const PANES: usize = 4;
@@ -90,41 +90,17 @@ impl<M: Memory + Send + Sync + 'static> PaneDrafts<M> {
         }
     }
 
-    /// The entity of the editor in the pane at `pane`, when it names the editor's type.
-    fn editor(&self, pane: usize) -> Option<usize> {
-        let place = &self.source.place;
-        let entity = EntityRef::read(&self.memory, pane.checked_add(place.editor)?)?;
-        let mut halves = [&entity.ty[..8], &entity.ty[8..]]
-            .map(|half| u64::from_le_bytes(half.try_into().unwrap_or_default()));
-        let mut want = place.type_id;
-        halves.sort_unstable();
-        want.sort_unstable();
-        (halves == want).then_some(entity.id)
-    }
-
-    /// The text of `editor`; `Err(true)` when that entity is gone, `Err(false)` when its text
-    /// cannot be read now.
-    fn text(&self, app: usize, editor: usize) -> Result<String, bool> {
-        match entity_slot(&self.memory, app, editor) {
-            Slot::Live { state, .. } => {
-                text_at(&self.memory, state + self.source.place.text).map_err(|_| false)
-            }
-            Slot::Busy => Err(false),
-            Slot::Gone => Err(true),
-        }
-    }
-
     /// Reads the draft of the pane a row is drawn for and keeps it for [`Self::changed`].
     fn count(&self, call: &RenderCall) -> Option<Shown> {
         let app = self.memory.word(call.cx)?;
-        let Some(editor) = self.editor(call.state) else {
+        let Some(editor) = editor_of(&self.memory, &self.source.place, call.state) else {
             self.tell(NO_EDITOR, || {
                 "character counter: no text editor in the pane, nothing is counted".to_owned()
             });
             return None;
         };
         // One that cannot be read now counts as empty until the read after the frame.
-        let text = self.text(app, editor).unwrap_or_default();
+        let text = text_of(&self.memory, &self.source.place, app, editor).unwrap_or_default();
         let limit = (self.source.limit)();
         let shown = shown(&text, limit, self.source.effects);
         if !text.is_empty() && limit == 0 {
@@ -161,7 +137,7 @@ impl<M: Memory + Send + Sync + 'static> PaneDrafts<M> {
             return draw;
         };
         panes.retain_mut(|pane| {
-            let text = match self.text(app, pane.editor) {
+            let text = match text_of(&self.memory, &self.source.place, app, pane.editor) {
                 Ok(text) => text,
                 Err(gone) => return !gone,
             };
@@ -200,6 +176,104 @@ impl<M: Memory + Send + Sync + 'static> PaneDrafts<M> {
             // SAFETY: the watch chain runs after a frame on the client's UI thread with its app;
             // the ids are those renders were given.
             unsafe { crate::hooks::frames::notify(app, entity) };
+        }
+    }
+}
+
+/// The entity of the editor in the pane at `pane`, when it names the editor's type.
+fn editor_of(memory: &impl Memory, place: &ComposerDraft, pane: usize) -> Option<usize> {
+    let entity = EntityRef::read(memory, pane.checked_add(place.editor)?)?;
+    let mut halves = [&entity.ty[..8], &entity.ty[8..]]
+        .map(|half| u64::from_le_bytes(half.try_into().unwrap_or_default()));
+    let mut want = place.type_id;
+    halves.sort_unstable();
+    want.sort_unstable();
+    (halves == want).then_some(entity.id)
+}
+
+/// The text of `editor`; `Err(true)` when that entity is gone, `Err(false)` when its text cannot
+/// be read now.
+fn text_of(
+    memory: &impl Memory,
+    place: &ComposerDraft,
+    app: usize,
+    editor: usize,
+) -> Result<String, bool> {
+    match entity_slot(memory, app, editor) {
+        Slot::Live { state, .. } => text_at(memory, state + place.text).map_err(|_| false),
+        Slot::Busy => Err(false),
+        Slot::Gone => Err(true),
+    }
+}
+
+/// The message box of the button row drawn last, for PreviewMessage's click: a press on a button
+/// of a row has that row drawn first, so with two panes open it is the one that was clicked.
+/// Nothing of the text is read before the click.
+pub struct LastRow {
+    place: ComposerDraft,
+    /// The app and the editor's entity, 0 when the row's pane had none.
+    at: Mutex<(usize, usize)>,
+}
+
+static LAST_ROW: OnceLock<LastRow> = OnceLock::new();
+
+impl LastRow {
+    pub fn new(place: ComposerDraft) -> Self {
+        LastRow {
+            place,
+            at: Mutex::new((0, 0)),
+        }
+    }
+
+    fn drawn(&self, memory: &impl Memory, call: &RenderCall) {
+        let seen = memory
+            .word(call.cx)
+            .zip(editor_of(memory, &self.place, call.state));
+        if let Ok(mut at) = self.at.lock() {
+            *at = seen.unwrap_or_default();
+        }
+    }
+
+    /// The text in that message box now, or why there is none. On the client's UI thread only.
+    fn text(&self, memory: &impl Memory) -> Result<String, &'static str> {
+        let (app, editor) = self.at.lock().map(|at| *at).unwrap_or_default();
+        if app == 0 || editor == 0 {
+            return Err("no message box was drawn");
+        }
+        match text_of(memory, &self.place, app, editor) {
+            Ok(text) if text.trim().is_empty() => Err("the message box is empty"),
+            Ok(text) => Ok(text),
+            Err(true) => Err("the message box is gone"),
+            Err(false) => Err("the message box cannot be read now"),
+        }
+    }
+}
+
+/// Remembers the message box of each button row drawn, for [`clicked`]. The hook to register on
+/// the row's render.
+pub fn watch_rows<M: Memory + Send + Sync + 'static>(
+    memory: M,
+    place: ComposerDraft,
+) -> RowSeen<M> {
+    LAST_ROW.get_or_init(|| LastRow::new(place));
+    RowSeen(memory)
+}
+
+/// The draft beside the button just clicked, read at this moment, or why there is none.
+pub fn clicked(memory: &impl Memory) -> Result<String, &'static str> {
+    LAST_ROW
+        .get()
+        .ok_or("the draft is not read here")?
+        .text(memory)
+}
+
+/// See [`watch_rows`].
+pub struct RowSeen<M>(M);
+
+impl<M: Memory + Send + Sync + 'static> ViewHook for RowSeen<M> {
+    fn before(&self, call: &RenderCall) {
+        if let Some(last) = LAST_ROW.get() {
+            last.drawn(&self.0, call);
         }
     }
 }
@@ -381,6 +455,33 @@ mod tests {
         // Something else is in its place.
         world.pane[0x1b78 / 8 + 2] ^= 1;
         assert_eq!(drafts.count(&world.call()), None);
+    }
+
+    #[test]
+    fn a_click_reads_the_box_of_the_row_drawn_last_as_it_is_then() {
+        let (mut left, mut right) = (World::new(0x1b78, 0x58), World::new(0x1b78, 0x58));
+        let last = LastRow::new(left.place);
+        assert_eq!(last.text(&Own), Err("no message box was drawn"));
+        last.drawn(&Own, &left.call());
+        last.drawn(&Own, &right.call());
+        left.types("left");
+        assert_eq!(last.text(&Own), Err("the message box is empty"));
+        right.types("  \n");
+        assert_eq!(last.text(&Own), Err("the message box is empty"));
+        // Typed after the row was drawn.
+        right.types("a *draft*");
+        assert_eq!(last.text(&Own).as_deref(), Ok("a *draft*"));
+        last.drawn(&Own, &left.call());
+        assert_eq!(last.text(&Own).as_deref(), Ok("left"));
+        // Being updated, then dropped.
+        left.slots[3] |= 1;
+        assert_eq!(last.text(&Own), Err("the message box cannot be read now"));
+        left.slots[3] = 2 << 32;
+        assert_eq!(last.text(&Own), Err("the message box is gone"));
+        // A pane with something else in the editor's place takes no other pane's text.
+        right.pane[0x1b78 / 8 + 2] ^= 1;
+        last.drawn(&Own, &right.call());
+        assert_eq!(last.text(&Own), Err("no message box was drawn"));
     }
 
     #[test]

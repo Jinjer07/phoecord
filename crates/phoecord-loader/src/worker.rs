@@ -951,6 +951,7 @@ pub fn prepare_macos_views(
     chat_bar_surface(&mut hooks, scan, base, log);
     // After the chat bar, which takes the count into its own row.
     mac_character_counter_surface(&mut hooks, scan, base, log);
+    mac_draft_surface(&mut hooks, scan, log);
     // The roles section's builder on arm64 reads eight register arguments and six stack words
     // (the window the last, the app before it), so it goes through the wide stubs.
     view_wrap::set_args(crate::found::View::ProfileRoles, 14, 13);
@@ -5429,6 +5430,77 @@ pub fn preview_by_key() -> bool {
     preview_draft(preview::PLUGIN_ID, preview::BUTTON)
 }
 
+/// The draft for [`DRAFT_PLUGINS`] on macOS (#1657): the message box beside the button is
+/// remembered as the client draws its button row, and read on the click
+/// ([`crate::hooks::pane_draft`]). Out until a live test (`skip::not_run_on_mac`); the buttons
+/// open their windows until then.
+#[cfg(target_os = "macos")]
+fn mac_draft_surface(
+    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    scan: &crate::hooks::found::Scan<'_>,
+    log: &Logger,
+) {
+    use crate::found::View;
+    use crate::hooks::{ProcessMemory, pane_draft, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    if !DRAFT_PLUGINS.iter().any(|(id, _)| config.is_enabled(id)) {
+        return;
+    }
+    let off = |why: &str| {
+        log.log(&format!(
+            "message draft: not read here ({why}); the buttons that use it open their windows"
+        ))
+    };
+    if let Some(why) = skip::not_run_on_mac(phoecord_plugins::preview_message::PLUGIN_ID) {
+        return off(&why);
+    }
+    if crate::hooks::input_handler::Mode::from_env().is_none() {
+        return off("PHOECORD_DRAFT_READER=off");
+    }
+    if let Err(e) = scan.view_render(View::ComposerButtons) {
+        return off(&e.to_string());
+    }
+    let place = match scan.structural.map(|s| &s.targets.composer_draft) {
+        Some(Ok(place)) => *place,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural locators on this build"),
+    };
+    crate::hooks::view_wrap::set_args(
+        View::ComposerButtons,
+        pane_draft::ROW_WINDOW,
+        pane_draft::ROW_CX,
+    );
+    hooks.add(
+        View::ComposerButtons,
+        pane_draft::watch_rows(ProcessMemory, place),
+    );
+    log.log(&format!(
+        "message draft: on, read from the pane ({place:x?}), not run on a Mac before"
+    ));
+}
+
+/// The draft beside the button just clicked, or why there is none, for the log.
+#[cfg(target_os = "macos")]
+fn clicked_draft() -> Result<String, String> {
+    crate::hooks::pane_draft::clicked(&crate::hooks::ProcessMemory).map_err(str::to_owned)
+}
+
+/// The draft beside the button just clicked, or why there is none, for the log.
+#[cfg(not(target_os = "macos"))]
+fn clicked_draft() -> Result<String, String> {
+    let out: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    let began = std::time::Instant::now();
+    crate::hooks::draft::now(&crate::hooks::ProcessMemory, &out).ok_or_else(|| {
+        format!(
+            "{}, looked for {} ms",
+            crate::hooks::draft::describe(),
+            began.elapsed().as_millis()
+        )
+    })
+}
+
 /// A click on the button of one of [`DRAFT_PLUGINS`] with something in the message box: the plugin
 /// is handed the draft, wherever it runs, instead of being asked to open its window. `false`: no
 /// draft, or it could not be handed over, so the click goes on as any other.
@@ -5440,16 +5512,12 @@ fn preview_draft(plugin: &str, entry: &str) -> bool {
     else {
         return false;
     };
-    let out: crate::hooks::guard::LogFn =
-        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
-    let began = std::time::Instant::now();
-    let Some(text) = crate::hooks::draft::now(&crate::hooks::ProcessMemory, &out) else {
-        Logger::from_env().log(&format!(
-            "{plugin}: no draft ({}, looked for {} ms), its window opens",
-            crate::hooks::draft::describe(),
-            began.elapsed().as_millis()
-        ));
-        return false;
+    let text = match clicked_draft() {
+        Ok(text) => text,
+        Err(why) => {
+            Logger::from_env().log(&format!("{plugin}: no draft ({why}), its window opens"));
+            return false;
+        }
     };
     let channel = crate::hooks::typing::shown_channel();
     let field = channel.map_or_else(String::new, |c| c.to_string());

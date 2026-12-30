@@ -6,6 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- macOS: PreviewMessage's button can show the text in the message box with `PHOECORD_MAC_TRY=preview_message` (#1657); until then it opens its window to type in. Not tried live.
 - macOS: StreamCodecSelector can be tried with `PHOECORD_MAC_TRY=stream_codecs`: the video and audio codec your stream offers (#1657). Without the variable Discord offers its own list, as before. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 - macOS: NoMosaic can be tried with `PHOECORD_MAC_TRY=no_mosaic`: a message's pictures and videos one under another, each at its own size, and its other files once under the last of them (#1657). Without the variable the grid stays. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 - macOS: GifPaste can be tried with `PHOECORD_MAC_TRY=gif_paste`: a chosen GIF's link goes into the message box instead of being sent (#1657). Without the variable GIFs are sent at once, as before. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.

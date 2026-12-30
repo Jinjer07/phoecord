@@ -9,7 +9,7 @@
 //! Here (task P.41) a click on the chat bar button "Preview Message" shows what is in the message
 //! box, in the channel on screen, as a local message from you (`EPHEMERAL`, only you see it;
 //! nothing is sent to Discord). The loader reads the draft from the client's memory (Windows x64,
-//! `hooks::draft`) and hands it over as a field of the window [`DRAFT`], which is never drawn.
+//! `hooks::draft`; macOS, `hooks::pane_draft`) and hands it over as a field of the window [`DRAFT`], which is never drawn.
 //! With an empty message box, or where the draft is not read, the button opens a window with a
 //! field to paste or type the message in; it shows in the channel the button was pressed in, or,
 //! where that is not known, the one you last typed in or loaded.
