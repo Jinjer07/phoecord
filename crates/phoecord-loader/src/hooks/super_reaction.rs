@@ -52,6 +52,25 @@ pub struct Offsets {
     pub nitro: Nitro,
 }
 
+impl From<phoecord_sigs::locate::reactions::BurstToggle> for Offsets {
+    fn from(toggle: phoecord_sigs::locate::reactions::BurstToggle) -> Self {
+        use phoecord_sigs::locate::reactions::{BurstNitro, BurstPicker};
+        Self {
+            on: toggle.on,
+            id: match toggle.picker {
+                BurstPicker::Id(at) => Some(at),
+                BurstPicker::New(_) => None,
+            },
+            shown: toggle.shown,
+            shown_too: toggle.shown_too,
+            nitro: match toggle.nitro {
+                BurstNitro::Next => Nitro::Next,
+                BurstNitro::Tag { offset, value } => Nitro::Tag { offset, value },
+            },
+        }
+    }
+}
+
 /// Whether the model `model` says the user has Nitro.
 ///
 /// # Safety
@@ -173,10 +192,16 @@ pub unsafe fn seen(model: *const u8, at: Offsets) -> Known {
     }
 }
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(native_hooks, target_os = "macos")
+))]
 pub use install::prepare;
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(native_hooks, target_os = "macos")
+))]
 mod install {
     use super::{Known, Offsets};
     use crate::hook::{HookError, HookSet};
@@ -190,6 +215,9 @@ mod install {
     /// `fn(picker, a, b, c, d) -> picker`, the picker's constructor (2.0.101989): five arguments,
     /// the last on the stack.
     type NewFn = unsafe extern "C" fn(*mut u8, usize, usize, usize, usize) -> *mut u8;
+
+    // arm64 takes both results' places in `x8`: the stubs of `macos::call` give and take the
+    // shapes above.
 
     static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
     static ORIGINAL_NEW: AtomicUsize = AtomicUsize::new(0);
@@ -267,6 +295,21 @@ mod install {
         built
     }
 
+    /// Adds the detour `entry` over `target`; the original, in `entry`'s shape.
+    ///
+    /// # Safety
+    /// As for [`prepare`]; `entry` takes and passes on every argument.
+    unsafe fn add(set: &mut HookSet, target: usize, entry: usize) -> Result<usize, HookError> {
+        #[cfg(target_os = "macos")]
+        let entry = crate::macos::call::sret_entry(entry).map_err(HookError::from)?;
+        // SAFETY: the caller's contract; on macOS the stub gives `entry` the function's ABI.
+        let hook = unsafe { set.add(target as *const (), entry as *const ()) }?;
+        let original = hook.original() as usize;
+        #[cfg(target_os = "macos")]
+        let original = crate::macos::call::sret_thunk(original).map_err(HookError::from)?;
+        Ok(original)
+    }
+
     /// Prepares the detour over the toggle model at `target`, and on builds that tell a new
     /// picker by its constructor, the one over the constructor at `new_at`.
     ///
@@ -284,13 +327,13 @@ mod install {
         if let Some(new_at) = new_at {
             // SAFETY: forwarded from the caller's contract; `new` takes and passes on every
             // argument.
-            let hook = unsafe { set.add(new_at as *const (), new as NewFn as *const ()) }?;
-            ORIGINAL_NEW.store(hook.original() as usize, Ordering::Release);
+            let original = unsafe { add(set, new_at, new as NewFn as *const () as usize) }?;
+            ORIGINAL_NEW.store(original, Ordering::Release);
         }
         // SAFETY: forwarded from the caller's contract; `model` takes and passes on every
         // argument.
-        let hook = unsafe { set.add(target as *const (), model as ModelFn as *const ()) }?;
-        ORIGINAL.store(hook.original() as usize, Ordering::Release);
+        let original = unsafe { add(set, target, model as ModelFn as *const () as usize) }?;
+        ORIGINAL.store(original, Ordering::Release);
         Ok(())
     }
 }

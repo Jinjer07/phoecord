@@ -680,6 +680,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let badges = prepare_badge_play(log, &mut set, base);
     let trust = prepare_always_trust(log, &mut set, scan, base);
     let jump = prepare_jump_to_blocked(log, &mut set, scan, base);
+    let burst = prepare_super_reaction(log, &mut set, base);
     let format = prepare_format_bar(log, &mut set, scan, base);
     let organized = prepare_settings_menu(log, &mut set, base);
     let mentions = prepare_mention_avatars(log, &mut set, scan, base);
@@ -716,6 +717,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && badges.is_none()
         && trust.is_none()
         && jump.is_none()
+        && burst.is_none()
         && format.is_none()
         && organized.is_none()
         && mentions.is_none()
@@ -821,8 +823,8 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
             }
             for on in [
                 quotes, split, search, viewer, emojis, gif_paste, upload, codecs, column, headers,
-                voices, friends, edit_last, badges, trust, jump, format, organized, widths, roles,
-                folders,
+                voices, friends, edit_last, badges, trust, jump, burst, format, organized, widths,
+                roles, folders,
             ]
             .into_iter()
             .flatten()
@@ -2131,6 +2133,52 @@ fn prepare_badge_play(log: &Logger, set: &mut crate::hook::HookSet, base: usize)
     match unsafe { badge_play::prepare(set, base, at, hook_log) } {
         Ok(()) => Some(format!("{ID}: animated badges play")),
         Err(e) => off(&e.to_string()),
+    }
+}
+
+/// SuperReactionTweaks, if the user switched it on (#1657): the reaction picker opens with Super
+/// Reaction on, with Nitro. What to log once the detours are installed. Out until a live test
+/// (`skip::not_run_on_mac`).
+fn prepare_super_reaction(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{skip, super_reaction};
+    use phoecord_sigs::locate::reactions::BurstPicker;
+    use phoecord_transport::config::{Config, Paths};
+    let id = super_reaction::ID;
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || !config.is_enabled(id) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{id}: off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac("super_reaction") {
+        return off(&why);
+    }
+    let toggle = match crate::structural::current().map(|s| &s.targets.burst_toggle) {
+        Some(Ok(toggle)) => *toggle,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural locators on this build"),
+    };
+    let new_at = match toggle.picker {
+        BurstPicker::New(new) => Some(base + new),
+        BurstPicker::Id(_) => None,
+    };
+    let before = set.len();
+    // SAFETY: both functions are the unique matches of the structural locator in the image at
+    // `base`, and the offsets come from the same functions.
+    match unsafe { super_reaction::prepare(set, base + toggle.model, new_at, toggle.into()) } {
+        Ok(()) => Some(format!(
+            "{id}: the reaction picker opens with Super Reaction on"
+        )),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e.to_string())
+        }
     }
 }
 

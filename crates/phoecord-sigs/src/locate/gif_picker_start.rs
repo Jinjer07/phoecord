@@ -212,8 +212,9 @@ fn copies_value_arm64(ix: &Index<'_>, steps: &[Step], mode: u64) -> bool {
 }
 
 /// Whether `at` is the dynamic linker's jump through a pointer it fills (`adrp x16; ldr x16, [x16,
-/// #_]; br x16`), or a Mach-O stub's `b` to one.
-fn imported(ix: &Index<'_>, at: usize) -> bool {
+/// #_]; br x16`), or a Mach-O stub's `b` to one. A far call goes through a second `b` (Canary
+/// 2.0.102275).
+pub(super) fn imported(ix: &Index<'_>, at: usize) -> bool {
     let word = |at: usize| {
         ix.image
             .read(at, 4)
@@ -221,10 +222,10 @@ fn imported(ix: &Index<'_>, at: usize) -> bool {
             .map(u32::from_le_bytes)
     };
     // The call may already be read through the `b` (an outlined stub's jump is a call too).
-    let target = match word(at).map(|w| arm64::decode(w, at)) {
+    let target = (0..2).fold(at, |at, _| match word(at).map(|w| arm64::decode(w, at)) {
         Some(Insn::B { target }) => target,
         _ => at,
-    };
+    });
     let insns: Option<Vec<Insn>> = (0..3)
         .map(|i| word(target + 4 * i).map(|w| arm64::decode(w, target + 4 * i)))
         .collect();
@@ -298,6 +299,28 @@ mod tests {
         let img = image(if win64 { Format::Pe } else { Format::Elf }, code);
         let steps = op::decode(&img, isa, BASE, end);
         copies_value(&Index::new(&img, isa), &steps, MODE)
+    }
+
+    #[test]
+    fn a_far_import_is_reached_through_two_branches() {
+        // `b +4`; `b +4`; `b +4`; `adrp x16, #0`; `ldr x16, [x16]`; `br x16`.
+        let words = [
+            0x1400_0001_u32,
+            0x1400_0001,
+            0x1400_0001,
+            0x9000_0010,
+            0xF940_0210,
+            0xD61F_0200,
+        ];
+        let img = image(
+            Format::MachO,
+            words.iter().flat_map(|word| word.to_le_bytes()).collect(),
+        );
+        let ix = Index::new(&img, Isa::Aarch64);
+        assert!(imported(&ix, BASE + 12));
+        assert!(imported(&ix, BASE + 8));
+        assert!(imported(&ix, BASE + 4));
+        assert!(!imported(&ix, BASE), "three branches");
     }
 
     #[test]
