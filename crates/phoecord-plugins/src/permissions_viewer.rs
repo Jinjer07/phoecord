@@ -740,6 +740,15 @@ impl Permissions {
             .collect()
     }
 
+    /// Every role known, with the server it is in.
+    pub fn role_servers(&self) -> Vec<(u64, u64)> {
+        let state = self.lock();
+        let servers = state.guilds.iter();
+        servers
+            .flat_map(|(&guild, g)| g.roles.keys().map(move |&role| (role, guild)))
+            .collect()
+    }
+
     /// The server `role` is in; `None` for a role never seen.
     pub fn server_of(&self, role: u64) -> Option<u64> {
         let state = self.lock();

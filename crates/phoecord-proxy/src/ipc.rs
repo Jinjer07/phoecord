@@ -682,6 +682,7 @@ pub fn serve_connection<R: BufRead, W: Write>(
             }
             Msg::VoiceSub => break serve_voice(&mut writer, GATE_TICK),
             Msg::RolesSub => break serve_roles(&mut writer, GATE_TICK),
+            Msg::RoleMenusSub => break serve_role_menus(&mut writer, GATE_TICK),
             Msg::VoiceColorsSub => break serve_voice_colors(&mut writer, GATE_TICK),
             Msg::StreamerSub { pid } => {
                 break crate::streamer_relay::shared().serve(&mut writer, pid, GATE_TICK);
@@ -748,6 +749,7 @@ pub fn serve_connection<R: BufRead, W: Write>(
             | Msg::FakeNitroPush { .. }
             | Msg::VoicePush { .. }
             | Msg::RolesPush { .. }
+            | Msg::RoleMenusPush { .. }
             | Msg::VoiceColorsPush { .. }
             | Msg::StreamerPush { .. }
             | Msg::PeoplePush { .. }
@@ -1444,7 +1446,7 @@ type ColorLines<V> = fn(bool, &[(u64, V)], &[u64]) -> Vec<Msg>;
 
 /// The lines that bring a loader's copy of some colours from `sent` (`None`: it has none) to `now`.
 /// Empty when nothing changed.
-fn color_changes<V: Copy + Ord>(
+fn color_changes<V: Clone + Ord>(
     sent: Option<&HashMap<u64, V>>,
     now: &HashMap<u64, V>,
     lines: ColorLines<V>,
@@ -1452,7 +1454,7 @@ fn color_changes<V: Copy + Ord>(
     let mut put: Vec<(u64, V)> = now
         .iter()
         .filter(|&(id, color)| sent.and_then(|sent| sent.get(id)) != Some(color))
-        .map(|(&id, &color)| (id, color))
+        .map(|(&id, color)| (id, color.clone()))
         .collect();
     put.sort_unstable();
     let mut gone: Vec<u64> = sent
@@ -1471,7 +1473,7 @@ fn color_changes<V: Copy + Ord>(
 /// Pushes the colours `now` gives to the loader on `writer`: all at once, then what changed, until
 /// a write fails; returns why. `wait` takes the number of changes `seen` told before and returns
 /// it anew once there is another or the tick is over.
-fn serve_colors<W: Write, V: Copy + Ord>(
+fn serve_colors<W: Write, V: Clone + Ord>(
     writer: &mut W,
     lines: ColorLines<V>,
     seen: impl Fn() -> u64,
@@ -1512,6 +1514,35 @@ fn serve_roles<W: Write>(writer: &mut W, tick: Duration) -> String {
     let wait = |seen| names.wait_roles(seen, tick);
     let e = serve_colors(writer, ipc::role_lines, || names.roles_seen(), now, wait);
     format!("roles push: write failed: {e}")
+}
+
+/// Pushes what a role's menu shows of each role to the loader: what the names model knows, which
+/// BetterRoleContext and BetterRoleDot fill, and the server of a role PermissionsViewer alone
+/// knows. Returns why it ended, for the log.
+fn serve_role_menus<W: Write>(writer: &mut W, tick: Duration) -> String {
+    let names = phoecord_plugins::names::shared_names();
+    let permissions = phoecord_plugins::permissions_viewer::shared_permissions();
+    let now = || with_servers(names.menu_roles(), permissions.role_servers());
+    let wait = |seen| names.wait_roles(seen, tick);
+    let e = serve_colors(
+        writer,
+        ipc::role_menu_lines,
+        || names.roles_seen(),
+        now,
+        wait,
+    );
+    format!("role menus push: write failed: {e}")
+}
+
+/// `known`, with a role of `servers` that is not in it put as one without a colour or a picture.
+fn with_servers(
+    mut known: HashMap<u64, ipc::MenuRole>,
+    servers: Vec<(u64, u64)>,
+) -> HashMap<u64, ipc::MenuRole> {
+    for (role, server) in servers {
+        known.entry(role).or_insert((server, 0, None));
+    }
+    known
 }
 
 /// Pushes the role colours of who is in voice to the loader; none while RoleColorEverywhere's
@@ -2390,6 +2421,43 @@ mod tests {
                 remove: Vec::new(),
             }]
         );
+    }
+
+    #[test]
+    fn a_roles_menu_is_told_its_server_colour_and_picture() {
+        let hash = || Some("a".repeat(34));
+        let named = HashMap::from([(1, (9, 0xff, hash())), (2, (9, 0, None))]);
+        let now = with_servers(named, vec![(2, 7), (3, 8)]);
+        assert_eq!(
+            color_changes(None, &now, ipc::role_menu_lines),
+            [Msg::RoleMenusPush {
+                reset: true,
+                roles: vec![(1, (9, 0xff, hash())), (2, (9, 0, None)), (3, (8, 0, None))],
+                remove: Vec::new(),
+            }]
+        );
+        // The picture alone changed, and a role is gone.
+        let next = HashMap::from([(1, (9, 0xff, None)), (2, (9, 0, None))]);
+        let lines = color_changes(Some(&now), &next, ipc::role_menu_lines);
+        let put = |roles, remove| Msg::RoleMenusPush {
+            reset: false,
+            roles,
+            remove,
+        };
+        assert_eq!(
+            lines,
+            [
+                put(vec![(1, (9, 0xff, None))], vec![]),
+                put(vec![], vec![3])
+            ]
+        );
+        // The longest roles still fit on a line.
+        let long: Vec<_> = (0..600)
+            .map(|n| (u64::MAX - n, (u64::MAX, 0xff_ffff, hash())))
+            .collect();
+        for line in ipc::role_menu_lines(true, &long, &[]) {
+            assert!(ipc::encode_line(&line).unwrap().len() < ipc::MAX_LINE);
+        }
     }
 
     #[test]

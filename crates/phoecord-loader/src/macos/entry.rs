@@ -681,6 +681,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let organized = prepare_settings_menu(log, &mut set, base);
     let mentions = prepare_mention_avatars(log, &mut set, scan, base);
     let widths = prepare_sidebar_widths(log, &mut set, base);
+    let roles = prepare_role_menus(log, &mut set, scan, base);
     if views.is_empty()
         && settings.is_none()
         && theme.is_none()
@@ -716,6 +717,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && organized.is_none()
         && mentions.is_none()
         && widths.is_none()
+        && roles.is_none()
     {
         log.log("UI hooks: none went in; the client runs untouched");
         return false;
@@ -788,6 +790,10 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
             if widths.is_some() {
                 crate::hooks::sidebar_widths::installed();
             }
+            if roles.is_some() {
+                crate::hooks::role_menu::set_in_place();
+                crate::hooks::role_feed::start_menus();
+            }
             if headers.is_some() {
                 crate::hooks::role_feed::start();
             }
@@ -799,7 +805,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
             }
             for on in [
                 quotes, split, search, viewer, emojis, gif_paste, upload, codecs, column, headers,
-                voices, friends, edit_last, badges, trust, jump, format, organized, widths,
+                voices, friends, edit_last, badges, trust, jump, format, organized, widths, roles,
             ]
             .into_iter()
             .flatten()
@@ -1598,6 +1604,71 @@ fn prepare_reply_ping(log: &Logger, set: &mut crate::hook::HookSet, base: usize)
             true
         }
         Err(e) => off(&e.to_string()),
+    }
+}
+
+/// The entries of BetterRoleContext, BetterRoleDot and PermissionsViewer in the client's own role
+/// menus, if one of them is on (#1657). What to log once the detours are installed; the proxy is
+/// asked for the roles then. Out until a live test (`skip::not_run_on_mac`).
+fn prepare_role_menus(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{role_menu, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let id = role_menu::ID;
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || skip::skipped("role_menu") || !role_menu::wanted(&config) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{id}: the role menus stay the client's ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac(role_menu::PART) {
+        return off(&why);
+    }
+    let Some(layouts) = crate::structural::layouts() else {
+        return off("no structural locators on this build");
+    };
+    let (found, size, icon) = match (
+        &layouts.role_menus,
+        &layouts.menu_item_size,
+        &layouts.menu_icon,
+    ) {
+        (Ok(found), Ok(size), Ok(icon)) => (*found, *size, icon.clone()),
+        (Err(e), ..) | (_, Err(e), _) | (.., Err(e)) => return off(e),
+    };
+    let allocator = match scan.allocator() {
+        Ok(a) => (base + a.rva as usize, base + a.target.dealloc_rva as usize),
+        Err(e) => return off(&e.to_string()),
+    };
+    let parts = role_menu::Parts {
+        copy_id: base + found.copy_id,
+        open: base + found.open,
+        mention: base + found.mention,
+        settings: base + found.settings,
+        workspace: found.workspace.map(|w| role_menu::Workspace {
+            update: base + w.update,
+            type_id: base + w.type_id,
+        }),
+        allocator,
+        size,
+        icons: crate::ui::context_menu::IconFields::of(&icon),
+        icon: Box::new(move |name| icon.id(name).unwrap_or(icon.none)),
+    };
+    let say = std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    let before = set.len();
+    // SAFETY: every function is the unique match of its locator in the image at `base`, the
+    // record's size and icon field were read from its own menus, and the allocator is that image's.
+    match unsafe { role_menu::prepare(set, parts, say) } {
+        Ok(()) => Some(format!("{id}: on in the role menus ({found:x?})")),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e.to_string())
+        }
     }
 }
 

@@ -2,7 +2,8 @@
 //! there and the loader sees no gateway event, so this keeps a connection to the proxy for each
 //! hooked part, which pushes only what that part looks up: the colour of every role that has one
 //! for the member list's role headers (`roles.sub`), and the colour of who is in voice for the
-//! names in the channel list (`voice.colors.sub`).
+//! names in the channel list (`voice.colors.sub`). The role menus' entries get every role with its
+//! server, colour and picture the same way (`role.menus.sub`).
 
 use crate::ipc::{self, Msg};
 use std::collections::HashMap;
@@ -15,14 +16,14 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 #[derive(Default)]
 pub struct Colours<V>(Mutex<HashMap<u64, V>>);
 
-impl<V: Copy> Colours<V> {
+impl<V: Clone> Colours<V> {
     fn lock(&self) -> MutexGuard<'_, HashMap<u64, V>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The colour of `id`, if it has one.
     pub fn of(&self, id: u64) -> Option<V> {
-        self.lock().get(&id).copied()
+        self.lock().get(&id).cloned()
     }
 
     /// How many are known, for a log line.
@@ -39,6 +40,10 @@ pub static COLOURS: LazyLock<Colours<u32>> = LazyLock::new(Colours::default);
 #[cfg(target_os = "macos")]
 pub static VOICES: LazyLock<Colours<(u64, u32)>> = LazyLock::new(Colours::default);
 
+/// Every role with its server, its `0xRRGGBB` (0 for none) and its picture, for its menu.
+#[cfg(target_os = "macos")]
+pub static MENUS: LazyLock<Colours<ipc::MenuRole>> = LazyLock::new(Colours::default);
+
 /// What a push line says: whether to forget all first, what to put and what to forget.
 pub type Push<V> = (bool, Vec<(u64, V)>, Vec<u64>);
 
@@ -50,6 +55,18 @@ pub fn of_roles(msg: Msg) -> Option<Push<u32>> {
             colors,
             remove,
         } => Some((reset, colors, remove)),
+        _ => None,
+    }
+}
+
+/// The push in a `role.menus.push`.
+pub fn of_menus(msg: Msg) -> Option<Push<ipc::MenuRole>> {
+    match msg {
+        Msg::RoleMenusPush {
+            reset,
+            roles,
+            remove,
+        } => Some((reset, roles, remove)),
         _ => None,
     }
 }
@@ -67,7 +84,7 @@ pub fn of_voices(msg: Msg) -> Option<Push<(u64, u32)>> {
 }
 
 /// Reads the pushes `push` knows from `r` into `colours` until the connection ends. Returns why.
-pub fn read_pushes<R: BufRead, V: Copy>(
+pub fn read_pushes<R: BufRead, V: Clone>(
     r: &mut R,
     colours: &Colours<V>,
     push: fn(Msg) -> Option<Push<V>>,
@@ -101,6 +118,14 @@ pub fn read_pushes<R: BufRead, V: Copy>(
 pub fn start() {
     super::voice_feed::subscribe("role colours", Msg::RolesSub, |mut r| {
         read_pushes(&mut r, &COLOURS, of_roles)
+    });
+}
+
+/// [`start`] for the role menus and what they show of each role.
+#[cfg(target_os = "macos")]
+pub fn start_menus() {
+    super::voice_feed::subscribe("role menus", Msg::RoleMenusSub, |mut r| {
+        read_pushes(&mut r, &MENUS, of_menus)
     });
 }
 
@@ -148,6 +173,21 @@ mod tests {
         let why = read_pushes(&mut &wire(&lines)[..], &colours, of_voices);
         assert_eq!(why, "closed");
         assert_eq!([1, 2].map(|user| colours.of(user)), [Some((8, 0xfe)), None]);
+    }
+
+    #[test]
+    fn the_proxys_pushes_say_what_a_roles_menu_shows() {
+        let menus = Colours::default();
+        let picture = Some("ab".to_owned());
+        let mut lines =
+            ipc::role_menu_lines(true, &[(1, (9, 0xff, picture)), (2, (9, 0, None))], &[]);
+        lines.extend(ipc::role_menu_lines(false, &[(1, (9, 7, None))], &[2]));
+        let why = read_pushes(&mut &wire(&lines)[..], &menus, of_menus);
+        assert_eq!(why, "closed");
+        assert_eq!(
+            [1, 2].map(|role| menus.of(role)),
+            [Some((9, 7, None)), None]
+        );
     }
 
     #[test]

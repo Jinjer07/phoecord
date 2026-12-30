@@ -72,6 +72,8 @@
 //! | `people.sub` | loader → proxy | your friends, requests and blocked people (BetterFriendList's order and counts on macOS); the proxy keeps this connection and pushes `people.push` lines on it |
 //! | `people.push` | proxy → loader | `account`, `reset?` (an account's first line), `people` (`[id, relationship, since?]`, put), `gone`, `online` and `offline` (ids) |
 //! | `roles.push` | proxy → loader | `reset?`, `colors` (pairs of role id and `0xRRGGBB`, put), `remove` (role ids that no longer have one); see [`role_lines`] |
+//! | `role.menus.sub` | loader → proxy | what a role's menu shows of each role (BetterRoleContext, BetterRoleDot and PermissionsViewer in the macOS client's role menus); the proxy keeps this connection and pushes `role.menus.push` lines on it |
+//! | `role.menus.push` | proxy → loader | `reset?`, `roles` (pairs of role id and `[server id, 0xRRGGBB or 0, picture hash or null]`, put), `remove` (role ids that are gone); see [`role_menu_lines`] |
 //! | `voice.colors.sub` | loader → proxy | the role colours of who is in voice (RoleColorEverywhere's voice names in a macOS channel list); the proxy keeps this connection and pushes `voice.colors.push` lines on it |
 //! | `voice.colors.push` | proxy → loader | `reset?`, `colors` (pairs of user id and `[server id, 0xRRGGBB]`, put), `remove` (user ids that left voice or have no colour there); see [`voice_color_lines`] |
 //! | `fonts.sub` | loader → proxy | subscribe to FontLoader's active cached font packs; the proxy keeps this connection and pushes `fonts.push` lines on it |
@@ -664,6 +666,22 @@ pub enum Msg {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         remove: Vec<u64>,
     },
+    /// Subscribe to what a role's menu shows of each role: the loader adds the entries and sees no
+    /// gateway itself (macOS). An older proxy drops the connection, and the menus stay the
+    /// client's.
+    #[serde(rename = "role.menus.sub")]
+    RoleMenusSub,
+    /// A change to the roles (pushed on `role.menus.sub`), as [`Msg::RolesPush`]: a role is put
+    /// with its server, its colour (0 for none) and its picture's hash.
+    #[serde(rename = "role.menus.push")]
+    RoleMenusPush {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reset: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        roles: Vec<(u64, MenuRole)>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remove: Vec<u64>,
+    },
     /// The loader of process `pid` has the client's streamer mode switch and takes what
     /// StreamerModeOnStream asks for (macOS, where the plugin runs in the proxy). An older proxy
     /// drops the connection, and the plugin is refused.
@@ -1119,6 +1137,12 @@ pub fn voice_lines(reset: bool, users: &[(u64, Option<WireQuiet>)], remove: &[u6
 /// The most `(role id, colour)` pairs one `roles.push` line carries (32 bytes each at most).
 const ROLE_CHUNK: usize = 1_500;
 
+/// A role's server, colour and picture in a `role.menus.push`.
+pub type MenuRole = (u64, u32, Option<String>);
+
+/// The most roles one `role.menus.push` line puts (92 bytes each at most).
+const MENU_ROLE_CHUNK: usize = 500;
+
 /// The most users one `voice.colors.push` line puts (56 bytes each at most).
 const VOICE_COLOR_CHUNK: usize = 1_000;
 
@@ -1147,6 +1171,17 @@ pub fn role_lines(reset: bool, colors: &[(u64, u32)], remove: &[u64]) -> Vec<Msg
         Msg::RolesPush {
             reset: reset && first,
             colors,
+            remove,
+        }
+    })
+}
+
+/// [`role_lines`] for `role.menus.push`.
+pub fn role_menu_lines(reset: bool, roles: &[(u64, MenuRole)], remove: &[u64]) -> Vec<Msg> {
+    color_lines(MENU_ROLE_CHUNK, roles, remove, |first, roles, remove| {
+        Msg::RoleMenusPush {
+            reset: reset && first,
+            roles,
             remove,
         }
     })
