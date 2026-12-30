@@ -5,4 +5,4 @@ pdf-not-pdf = { $name } bir PDF dosyası değil.
 pdf-none = Bu mesajda PDF dosyası yok.
 pdf-no-message = Mesaj yüklenemedi.
 pdf-pick = Açılacak dosyayı seç.
-pdf-windows-only = PDF ön izlemesi yalnızca Windows'ta çalışır.
+pdf-windows-only = PDF ön izlemesi yalnızca Windows ve macOS'ta çalışır.

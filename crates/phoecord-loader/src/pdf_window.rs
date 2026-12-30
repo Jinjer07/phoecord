@@ -17,7 +17,11 @@
 //!
 //! A runtime that misses any of these ([`guard`](win)) shows no file: the window closes and the
 //! link is opened in the browser, as it is where there is no runtime. One window at a time.
-//! Windows x86-64 only.
+//!
+//! On macOS (#1657) the system's own viewer shows it, PDFKit, in a process of its own: `osascript`
+//! runs `pdf_window.js`, takes the file on its input and ends with its window. Nothing is written to
+//! disk there either, PDFKit loads nothing from outside the file and runs no scripts, and a link in
+//! the file does nothing. Elsewhere there is no window.
 
 use phoecord_plugins::outside::Pdf;
 
@@ -54,7 +58,7 @@ pub fn is_ours(uri: &str, address: &str) -> bool {
 }
 
 /// Shows `pdf` in the window (closing an open one); `false` when it is not a PDF, is too large,
-/// the runtime is not found, or this is not Windows. The window is made on its own thread; a
+/// the runtime is not found, or the platform has no window. The window is made on its own thread; a
 /// failure there is logged, closes it and opens the file's link in the browser.
 pub fn open(pdf: Pdf) -> bool {
     if pdf.data.len() > MAX_PDF || !is_pdf(&pdf.data) {
@@ -64,9 +68,91 @@ pub fn open(pdf: Pdf) -> bool {
     {
         win::open(pdf)
     }
-    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    #[cfg(target_os = "macos")]
+    {
+        mac::open(pdf)
+    }
+    #[cfg(not(any(all(windows, target_arch = "x86_64"), target_os = "macos")))]
     {
         false
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::SIZE;
+    use phoecord_plugins::outside::Pdf;
+    use std::io::Write;
+    use std::process::{Child, Command, Stdio};
+    use std::sync::{Arc, Mutex, PoisonError};
+    use std::time::Duration;
+
+    const SCRIPT: &str = include_str!("pdf_window.js");
+    /// How often the window's process is asked whether it has ended.
+    const EVERY: Duration = Duration::from_millis(500);
+
+    /// The open window's process.
+    static WINDOW: Mutex<Option<Arc<Mutex<Child>>>> = Mutex::new(None);
+
+    /// The window's process, waiting for the file on its input.
+    pub(super) fn viewer(title: &str) -> std::io::Result<Child> {
+        // The script is given with `-e`; what follows it are its own arguments, and a title that
+        // starts with a dash is still one.
+        Command::new("/usr/bin/osascript")
+            .args(["-l", "JavaScript", "-e", SCRIPT, "--", title])
+            .args([SIZE.0.to_string(), SIZE.1.to_string()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    }
+
+    /// Waits for the window's end; whether it ended by itself without having shown the file.
+    fn failed(child: &Mutex<Child>) -> bool {
+        loop {
+            let ended = child
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .try_wait();
+            match ended {
+                // One closed for the next file has no exit code.
+                Ok(Some(status)) => return status.code().is_some_and(|code| code != 0),
+                Ok(None) => std::thread::sleep(EVERY),
+                Err(_) => return false,
+            }
+        }
+    }
+
+    pub fn open(pdf: Pdf) -> bool {
+        let mut child = match viewer(&pdf.name) {
+            Ok(child) => child,
+            Err(e) => {
+                crate::log::Logger::from_env().log(&format!("pdf preview: no window ({e})"));
+                return false;
+            }
+        };
+        let input = child.stdin.take();
+        let child = Arc::new(Mutex::new(child));
+        let before = WINDOW
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace(child.clone());
+        if let Some(before) = before {
+            // Its own thread reaps it; one that has ended already is left alone by `kill`.
+            let _ = before.lock().unwrap_or_else(PoisonError::into_inner).kill();
+        }
+        std::thread::Builder::new()
+            .name("phoecord-pdf".into())
+            .spawn(move || {
+                // A window that ends early breaks the pipe; its exit code says so below.
+                let _ = input.map(|mut input| input.write_all(&pdf.data));
+                if failed(&child) {
+                    crate::log::Logger::from_env()
+                        .log("pdf preview: the file was not shown; its link opens in the browser");
+                    crate::shell::open_url(&pdf.url);
+                }
+            })
+            .is_ok()
     }
 }
 
@@ -675,6 +761,22 @@ mod tests {
         let mut big = b"%PDF-1.7".to_vec();
         big.resize(MAX_PDF + 1, 0);
         assert!(!open(pdf(big)));
+    }
+
+    /// The script runs, and says with its exit code that a file is none.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_viewer_refuses_what_is_no_pdf() {
+        use std::io::Write;
+        let mut child = mac::viewer("-a title").unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"%PDF-1.7 but nothing else")
+            .unwrap();
+        let status = child.wait().unwrap();
+        assert!(status.code().is_some_and(|code| code != 0), "{status}");
     }
 
     #[test]

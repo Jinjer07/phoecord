@@ -27,8 +27,8 @@ pub fn register_outside() {
     std::thread::spawn(|| {
         crate::export_file::clean(&crate::export_file::folder(), std::time::SystemTime::now())
     });
-    // PdfPreview shows a PDF in a window of PhoeCord's own (WebView2's viewer: Windows only).
-    #[cfg(all(windows, target_arch = "x86_64"))]
+    // PdfPreview shows a PDF in a window of PhoeCord's own (WebView2's viewer, or macOS's).
+    #[cfg(any(all(windows, target_arch = "x86_64"), target_os = "macos"))]
     phoecord_plugins::outside::set_pdf_viewer(crate::pdf_window::open);
     // P.26: AddAttachments asks for files in the system's open dialog.
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]

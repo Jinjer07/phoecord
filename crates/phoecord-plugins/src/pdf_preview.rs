@@ -8,7 +8,8 @@
 //! scripts and links off, nothing loaded from anywhere, nothing written to disk
 //! (`phoecord-loader`, `pdf_window`). With several PDFs in a message a window lists them.
 //!
-//! Windows only: elsewhere the entry says so and nothing is fetched. Without the WebView2 runtime
+//! On macOS the window is the system's own viewer. On Linux there is none: the entry says so and
+//! nothing is fetched. Without the WebView2 runtime
 //! the file's link is opened in the browser. A file of Nitro's sizes, over the limit, is not
 //! fetched. No settings.
 
@@ -434,7 +435,10 @@ mod tests {
         let mut h = host(1, &[attachment("a.pdf", 9)]);
         click(&p, &mut h);
         assert!(h.rest_calls.is_empty() && h.fetch_calls.is_empty());
-        assert_eq!(h.notes[0].1, "The PDF preview works on Windows only.");
+        assert_eq!(
+            h.notes[0].1,
+            "The PDF preview works on Windows and macOS only."
+        );
     }
 
     #[test]

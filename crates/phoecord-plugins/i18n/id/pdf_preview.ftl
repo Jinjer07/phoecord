@@ -5,4 +5,4 @@ pdf-not-pdf = { $name } bukan file PDF.
 pdf-none = Pesan ini tidak memiliki file PDF.
 pdf-no-message = Pesan tidak dapat dimuat.
 pdf-pick = Pilih file untuk dibuka.
-pdf-windows-only = Pratinjau PDF hanya berfungsi di Windows.
+pdf-windows-only = Pratinjau PDF hanya berfungsi di Windows dan macOS.

@@ -5,4 +5,4 @@ pdf-not-pdf = { $name } no es un archivo PDF.
 pdf-none = Este mensaje no tiene archivos PDF.
 pdf-no-message = No se pudo cargar el mensaje.
 pdf-pick = Elige el archivo que abrir.
-pdf-windows-only = La vista previa de PDF solo funciona en Windows.
+pdf-windows-only = La vista previa de PDF solo funciona en Windows y macOS.
