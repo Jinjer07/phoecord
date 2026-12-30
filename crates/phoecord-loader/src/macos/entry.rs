@@ -744,6 +744,14 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
             if views.contains(&crate::hooks::found::View::App.signature()) {
                 crate::ui::modal::set_available(true);
             }
+            // As on Windows and Linux: the row hands MessageLogger's red text and earlier versions
+            // to the message's body only once a closure that draws it is wrapped.
+            if crate::hooks::message_body::VIEWS
+                .iter()
+                .any(|view| views.contains(&view.signature()))
+            {
+                crate::hooks::message_body::set_on();
+            }
             if calls {
                 log.log("no_accidental_calls: the DM header's call buttons are left out");
             }
