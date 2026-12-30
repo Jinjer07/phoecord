@@ -10,6 +10,14 @@
 //! returns. A model of fewer than two items, or of more than [`MOST`], goes to the original as it
 //! is.
 //!
+//! The original also adds the message's other files under its pictures. Where the locator names
+//! their count (macOS), it is 0 for every call but the last, so they come once, under the last
+//! picture. The notice of a clip, which it adds last, is still made by every call: the flag that
+//! turns it off is one the pictures read too.
+//!
+//! On macOS arm64 the function takes the same three pointers and returns the element in `x0`, so
+//! the detour needs no stub. It stays out there until a live test (`skip::not_run_on_mac`).
+//!
 //! Off until `[plugins.no_mosaic] enabled = true`. Read when the client starts: a change needs a
 //! client restart.
 
@@ -53,18 +61,24 @@ pub fn splits(len: usize) -> bool {
     (2..=MOST).contains(&len)
 }
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(native_hooks, target_os = "macos")
+))]
 pub use install::{Layout, prepare};
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(native_hooks, target_os = "macos")
+))]
 mod install {
     use super::{split, splits};
     use crate::hook::{HookError, HookSet};
     use std::sync::OnceLock;
 
-    /// `mosaic(this, model, cx) -> *mut Div` (null for no element), Win64.
+    /// `mosaic(this, model, cx) -> *mut Div` (null for no element).
     type MosaicFn = unsafe extern "C" fn(*mut u8, *mut u8, *mut u8) -> *mut u8;
-    /// `child(parent: *mut Div, child: *mut Div) -> *mut Div`, Win64.
+    /// `child(parent: *mut Div, child: *mut Div) -> *mut Div`.
     type ChildFn = unsafe extern "C" fn(*mut u8, *mut u8) -> *mut u8;
 
     /// Where the model keeps its items, from the locator.
@@ -73,6 +87,8 @@ mod install {
         pub items_ptr: usize,
         pub items_len: usize,
         pub stride: usize,
+        /// The count of the files under the pictures, where the locator reads it.
+        pub files_len: Option<usize>,
     }
 
     struct State {
@@ -137,6 +153,12 @@ mod install {
             // SAFETY: the original with the client's own arguments.
             return unsafe { (state.original)(this, model, cx) };
         }
+        // SAFETY: as above, for the count of the model's files.
+        let files_at = l
+            .files_len
+            .map(|at| unsafe { model.add(at).cast::<usize>() });
+        // SAFETY: as above.
+        let files = files_at.map_or(0, |at| unsafe { at.read() });
         let out = split(
             len,
             |i| {
@@ -145,6 +167,9 @@ mod install {
                 let element = unsafe {
                     ptr_at.write(items.wrapping_add(i.wrapping_mul(l.stride)));
                     len_at.write(1);
+                    if let Some(at) = files_at {
+                        at.write(if i + 1 == len { files } else { 0 });
+                    }
                     (state.original)(this, model, cx)
                 };
                 (!element.is_null()).then_some(element)
@@ -153,7 +178,8 @@ mod install {
             // once; `child` takes the second and answers the first.
             |parent, element| unsafe { (state.child)(parent, element) },
         );
-        // SAFETY: the model's own two words, as read above.
+        // SAFETY: the model's own words, as read above; the last call left the files' count as it
+        // was.
         unsafe {
             ptr_at.write(items);
             len_at.write(len);
@@ -210,6 +236,114 @@ mod tests {
         assert!(splits(10));
         assert!(splits(MOST));
         assert!(!splits(MOST + 1));
+    }
+
+    /// The mosaic model as the arm64 client lays it out: the pictures, then the files.
+    #[cfg(target_os = "macos")]
+    #[repr(C)]
+    struct Model {
+        items: (usize, *const Item, usize),
+        files: (usize, *const u8, usize),
+    }
+
+    #[cfg(target_os = "macos")]
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Item {
+        id: usize,
+        rest: [u8; 0x128],
+    }
+
+    /// An element: what it shows, in order. A picture is its id, a grid 1000 and the count.
+    #[cfg(target_os = "macos")]
+    type Shown = Vec<usize>;
+
+    /// The client's function: no element for an empty model, one picture by itself, more as a
+    /// grid, and the files (7) after them.
+    #[cfg(target_os = "macos")]
+    #[inline(never)]
+    extern "C" fn mosaic(this: *mut u8, model: *mut u8, cx: *mut u8) -> *mut u8 {
+        assert_eq!((this as usize, cx as usize), (0x11, 0x33));
+        // SAFETY: the test below passes its own `Model`, with `len` items behind the pointer.
+        let (model, items) = unsafe {
+            let model = &*model.cast::<Model>();
+            (
+                model,
+                std::slice::from_raw_parts(model.items.1, model.items.2),
+            )
+        };
+        let mut shown = match items {
+            [] => return std::ptr::null_mut(),
+            [one] => vec![one.id],
+            more => vec![1000 + more.len()],
+        };
+        shown.extend(std::iter::repeat_n(7, model.files.2));
+        Box::into_raw(Box::new(std::hint::black_box(shown))).cast()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[inline(never)]
+    extern "C" fn child(parent: *mut u8, child: *mut u8) -> *mut u8 {
+        // SAFETY: both were made by `mosaic` above, and `child` is not used again.
+        unsafe {
+            let more = Box::from_raw(child.cast::<Shown>());
+            (*parent.cast::<Shown>()).extend(*more);
+        }
+        parent
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_macos_mosaic_becomes_a_column_with_its_files_once_at_the_end() {
+        type Build = extern "C" fn(*mut u8, *mut u8, *mut u8) -> *mut u8;
+        let layout = Layout {
+            items_ptr: std::mem::offset_of!(Model, items) + 8,
+            items_len: std::mem::offset_of!(Model, items) + 16,
+            stride: size_of::<Item>(),
+            files_len: Some(std::mem::offset_of!(Model, files) + 16),
+        };
+        let mut set = crate::hook::HookSet::new();
+        // SAFETY: the stand-ins above have the client functions' arm64 shape and this layout.
+        set.install_new(|set| unsafe {
+            prepare(
+                set,
+                mosaic as Build as usize,
+                child as extern "C" fn(*mut u8, *mut u8) -> *mut u8 as usize,
+                layout,
+            )
+        })
+        .unwrap();
+        let items: Vec<Item> = (0..=MOST)
+            .map(|i| Item {
+                id: 100 + i,
+                rest: [0xEE; 0x128],
+            })
+            .collect();
+        let shown = |count: usize, files: usize| {
+            let mut model = Model {
+                items: (77, items.as_ptr(), count),
+                files: (88, std::ptr::null(), files),
+            };
+            // Called through a pointer the optimizer does not follow, as the client's code would.
+            let made = std::hint::black_box(mosaic as Build)(
+                0x11 as *mut u8,
+                (&raw mut model).cast(),
+                0x33 as *mut u8,
+            );
+            assert_eq!(model.items, (77, items.as_ptr(), count), "put back");
+            assert_eq!(model.files, (88, std::ptr::null(), files), "put back");
+            // SAFETY: `mosaic` made the box, and nothing else frees it.
+            (!made.is_null()).then(|| *unsafe { Box::from_raw(made.cast::<Shown>()) })
+        };
+        assert_eq!(shown(3, 2), Some(vec![100, 101, 102, 7, 7]));
+        assert_eq!(shown(2, 0), Some(vec![100, 101]));
+        assert_eq!(shown(1, 1), Some(vec![100, 7]));
+        assert_eq!(shown(0, 0), None);
+        assert_eq!(
+            shown(MOST + 1, 1),
+            Some(vec![1000 + MOST + 1, 7]),
+            "too many"
+        );
     }
 
     #[test]

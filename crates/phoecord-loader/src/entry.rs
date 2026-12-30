@@ -3730,6 +3730,7 @@ fn install_no_mosaic(log: &Logger) -> bool {
             items_ptr: m.items_ptr,
             items_len: m.items_len,
             stride: m.stride,
+            files_len: m.files_len,
         };
         // SAFETY: a null module name returns the host exe's base, mapped for the life of the
         // process.

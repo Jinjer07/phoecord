@@ -23,10 +23,19 @@
 //! (crash 0xC0000409 when a message with several pictures was drawn, 2026-12-16). The items'
 //! own stride is the one in their slice's end, `ptr + len * STRIDE`, two calls down from
 //! `mosaic` ([`slice_stride`]).
+//!
+//! macOS on arm64 (read on Stable 2.0.102170 and Canary 2.0.102275) has the same functions with
+//! the same model and items: `mosaic` takes `x0` to `x2` and returns the element in `x0`, the
+//! rows' `mov w8, #STRIDE; madd x1, x2, x8, x1` is the items' slice end, and `child` is the callee
+//! that boxes its second argument behind a zero tag. [`arm64`] reads these signs there.
+//!
+//! After the pictures `mosaic` adds the message's other files, a second `Vec` of the model, so
+//! one call per item would show them once per item. Its count is the word an empty mosaic still
+//! looks at (`files_len`), read on arm64 only so far.
 
 use crate::{
     Found,
-    index::{Func, Index, Native, Op},
+    index::{Func, Index, Isa, Native, Op},
 };
 use iced_x86::{Decoder, DecoderOptions, Mnemonic, OpKind};
 
@@ -42,6 +51,9 @@ pub struct Mosaic {
     pub items_len: usize,
     /// Bytes per item.
     pub stride: usize,
+    /// In the model: the count of the files `mosaic` shows under the pictures. Read on arm64 only.
+    #[serde(default)]
+    pub files_len: Option<usize>,
 }
 
 /// The most steps of `mosaic`'s head searched for the count's load and its compare with 1.
@@ -69,12 +81,25 @@ pub fn mosaic(ix: &Index<'_>) -> Found<Mosaic> {
         })?,
     };
     let child = child(ix, &func)?;
+    let mut files_len = None;
+    if ix.isa == Isa::Aarch64 {
+        // The detour passes on three words and nothing else.
+        super::floats::no_floats(ix, func.start)?;
+        if let Some(args) = super::stack_arity(ix, &func) {
+            return Err(format!("mosaic {func:?} takes {args} arguments, not three"));
+        }
+        files_len = Some(
+            arm64::files_len(&func.steps())
+                .ok_or_else(|| format!("mosaic {func:?} looks at no files when it is empty"))?,
+        );
+    }
     Ok(Mosaic {
         func: func.start,
         child,
         items_ptr,
         items_len,
         stride,
+        files_len,
     })
 }
 
@@ -135,6 +160,9 @@ fn by_tile<'ix>(ix: &'ix Index<'ix>, model: u8) -> Found<(Func<'ix>, usize, Vec<
 /// The `imul r, r, STRIDE` of the rows' function: one stride, of an item larger than 0x100 bytes.
 fn stride(ix: &Index<'_>, rows: &Func<'_>) -> Found<usize> {
     let mut found = Vec::new();
+    if ix.isa == Isa::Aarch64 {
+        found = arm64::strides(&rows.steps());
+    }
     for step in rows.steps() {
         if !matches!(step.native, Native::X86(Mnemonic::Imul)) {
             continue;
@@ -165,6 +193,10 @@ fn stride(ix: &Index<'_>, rows: &Func<'_>) -> Found<usize> {
 /// loaded from `[model + items_ptr]` (the item pointer), while that register holds it. A straight
 /// pass over the body, which is enough for the one-item path's field reads.
 fn item_reach(ix: &Index<'_>, func: &Func<'_>, items_ptr: usize) -> Found<usize> {
+    if ix.isa == Isa::Aarch64 {
+        return arm64::reach(&func.steps(), items_ptr)
+            .ok_or_else(|| format!("mosaic {func:?} reads no field of its items"));
+    }
     let code = ix
         .image
         .read(func.start, func.size())
@@ -210,6 +242,10 @@ fn item_reach(ix: &Index<'_>, func: &Func<'_>, items_ptr: usize) -> Found<usize>
 /// The items' stride from their slice's end, `imul r, len, STRIDE; add r, ptr`, at the head of a
 /// function `func`'s callees call (or of a callee itself): the one stride larger than `reach`.
 fn slice_stride(ix: &Index<'_>, func: &Func<'_>, reach: usize) -> Found<usize> {
+    if ix.isa == Isa::Aarch64 {
+        // The rows' own function has it there, so there is no second place to look in.
+        return Err(format!("no single item stride past {reach:#x}"));
+    }
     let mut targets: Vec<usize> = Vec::new();
     for callee in func.calls() {
         targets.push(callee);
@@ -293,6 +329,9 @@ fn child(ix: &Index<'_>, func: &Func<'_>) -> Found<usize> {
         };
         let pads = ix.image.landing_pads(callee);
         let end = pads.first().map_or(f.end, |&pad| pad.min(f.end));
+        if ix.isa == Isa::Aarch64 {
+            return f.start == callee && arm64::boxes(&f.steps(), MAX_SIZE);
+        }
         if f.start != callee || end - f.start > MAX_SIZE {
             return false;
         }
@@ -320,6 +359,193 @@ fn child(ix: &Index<'_>, func: &Func<'_>) -> Found<usize> {
     match counted[..] {
         [(callee, n), ..] if counted.get(1).is_none_or(|&(_, next)| next < n) => Ok(callee),
         _ => Err(format!("child functions in {func:?}: {counted:x?}")),
+    }
+}
+
+/// The signs of the functions on arm64.
+mod arm64 {
+    use crate::{
+        arm64::Insn,
+        index::{Isa, Native, Op, Reg, Step, Value, flow},
+    };
+    use std::collections::HashMap;
+
+    const ISA: Isa = Isa::Aarch64;
+
+    /// The constants of `0x100` bytes and more that `steps` multiply by: `mov w8, #K`, then a
+    /// `madd` or `mul` of that register.
+    pub fn strides(steps: &[Step]) -> Vec<usize> {
+        let mut set = [None::<usize>; 32];
+        let mut found = Vec::new();
+        for step in steps {
+            // `madd xd, xn, xm, xa`; `mul` is the one with `xzr` for `xa`.
+            if let Native::Arm64(Insn::Other(word)) = step.native
+                && word & 0xFFE0_8000 == 0x9B00_0000
+            {
+                for reg in [word >> 5 & 0x1F, word >> 16 & 0x1F] {
+                    if let Some(by) = set[reg as usize]
+                        && (0x100..0x10_000).contains(&by)
+                        && !found.contains(&by)
+                    {
+                        found.push(by);
+                    }
+                }
+            }
+            let lost = written(step);
+            for (reg, value) in set.iter_mut().enumerate() {
+                if lost & (1 << reg) != 0 {
+                    *value = None;
+                }
+            }
+            if let Op::Imm { reg, value } = step.op {
+                set[usize::from(reg)] = usize::try_from(value).ok();
+            }
+        }
+        found
+    }
+
+    /// The end of the farthest field read through the item pointer, the word at `items_ptr` of the
+    /// second argument. The path of one item may come after that of several, which reuses the
+    /// register, so what the registers hold is carried along forward jumps.
+    pub fn reach(steps: &[Step], items_ptr: usize) -> Option<usize> {
+        /// The registers holding the model and those holding the items' pointer, a bit each.
+        type Held = (u32, u32);
+        let (mut model, mut items): Held = (1 << ISA.arg(1)?, 0);
+        let mut arriving: HashMap<usize, Held> = HashMap::new();
+        let mut reach = 0;
+        for step in steps {
+            if let Some((more, item)) = arriving.remove(&step.at) {
+                model |= more;
+                items |= item;
+            }
+            let holds = |set: u32, reg: Reg| set & (1 << reg) != 0;
+            let (read, new): (_, Held) = match step.op {
+                Op::Load {
+                    reg,
+                    base,
+                    offset,
+                    size,
+                } => {
+                    let item =
+                        holds(model, base) && size == 8 && usize::try_from(offset) == Ok(items_ptr);
+                    (
+                        Some((base, offset + isize::from(size))),
+                        (0, u32::from(item) << reg),
+                    )
+                }
+                Op::LoadPair {
+                    base, offset, size, ..
+                } => (Some((base, offset + 2 * isize::from(size))), (0, 0)),
+                Op::Move { dst, src } => (
+                    None,
+                    (
+                        u32::from(holds(model, src)) << dst,
+                        u32::from(holds(items, src)) << dst,
+                    ),
+                ),
+                _ => (None, (0, 0)),
+            };
+            if let Some((base, end)) = read
+                && holds(items, base)
+            {
+                reach = reach.max(usize::try_from(end).unwrap_or(0));
+            }
+            let kept = !written(step);
+            model = model & kept | new.0;
+            items = items & kept | new.1;
+            if let Op::Branch(to) | Op::Jump(to) = step.op {
+                let there = arriving.entry(to).or_default();
+                there.0 |= model;
+                there.1 |= items;
+            }
+            if matches!(step.op, Op::Jump(_) | Op::Ret) {
+                (model, items) = (0, 0);
+            }
+        }
+        (reach != 0).then_some(reach)
+    }
+
+    /// Whether a function boxes its second argument as a child: `str wzr, [sp, #n]`, `str x1,
+    /// [sp, #n + 8]` and the two calls that push it, in at most `most` bytes. Its cleanup after a
+    /// panic comes after the `ret`.
+    pub fn boxes(steps: &[Step], most: usize) -> bool {
+        let Some(end) = steps.iter().position(|step| step.op == Op::Ret) else {
+            return false;
+        };
+        let body = &steps[..end];
+        let short = body
+            .first()
+            .is_some_and(|first| steps[end].at - first.at < most);
+        let calls = body
+            .iter()
+            .filter(|step| matches!(step.op, Op::Call(_)))
+            .count();
+        let boxed = body.iter().any(|step| {
+            let Op::Store {
+                value: Value::Reg(reg),
+                base,
+                offset,
+                size: 8,
+            } = step.op
+            else {
+                return false;
+            };
+            ISA.arg(1) == Some(reg)
+                && body.iter().any(|tag| {
+                    matches!(tag.op, Op::Store { value, base: b, offset: o, size: 4 }
+                        if ISA.is_zero(value) && b == base && o == offset - 8)
+                })
+        });
+        short && boxed && (1..=2).contains(&calls)
+    }
+
+    /// The registers `step` leaves with something else in them.
+    fn written(step: &Step) -> u32 {
+        if flow::calls(step) {
+            step.writes | ISA.caller_saved()
+        } else {
+            step.writes
+        }
+    }
+
+    /// The offset of the files' count in the model: a mosaic without items goes on only when it
+    /// has files, `cbz items, empty` and there `ldr x8, [model, #COUNT]; cbnz x8`. The word before
+    /// is the files' pointer, which the function reads too.
+    pub fn files_len(steps: &[Step]) -> Option<usize> {
+        let arg = ISA.arg(1)?;
+        let model = |reg: Reg| {
+            reg == arg
+                || steps.iter().any(
+                    |step| matches!(step.op, Op::Move { dst, src } if dst == reg && src == arg),
+                )
+        };
+        let zero = |step: &Step, want: bool| match step.native {
+            Native::Arm64(Insn::Cbz {
+                rt,
+                nonzero,
+                target,
+            }) if nonzero == want => Some((rt, target)),
+            _ => None,
+        };
+        let (_, empty) = steps.iter().find_map(|step| zero(step, false))?;
+        let at = steps.iter().position(|step| step.at == empty)?;
+        let Op::Load {
+            reg,
+            base,
+            offset,
+            size: 8,
+        } = steps[at].op
+        else {
+            return None;
+        };
+        let checked = zero(steps.get(at + 1)?, true).is_some_and(|(rt, _)| rt == reg);
+        let pointer = steps.iter().any(|step| {
+            matches!(step.op, Op::Load { base: b, offset: o, size: 8, .. }
+                if model(b) && o == offset - 8)
+        });
+        (model(base) && checked && pointer)
+            .then(|| usize::try_from(offset).ok())
+            .flatten()
     }
 }
 
@@ -399,5 +625,128 @@ mod tests {
         assert_eq!(found(0x54), Ok(HELPER));
         // A body past the limit is still not the helper.
         assert!(found(0x90).is_err());
+    }
+}
+
+#[cfg(all(test, desktop_locators))]
+mod arm64_tests {
+    use super::*;
+    use crate::{
+        image::Segment,
+        index::test_image::{BASE, DATA, arm64_image},
+    };
+
+    /// The words at which the made-up functions start: the mosaic, the rows, a walk over another
+    /// list, the tile, `child` and its push. The tile's text is at [`DATA`]. Each makes a call: a
+    /// short one without is read as a piece of its caller.
+    const STARTS: [usize; 6] = [0, 28, 32, 36, 40, 49];
+
+    /// A made-up mosaic of items of 0x1f8 bytes, the last field it reads ending at 0x1f3, with
+    /// files of 0x140 bytes.
+    const WORDS: [u32; 51] = [
+        0xA9BF_7BFD, // stp x29, x30, [sp, #-16]!
+        0xAA01_03F5, // mov x21, x1
+        0xF940_0838, // ldr x24, [x1, #0x10]
+        0xB400_02D8, // cbz x24, empty
+        0xF940_06B6, // more: ldr x22, [x21, #8]
+        0xF100_071F, // cmp x24, #1
+        0x5400_0100, // b.eq single
+        0xAA16_03E1, // mov x1, x22
+        0xAA18_03E2, // mov x2, x24
+        0x9400_0013, // bl rows
+        0x9400_0016, // bl other
+        0xAA00_03F6, // mov x22, x0
+        0x9400_001C, // bl child
+        0x1400_0004, // b files
+        0x3947_CAC8, // single: ldrb w8, [x22, #0x1f2]
+        0x9400_0015, // bl tile
+        0x9400_0018, // bl child
+        0xF940_16B7, // files: ldr x23, [x21, #0x28]
+        0xB400_00B7, // cbz x23, out
+        0xF940_12A8, // ldr x8, [x21, #0x20]
+        0x5280_2809, // mov w9, #0x140
+        0x9B09_22E9, // madd x9, x23, x9, x8
+        0x9400_0012, // bl child
+        0xA8C1_7BFD, // out: ldp x29, x30, [sp], #16
+        0xD65F_03C0, // ret
+        0xF940_16A8, // empty: ldr x8, [x21, #0x28]
+        0xB5FF_FD48, // cbnz x8, more
+        0x17FF_FFFC, // b out
+        0x5280_3F08, // rows: mov w8, #0x1f8
+        0x9B08_0441, // madd x1, x2, x8, x1
+        0x9400_0013, // bl push
+        0xD65F_03C0, // ret
+        0x5280_3008, // other: mov w8, #0x180
+        0x9B08_7C41, // mul x1, x2, x8
+        0x9400_000F, // bl push
+        0xD65F_03C0, // ret
+        0xB000_0000, // tile: adrp x0, DATA
+        0x9100_4000, // add x0, x0, #0x10
+        0x9400_000B, // bl push
+        0xD65F_03C0, // ret
+        0xD100_C3FF, // child: sub sp, sp, #0x30
+        0xF900_13FE, // str x30, [sp, #0x20]
+        0xB900_0BFF, // str wzr, [sp, #8]
+        0xF900_0BE1, // str x1, [sp, #0x10]
+        0x9400_0005, // bl push
+        0x9400_0004, // bl push
+        0xF940_13FE, // ldr x30, [sp, #0x20]
+        0x9100_C3FF, // add sp, sp, #0x30
+        0xD65F_03C0, // ret
+        0x9400_0000, // push: bl push
+        0xD65F_03C0, // ret
+    ];
+
+    /// What the search answers with word `at` of the image changed.
+    fn with(at: usize, word: u32) -> Found<Mosaic> {
+        let mut words = WORDS;
+        words[at] = word;
+        let mut image = arm64_image(&words, &STARTS);
+        image.segments.push(Segment {
+            addr: DATA,
+            bytes: b"................media-tile-{}".into(),
+            executable: false,
+            writable: false,
+        });
+        mosaic(&Index::new(&image, Isa::Aarch64))
+    }
+
+    #[test]
+    fn the_arm64_mosaic_its_items_and_its_files_are_found() {
+        assert_eq!(
+            with(0, WORDS[0]),
+            Ok(Mosaic {
+                func: BASE,
+                child: BASE + 4 * STARTS[4],
+                items_ptr: 8,
+                items_len: 0x10,
+                stride: 0x1f8,
+                files_len: Some(0x28),
+            })
+        );
+    }
+
+    #[test]
+    fn an_arm64_mosaic_that_does_not_fit_is_refused() {
+        const NOP: u32 = 0xD503_201F;
+        for (at, word, why) in [
+            // The count is compared with 2.
+            (5, 0xF100_0B1F, "that are a mosaic matched 0"),
+            // A field past the stride is read, at +0x232.
+            (14, 0x3948_CAC8, "no single item stride past 0x233"),
+            // The rows' stride is the other list's.
+            (28, 0x5280_3008, "no single item stride past 0x1f3"),
+            (26, NOP, "looks at no files"),
+            // No zero tag beside the child.
+            (42, NOP, "child functions"),
+            // `child` is called twice only.
+            (22, NOP, "child functions"),
+        ] {
+            let found = with(at, word);
+            assert!(
+                found.as_ref().is_err_and(|e| e.contains(why)),
+                "{at}: {found:x?}"
+            );
+        }
     }
 }

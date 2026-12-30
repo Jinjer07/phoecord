@@ -2176,8 +2176,8 @@ impl Targets {
                     .as_ref()
                     .map(|m| {
                         format!(
-                            "{:#010x}, child {:#010x}, items +{:#x}/+{:#x}, stride {:#x}",
-                            m.func, m.child, m.items_ptr, m.items_len, m.stride
+                            "{:#010x}, child {:#010x}, items +{:#x}/+{:#x}, stride {:#x}, files {:x?}",
+                            m.func, m.child, m.items_ptr, m.items_len, m.stride, m.files_len
                         )
                     })
                     .map_err(Clone::clone),
