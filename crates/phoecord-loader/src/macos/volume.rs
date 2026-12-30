@@ -143,14 +143,13 @@ fn watch_engine(log: &Logger, ceiling: f32) {
 
 /// Runs for every image the process loads, before its code does; only the engine is looked at.
 unsafe extern "C" fn on_image(header: *const libc::c_void, slide: isize) {
-    if header.is_null() || DONE.load(Ordering::Acquire) {
+    if DONE.load(Ordering::Acquire) {
         return;
     }
     // A panic must not unwind into dyld.
     let _ = std::panic::catch_unwind(|| {
-        // SAFETY: dyld hands the header of an image it just mapped, its load commands after it.
-        let header = unsafe { load_commands(header.cast()) };
-        let Some((addr, len)) = engine_code(header) else {
+        // SAFETY: dyld hands the header of an image it just mapped, and its slide.
+        let Some((addr, code)) = (unsafe { engine_image(header, slide) }) else {
             return;
         };
         if DONE.swap(true, Ordering::AcqRel) {
@@ -160,10 +159,6 @@ unsafe extern "C" fn on_image(header: *const libc::c_void, slide: isize) {
             return;
         };
         let started = Instant::now();
-        let addr = addr.wrapping_add_signed(slide);
-        // SAFETY: the library's `__text`, mapped where dyld slid it; the client never unloads it
-        // while its voice engine is there.
-        let code = unsafe { std::slice::from_raw_parts(addr as *const u8, len) };
         let raised = gain_sites(addr, code)
             .map_err(|e| format!("not located: {e}"))
             // SAFETY: the locator's own sites in that code.
@@ -189,6 +184,27 @@ fn engine_places(sites: &GainSites, ceiling: f32) -> [(usize, Raise); 4] {
         };
         (at, raise)
     })
+}
+
+/// The address and the bytes of `__text`, when the image dyld tells of is the engine library.
+///
+/// # Safety
+/// `header` is null or the header of a mapped image, which dyld slid by `slide`.
+pub(super) unsafe fn engine_image(
+    header: *const libc::c_void,
+    slide: isize,
+) -> Option<(usize, &'static [u8])> {
+    if header.is_null() {
+        return None;
+    }
+    // SAFETY: the caller's contract: the load commands follow the header.
+    let (addr, len) = engine_code(unsafe { load_commands(header.cast()) })?;
+    let addr = addr.wrapping_add_signed(slide);
+    // SAFETY: the library's `__text`, mapped where dyld slid it; the client never unloads it
+    // while its voice engine is there.
+    Some((addr, unsafe {
+        std::slice::from_raw_parts(addr as *const u8, len)
+    }))
 }
 
 /// Bytes of a 64-bit Mach header.

@@ -334,10 +334,22 @@ pub mod message_row;
 #[cfg(all(windows, target_arch = "x86_64", feature = "dll"))]
 pub mod message_whole;
 /// SoundboardToVoice's detour in the media engine (P.72): the microphone's block.
-#[cfg(all(windows, target_arch = "x86_64", feature = "dll"))]
+#[cfg(all(
+    any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ),
+    feature = "dll"
+))]
 pub mod mic_block;
 /// SoundboardToVoice's sounds from the proxy's plugin (P.72).
-#[cfg(all(windows, target_arch = "x86_64", feature = "dll"))]
+#[cfg(all(
+    any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ),
+    feature = "dll"
+))]
 pub mod mic_feed;
 /// NoMiddleClickPaste (P.38): a middle click does not paste the primary selection (Linux).
 pub mod middle_paste;

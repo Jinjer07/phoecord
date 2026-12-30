@@ -6,6 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- macOS: SoundboardToVoice can be tried with `PHOECORD_MAC_TRY=soundboard_to_voice` (#1657): a soundboard click plays the sound into your microphone. The place is found in the voice engine of Stable 2.0.102170 and Canary 2.0.102275. Not where Discord runs its voice engine in a process of its own. Not tried live.
 - macOS: MessageLogger's red text and earlier versions can be put inside the message's own text with `PHOECORD_MAC_TRY=message_body` (#1657). Without it they stay on the row, as before. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 - macOS: BetterFolders can be tried with `PHOECORD_MAC_TRY=better_folders` (#1657): on Stable 2.0.102170 an open folder's column, `serverColumns` and the settings that open and close folders (`closeOthers` and the others). On Canary 2.0.102275 only those settings: there is no column there, as on Windows and Linux (#1646). From Canary 2.0.102293 on it does nothing yet, as the server list's render gives a UI node there. Not tried live.
 - macOS: ChannelTabs' bookmarks can be tried with `PHOECORD_MAC_TRY=channel_tabs` (#1657): a click on a bookmark opens its channel, handed to the running client as a `discord://` link, and the star knows the channel on screen. Without it nothing changes on a Mac. Not tried live yet.
