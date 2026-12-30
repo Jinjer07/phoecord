@@ -2,6 +2,8 @@
 //! under its frames and animate: Phoenix's damage switch and
 //! `gpui::Window::present` with its `needs_present` cell.
 
+mod arm64;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -88,7 +90,7 @@ const DRAW_CALLS: usize = 8;
 /// Where an `Rc<RefCell<_>>`'s borrow flag sits, after the two counts.
 const RC_BORROW: isize = 16;
 
-/// Locates [`WindowRefresh`], on x86-64 Windows and Linux.
+/// Locates [`WindowRefresh`], on x86-64 Windows and Linux and on macOS arm64 ([`arm64`]).
 ///
 /// The window's frame closure (the caller of `Window::present`) refreshes the
 /// window when the platform asks for a forced render, then calls
@@ -99,12 +101,12 @@ const RC_BORROW: isize = 16;
 /// invalidator (`self.refreshing = false; self.invalidator.set_phase(None)`),
 /// and the callee takes the `RefCell` mutably first; all three must hold.
 pub fn window_refresh(ix: &Index<'_>) -> Found<WindowRefresh> {
-    let Isa::X86_64 { win64 } = ix.isa else {
-        return Err("the window refresh is located on x86-64 only".to_owned());
+    let macos = ix.image.format == crate::image::Format::MachO;
+    let win64 = match ix.isa {
+        Isa::X86_64 { win64 } if !macos => win64,
+        Isa::Aarch64 if macos => return arm64::window_refresh(ix),
+        _ => return Err("the window refresh is not located on this platform".to_owned()),
     };
-    if ix.image.format == crate::image::Format::MachO {
-        return Err("the window refresh is located on Windows and Linux only".to_owned());
-    }
     let conv = CallConv::of(win64);
     let draw = ix.func(scene_draw(ix)?.draw)?;
     let (present, _) = window_present(ix, &draw, conv)?;

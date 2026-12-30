@@ -6,6 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- macOS: GPUI's `Window::refresh` (`window_refresh`) is found in the files of Stable 2.0.102170 and Canary 2.0.102275 (#1657). Nothing uses it on macOS yet.
 - macOS: UserVoiceShow's icon after a name in the DM list can be tried with `PHOECORD_MAC_TRY=dm_name` (#1657): who is in voice, muted or deafened, in one-to-one DMs. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 - macOS: PhoeCord now finds a voice row's mute and deafen flags, what makes a row in the new channel list, and which user menus are a voice row's (#1657). FakeDeafen's marks and menu entry need them; the marks are not drawn on a Mac yet. Found in the files of Stable 2.0.102170 and Canary 2.0.102275.
 - macOS: TypingTweaks and NoTypingAnimation can be tried on Canary too, with the same `PHOECORD_MAC_TRY=typing_tweaks` (#1657). PhoeCord now finds what draws the typing line, a channel's row and the server's header there. Found in the files of Canary 2.0.102275, not tried live.
