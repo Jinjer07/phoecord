@@ -644,6 +644,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let members = prepare_member_rows(log, &mut set, scan, base, crown.is_some());
     let rows = views.contains(&crate::hooks::found::View::MessageRow.signature());
     let colours = prepare_name_colours(log, &mut set, scan, base, rows);
+    prepare_profile_server(log, &mut set, scan, base);
     let gifs = prepare_gif_picker(log, &mut set, scan, base);
     let quotes = prepare_loading_quotes(log, &mut set, base);
     let split = prepare_split_messages(log, &mut set, base);
@@ -1877,6 +1878,44 @@ fn prepare_owner_crown(
             let _ = set.roll_back(before);
             off(&e)
         }
+    }
+}
+
+/// The open server for AccountPanelServerProfile, if the user switched it on and no other part reads
+/// it already. Without it a press on the account panel opens the account profile. Out until a live
+/// test (`skip::not_run_on_mac`).
+fn prepare_profile_server(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) {
+    use crate::hooks::{account_profile, open_server, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let id = phoecord_plugins::account_panel_server_profile::ID;
+    if open_server::reading()
+        || ["patches", "open_server"]
+            .iter()
+            .any(|part| skip::skipped(part))
+        || skip::not_run_on_mac(account_profile::PART).is_some()
+        || !Config::load(&Paths::resolve().config).is_ok_and(|cfg| cfg.is_enabled(id))
+    {
+        return;
+    }
+    let found = match scan.structural.map(|s| &s.targets.open_server) {
+        Some(Ok(found)) => found,
+        Some(Err(e)) => return log.log(&format!("{id}: the open server is not known ({e})")),
+        None => return log.log(&format!("{id}: the open server is not known")),
+    };
+    open_server::configure(
+        found.field,
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line)),
+    );
+    let before = set.len();
+    // SAFETY: the target is its structural locator's answer for this image, at `base`.
+    if let Err(e) = unsafe { open_server::prepare(set, base + found.item) } {
+        let _ = set.roll_back(before);
+        log.log(&format!("{id}: the open server is not known ({e})"));
     }
 }
 

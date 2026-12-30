@@ -994,6 +994,7 @@ mod tests {
         // PhoeCord's own fixes, and names that stand in no line's start (a `PHOECORD_SKIP`
         // part, an element's).
         const NOT_A_PLUGIN: &[&str] = &[
+            "account_profile",
             "code-block",
             "colour remap",
             "gif_picker_start",

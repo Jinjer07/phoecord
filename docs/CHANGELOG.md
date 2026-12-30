@@ -6,6 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- macOS: AccountPanelServerProfile can be tried with `PHOECORD_MAC_TRY=account_profile`: a right click on your avatar and name opens your profile for the open server (#1657). Without the variable the panel stays as Discord made it. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 - macOS: PhoeCord's locator now finds the user panel's height (`panel_height`) in the files of Stable 2.0.102170 and Canary 2.0.102275: the shared height, the room above the card and the zoom, as on Windows and Linux. Nothing uses it on a Mac yet, so nothing changes there.
 - macOS: ImageZoom's `saveZoomValues` can be tried in Discord's image viewer with `PHOECORD_MAC_TRY=image_zoom`: the next picture opens at the zoom you left (#1657). The wheel and the lens stay Windows only. Not tried live.
 - macOS: plugins' entries in the context menus can be tried on Stable 2.0.102170 and Canary 2.0.102275 with `PHOECORD_MAC_TRY=menus`: the menus of a message, a person, a channel, a server, a DM and a group chat (#1657). These builds inline the push the older hooks sit on, and the menus had no entries there. Not tried live.

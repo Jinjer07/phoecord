@@ -101,6 +101,14 @@ fn learn_account(engine: std::sync::Arc<phoecord_transport::Engine>) {
 /// Puts an `account.value` into the observer's account: whether it named one, and whether there
 /// are several.
 fn take_account(engine: &phoecord_transport::Engine, answer: &Msg) -> (bool, bool) {
+    let Ok(mut account) = engine.shared.account.lock() else {
+        return (false, false);
+    };
+    put_account(&mut account, answer)
+}
+
+/// [`take_account`], into `account`.
+fn put_account(account: &mut phoecord_transport::account::Account, answer: &Msg) -> (bool, bool) {
     let Msg::AccountValue {
         user_id,
         accounts,
@@ -109,9 +117,6 @@ fn take_account(engine: &phoecord_transport::Engine, answer: &Msg) -> (bool, boo
         ..
     } = answer
     else {
-        return (false, false);
-    };
-    let Ok(mut account) = engine.shared.account.lock() else {
         return (false, false);
     };
     account.told(&phoecord_transport::account::Told {
@@ -742,7 +747,6 @@ pub fn prepare_linux_views(
     call_timer_surface(&mut hooks, scan, base, log);
     #[cfg(windows)]
     voice_ping_surface(&mut hooks, scan, base, log);
-    #[cfg(target_arch = "x86_64")]
     account_profile_surface(&mut hooks, scan, base, log);
     #[cfg(target_arch = "x86_64")]
     shown_account_surface(&mut hooks, log);
@@ -991,6 +995,7 @@ pub fn prepare_macos_views(
     // The quick toggles are the settings page's switch rows: their state and clicks go through
     // the page's host, which asks the proxy for the plugins and writes `config.toml` for it.
     account_surface(&mut hooks, scan, structural_settings_page(), base, log);
+    account_profile_surface(&mut hooks, scan, base, log);
     call_timer_surface(&mut hooks, scan, base, log);
     #[cfg(windows)]
     voice_ping_surface(&mut hooks, scan, base, log);
@@ -6040,8 +6045,8 @@ impl crate::hooks::call_timer::Elapsed for ProxyCall {
 }
 
 /// AccountPanelServerProfile's press area (P.69): registered only when the plugin is enabled at
-/// start and the client's profile opener is located.
-#[cfg(target_arch = "x86_64")]
+/// start and the client's profile opener is located. On macOS out until a live test
+/// (`skip::not_run_on_mac`).
 pub fn account_profile_surface(
     hooks: &mut crate::hooks::view_wrap::ViewHooks,
     scan: &crate::hooks::found::Scan<'_>,
@@ -6054,6 +6059,10 @@ pub fn account_profile_surface(
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
     if !config.is_enabled(ID) {
         return;
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(why) = crate::hooks::skip::not_run_on_mac(account_profile::PART) {
+        return log.log(&format!("account panel profile: off ({why})"));
     }
     let found = scan.element_builders().and_then(|b| {
         let styling = scan.element_styling()?;
@@ -6128,16 +6137,13 @@ pub fn account_profile_surface(
         enabled: Box::new(move || now().0),
         left_too: Box::new(move || left().1),
         known_users: Box::new(|| {
-            crate::start::engine()
-                .and_then(|e| {
-                    let account = e.shared.account.lock().ok()?;
-                    Some(account.known_ids.iter().copied().collect())
-                })
+            #[cfg(target_os = "macos")]
+            ask_for_accounts();
+            with_account(|account| Some(account.known_ids.iter().copied().collect()))
                 .unwrap_or_default()
         }),
         own_user: Box::new(|server, last| {
-            crate::start::engine()
-                .and_then(|e| e.shared.account.lock().ok()?.profile_account(server, last))
+            with_account(|account| account.profile_account(server, last))
         }),
         open_server: Box::new(crate::hooks::open_server::current),
     };
@@ -6148,6 +6154,58 @@ pub fn account_profile_surface(
         unsafe { account_profile::hooks(crate::hooks::ProcessMemory, builders, client, ask, out) };
     for (view, hook) in made.into_iter().flatten() {
         hooks.add(view, hook);
+    }
+}
+
+/// What `read` finds in the accounts this process knows: the engine's.
+#[cfg(not(target_os = "macos"))]
+fn with_account<T>(
+    read: impl FnOnce(&phoecord_transport::account::Account) -> Option<T>,
+) -> Option<T> {
+    read(&*crate::start::engine()?.shared.account.lock().ok()?)
+}
+
+/// The accounts as the proxy last told them: no engine runs in this process on macOS.
+#[cfg(target_os = "macos")]
+static ACCOUNT: std::sync::LazyLock<std::sync::Mutex<phoecord_transport::account::Account>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// What `read` finds in the accounts [`ask_for_accounts`] was last told of.
+#[cfg(target_os = "macos")]
+fn with_account<T>(
+    read: impl FnOnce(&phoecord_transport::account::Account) -> Option<T>,
+) -> Option<T> {
+    let account = ACCOUNT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    read(&account)
+}
+
+/// Asks the proxy for the accounts, at a press on the account panel: the UI thread waits up to
+/// 100 ms, and without an answer the last one stays.
+#[cfg(target_os = "macos")]
+fn ask_for_accounts() {
+    static WAIT: crate::hooks::ask::Wait = crate::hooks::ask::Wait::new();
+    let answer = WAIT.ask(
+        "phoecord-account-ask",
+        std::time::Instant::now(),
+        Duration::from_millis(100),
+        || {
+            pipe::current_pipe_name()
+                .and_then(|name| pipe::request(&name, &Msg::AccountGet { id: 1 }))
+                .map_err(|e| e.to_string())
+        },
+    );
+    match answer.and_then(|answer| answer) {
+        // A fresh one each time: an account that logged out is gone from it.
+        Ok(answer) => {
+            let mut account = phoecord_transport::account::Account::default();
+            put_account(&mut account, &answer);
+            *ACCOUNT
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = account;
+        }
+        Err(e) => Logger::from_env().log(&format!("account panel profile: accounts: {e}")),
     }
 }
 

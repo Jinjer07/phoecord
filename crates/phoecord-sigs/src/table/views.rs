@@ -419,7 +419,7 @@ fn float_handed_arm64(func: &Func<'_>, callees: &[usize]) -> Option<u8> {
 
 /// The `TypeId` the 16 bytes a call returned on the stack are compared with: each half loaded,
 /// and `eor`ed with a constant.
-fn type_id_arm64(steps: &[Step]) -> Option<[u8; 16]> {
+pub(crate) fn type_id_arm64(steps: &[Step]) -> Option<[u8; 16]> {
     use arm64::Insn;
     /// The stack pointer's number as a base.
     const SP: crate::index::Reg = 31;

@@ -10,12 +10,17 @@
 //!
 //! Builds with a wider argument block (2.0.101321: 0x78 bytes in a 0xa0-byte box) are not
 //! matched: their arguments are laid out differently, so they must not be called as these.
+//!
+//! On macOS (Stable 2.0.102170, Canary 2.0.102275) the chain and the box are the same. The
+//! workspace closure compares the `TypeId` with two constants built in registers instead of 16
+//! bytes of the image; the same bytes are also in the image's data, and that place is the answer.
 
 use iced_x86::{Decoder, DecoderOptions, Mnemonic, OpKind, Register};
 
 use crate::{
     Found,
     index::{Func, Index, Isa, Op},
+    table::views::type_id_arm64,
 };
 
 /// The popout's element id prefix.
@@ -25,7 +30,7 @@ const ID_PREFIX: &[u8] = b"profile-";
 const CALL_SLOTS: [usize; 3] = [0x18, 0x20, 0x28];
 /// How many boxed closures lie between the workspace closure and the opener.
 const HOPS: usize = 3;
-/// The opener's box: the arguments and the window's handle.
+/// The opener's box: the arguments and the window's handle (arm64 allocates the same).
 const BOXED_ARGS: u64 = 0x68;
 
 /// The opener, and what a caller of it must know.
@@ -38,8 +43,8 @@ pub struct ProfilePopout {
 }
 
 pub fn profile_popout(ix: &Index<'_>) -> Found<ProfilePopout> {
-    if !matches!(ix.isa, Isa::X86_64 { .. }) {
-        return Err("the profile popout is located on x86-64 only".into());
+    if !matches!(ix.isa, Isa::X86_64 { .. } | Isa::Aarch64) {
+        return Err("the profile popout is located on x86-64 and arm64 only".into());
     }
     let ids: Vec<usize> = ix
         .strs()
@@ -53,7 +58,11 @@ pub fn profile_popout(ix: &Index<'_>) -> Found<ProfilePopout> {
     }
     let closures = ix.funcs(builders).callers().callers();
 
-    let thunks = jump_thunks(ix);
+    // On arm64 a lone branch is in the index, as a function that calls its target.
+    let thunks = match ix.isa {
+        Isa::Aarch64 => Vec::new(),
+        _ => jump_thunks(ix),
+    };
     let mut found = Vec::new();
     for closure in closures.iter() {
         let Some(workspace_type) = downcast_type(ix, closure) else {
@@ -140,8 +149,12 @@ fn jump_thunks(ix: &Index<'_>) -> Vec<(usize, usize)> {
 }
 
 /// The constant `func` compares a `TypeId` with: its `pcmpeqb xmm, [rip + _]`, if it makes
-/// exactly one.
+/// exactly one. On arm64, where the image's data has the 16 bytes `func` builds in registers.
 fn downcast_type(ix: &Index<'_>, func: &Func<'_>) -> Option<usize> {
+    if matches!(ix.isa, Isa::Aarch64) {
+        let id = type_id_arm64(&func.steps())?;
+        return ix.image.find_data(&id).first().copied();
+    }
     let mut targets = func.steps().into_iter().filter_map(|step| {
         let bytes = ix.image.read(step.at, 8)?;
         let insn = Decoder::with_ip(64, bytes, step.at as u64, DecoderOptions::NONE).decode();
@@ -152,4 +165,125 @@ fn downcast_type(ix: &Index<'_>, func: &Func<'_>) -> Option<usize> {
     });
     let first = targets.next()?;
     targets.next().is_none().then_some(first)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        image::Segment,
+        index::test_image::{BASE, DATA, arm64_image},
+    };
+
+    /// The `TypeId` the made-up workspace closure compares with.
+    const TYPE: [u8; 16] = *b"0123456789abcdef";
+    /// In the data: the id's `&str`, the bytes of [`TYPE`], then a vtable per hop.
+    const ID: usize = 0x00;
+    const TYPE_AT: usize = 0x20;
+    const VTABLES: [usize; HOPS] = [0x40, 0x80, 0xC0];
+    /// Each made-up function's size in words.
+    const SIZE: usize = 24;
+    const NOP: u32 = 0xD503_201F;
+    const RET: u32 = 0xD65F_03C0;
+
+    /// `adrp x0, _; add x0, x0, _` of what is at `at` in the data, the page after the code.
+    fn load(at: usize) -> [u32; 2] {
+        [0xB000_0000, 0x9100_0000 | (at as u32) << 10]
+    }
+
+    /// `bl` (or `b`) from word `from` to function `to`.
+    fn branch(opcode: u32, from: usize, to: usize) -> u32 {
+        let by = (to * SIZE) as i32 - from as i32;
+        opcode | by.cast_unsigned() & 0x03FF_FFFF
+    }
+
+    /// `movz` and three `movk` that build `value` in `x<reg>`.
+    fn constant(reg: u32, value: &[u8]) -> Vec<u32> {
+        (0u32..)
+            .zip(value.chunks(2))
+            .map(|(n, half)| {
+                let opcode = if n == 0 { 0xD280_0000 } else { 0xF280_0000 };
+                let half = u32::from(u16::from_le_bytes([half[0], half[1]]));
+                opcode | n << 21 | half << 5 | reg
+            })
+            .collect()
+    }
+
+    /// The search over a made-up chain whose last functions allocate boxes of `boxes` bytes and
+    /// whose workspace closure compares with `compared`.
+    fn search(boxes: &[u32], compared: &[u8; 16]) -> Found<ProfilePopout> {
+        const BL: u32 = 0x9400_0000;
+        const B: u32 = 0x1400_0000;
+        let at = |func: usize, word: usize| func * SIZE + word;
+        // 0 builds the popout, 1 puts it on the workspace, 2 is a `type_id` helper.
+        let mut functions = vec![load(ID).to_vec(), vec![branch(BL, at(1, 0), 0)], vec![NOP]];
+        // 3, the workspace closure: ldp x8, x9, [sp]; the constants; two `eor`s.
+        let mut closure = vec![branch(BL, at(3, 0), 2), 0xA940_27E8];
+        closure.extend(constant(10, &compared[..8]));
+        closure.extend(constant(11, &compared[8..]));
+        closure.extend([0xCA0A_0108, 0xCA0B_0129]);
+        closure.push(branch(BL, at(3, closure.len()), 1));
+        functions.push(closure);
+        // 4, the lone branch the first vtable names, then the boxed closures.
+        functions.push(vec![branch(B, at(4, 0), 3)]);
+        functions.push(load(VTABLES[0]).to_vec());
+        functions.push(load(VTABLES[1]).to_vec());
+        for size in boxes {
+            // mov w1, size
+            let mut opener = vec![0x5280_0001 | size << 5];
+            opener.extend(load(VTABLES[2]));
+            functions.push(opener);
+        }
+        let starts: Vec<usize> = (0..functions.len()).map(|n| n * SIZE).collect();
+        let mut words = Vec::new();
+        for mut function in functions {
+            function.resize(SIZE - 1, NOP);
+            function.push(RET);
+            words.extend(function);
+        }
+
+        let mut data = vec![0u8; 0x200];
+        let mut put = |at: usize, bytes: &[u8]| data[at..at + bytes.len()].copy_from_slice(bytes);
+        put(ID, &(DATA + 0x180).to_le_bytes());
+        put(ID + 8, &ID_PREFIX.len().to_le_bytes());
+        put(0x180, ID_PREFIX);
+        put(TYPE_AT, &TYPE);
+        for ((vtable, slot), func) in VTABLES.into_iter().zip(CALL_SLOTS).zip([4, 5, 6]) {
+            put(vtable + slot, &(BASE + at(func, 0) * 4).to_le_bytes());
+        }
+        let mut image = arm64_image(&words, &starts);
+        assert!(image.segments[0].bytes.len() <= DATA - BASE);
+        image.segments.push(Segment {
+            addr: DATA,
+            bytes: data.into(),
+            executable: false,
+            writable: false,
+        });
+        profile_popout(&Index::new(&image, Isa::Aarch64))
+    }
+
+    #[test]
+    fn the_arm64_opener_is_three_boxed_closures_from_the_workspace() {
+        let found = search(&[0x68], &TYPE).unwrap();
+        assert_eq!(
+            found,
+            ProfilePopout {
+                open: BASE + 7 * SIZE * 4,
+                workspace_type: DATA + TYPE_AT,
+            }
+        );
+        // The form anchored to an element's bounds has a larger box, and is passed over.
+        assert_eq!(
+            search(&[0x70, 0x68], &TYPE).unwrap().open,
+            found.open + SIZE * 4
+        );
+    }
+
+    #[test]
+    fn another_box_type_or_a_second_opener_is_no_match_on_arm64() {
+        assert!(search(&[0x70], &TYPE).is_err());
+        assert!(search(&[0xA0], &TYPE).is_err());
+        assert!(search(&[0x68, 0x68], &TYPE).is_err());
+        assert!(search(&[0x68], b"0123456789abcdeX").is_err());
+    }
 }

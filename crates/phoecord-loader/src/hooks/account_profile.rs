@@ -31,6 +31,9 @@ use crate::hooks::view_wrap::{RenderCall, ViewHook};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+/// Its name in `skip::NOT_RUN_ON_MAC`.
+pub const PART: &str = "account_profile";
+
 /// The overlay's element ID (element rules: `#phoecord-account-profile`).
 const ID: &str = "phoecord-account-profile";
 
@@ -89,7 +92,7 @@ pub type Choose = dyn Fn(Option<u64>, Option<u64>) -> Option<(u64, &'static str)
 pub struct Ask {
     pub enabled: Box<dyn Fn() -> bool + Send + Sync>,
     pub left_too: Box<dyn Fn() -> bool + Send + Sync>,
-    /// Every account signed in this run.
+    /// Every account signed in this run. Asked at a press, before [`Ask::own_user`].
     pub known_users: Box<dyn Fn() -> Vec<u64> + Send + Sync>,
     /// The account to take where the panel does not tell, for the open server and the server
     /// last open, and what decided it (for the log).
@@ -201,13 +204,13 @@ fn shown_user(
     mem: &dyn Memory,
     panel: usize,
     ask: &Ask,
+    known: &[u64],
     server: Option<u64>,
     last: Option<u64>,
 ) -> Option<(u64, &'static str)> {
-    let known = (ask.known_users)();
     if known.len() > 1
         && panel != 0
-        && let Some(user) = panel_user(mem, panel, &known)
+        && let Some(user) = panel_user(mem, panel, known)
     {
         return Some((user, "the panel"));
     }
@@ -306,11 +309,13 @@ unsafe fn press(
         return;
     }
     let panel = shared.panel.load(Ordering::Acquire);
+    let known = (shared.ask.known_users)();
     let (Some((user, source)), Some(handle)) = (
         shown_user(
             shared.memory.as_ref(),
             panel,
             &shared.ask,
+            &known,
             server,
             Some(shared.last_server.load(Ordering::Relaxed)).filter(|&id| id != 0),
         ),
@@ -321,7 +326,7 @@ unsafe fn press(
     };
     (shared.log)(&format!(
         "account panel profile: account from {source} ({} known)",
-        (shared.ask.known_users)().len()
+        known.len()
     ));
     let args = arguments(
         server,
@@ -583,24 +588,20 @@ mod tests {
     const FIRST: u64 = 100_000_000_000_000_001;
     const SECOND: u64 = 100_000_000_000_000_002;
 
-    /// Two accounts known, the fallback the second (the newest `READY`'s).
-    fn ask(known: &'static [u64]) -> Ask {
+    /// The fallback is the second account (the newest `READY`'s).
+    fn ask() -> Ask {
         Ask {
             enabled: Box::new(|| true),
             left_too: Box::new(|| false),
-            known_users: Box::new(|| known.to_vec()),
+            known_users: Box::new(Vec::new),
             own_user: Box::new(|_, _| Some((SECOND, "fallback"))),
             open_server: Box::new(|| None),
         }
     }
 
-    fn shown(
-        state: &[usize],
-        boxed: &[usize],
-        known: &'static [u64],
-    ) -> Option<(u64, &'static str)> {
+    fn shown(state: &[usize], boxed: &[usize], known: &[u64]) -> Option<(u64, &'static str)> {
         let mem = Ranges(vec![range(state), range(boxed)]);
-        shown_user(&mem, range(state).0, &ask(known), Some(5), None)
+        shown_user(&mem, range(state).0, &ask(), known, Some(5), None)
     }
 
     #[test]
@@ -648,7 +649,7 @@ mod tests {
         state[5] = FIRST as usize;
         assert_eq!(shown(&state, &none, &[FIRST]), Some((SECOND, "fallback")));
         assert_eq!(
-            shown_user(&Ranges(Vec::new()), 0, &ask(&[FIRST, SECOND]), None, None),
+            shown_user(&Ranges(Vec::new()), 0, &ask(), &[FIRST, SECOND], None, None),
             Some((SECOND, "fallback"))
         );
     }
