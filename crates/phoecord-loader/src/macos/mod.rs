@@ -36,6 +36,9 @@ pub mod lens;
 pub mod mach;
 #[cfg(target_os = "macos")]
 pub mod memory;
+/// SoundboardToVoice's wait for the media engine (#1657).
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "dll"))]
+pub mod microphone;
 /// The Objective-C runtime, for `keys`, `video`, `wheel` and `lens`.
 #[cfg(target_os = "macos")]
 mod objc;

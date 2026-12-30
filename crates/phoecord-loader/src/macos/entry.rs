@@ -571,6 +571,7 @@ fn worker(gate_only: bool, launched: Option<Launched>) {
     };
     let ui = install_ui(&log, &scan, header, header + image_len);
     crate::macos::volume::install(&log, &scan, header);
+    crate::macos::microphone::install(&log);
     // In a window of its own: the pictures do not depend on any on-screen hook.
     let ui = install_picture_urls(&log, &scan, header) || ui;
     report_to_proxy(

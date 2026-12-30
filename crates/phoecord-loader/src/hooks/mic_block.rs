@@ -1,4 +1,5 @@
-//! SoundboardToVoice's detour in Phoenix's media engine, `discord_media_core.dll` (P.72): after
+//! SoundboardToVoice's detour in Phoenix's media engine, `discord_media_core.dll` or
+//! `libdiscord_media_core.dylib` (P.72): after
 //! the engine has processed 10 ms of the microphone, the sounds of [`crate::mic_mixer`] are added
 //! to that block, and while one plays the engine is told its voice gate is open.
 //! [`phoecord_sigs::mic_block`] says where and what is read.
@@ -7,26 +8,34 @@
 //! a thread looks for it once a second ([`watch`]; only with the plugin on). It is pinned, read
 //! and detoured once. When the locator misses, or the engine runs in a process of its own
 //! (`discord_media.exe`) and the library never comes, nothing is hooked and the plugin leaves the
-//! sounds to Discord.
+//! sounds to Discord. On macOS dyld tells of the library ([`crate::macos::microphone`]), and the
+//! answer's place comes in `x8`, which stubs move to the first argument.
 //!
 //! The detour runs on the engine's audio thread. The engine's own function always runs first and
 //! its answer is always returned. Everything that is not as expected (a failed or muted block, an
 //! unknown gate value, a null, unaligned or oddly sized block) leaves the samples as they are.
 
 use crate::hook::{self, HookError, HookSet};
+#[cfg(windows)]
 use crate::hooks::engine_module::{read, wait_for_engine};
 use crate::log::Logger;
+#[cfg(target_os = "macos")]
+use crate::macos::microphone::{Engine, wait_for_engine};
 use crate::mic_mixer::Mixer;
 use phoecord_plugins::soundboard_to_voice::{self, PLUGIN_ID};
-use phoecord_sigs::{
-    media_gain::MODULE,
-    mic_block::{self, FRAMES, Library, MAX_CHANNELS, MicBlock},
-};
+#[cfg(windows)]
+use phoecord_sigs::media_gain::MODULE;
+#[cfg(target_os = "macos")]
+use phoecord_sigs::media_gain_arm64::MODULE;
+use phoecord_sigs::mic_block::{FRAMES, MAX_CHANNELS, MicBlock};
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, PoisonError};
 use std::time::Instant;
-use windows_sys::Win32::System::SystemInformation::GetTickCount64;
+
+/// The base of the engine's library in this process.
+#[cfg(windows)]
+type Engine = usize;
 
 /// `fn(out, processor, block, samples, input) -> out`.
 type ProcessFn =
@@ -44,9 +53,24 @@ static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 /// A panic in the mixer switches it off for good.
 static BROKEN: AtomicBool = AtomicBool::new(false);
 
+/// A clock for the audio thread: it takes no lock and does not wait.
+#[cfg(windows)]
 fn now_ms() -> u64 {
+    use windows_sys::Win32::System::SystemInformation::GetTickCount64;
     // SAFETY: no arguments; reads a counter the system keeps mapped, without a lock.
     unsafe { GetTickCount64() }
+}
+
+/// A clock for the audio thread: it takes no lock and does not wait.
+#[cfg(target_os = "macos")]
+fn now_ms() -> u64 {
+    let mut now = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: a clock every macOS has, and a place for it; reads the timer without a lock.
+    unsafe { libc::clock_gettime(libc::CLOCK_UPTIME_RAW, &mut now) };
+    now.tv_sec as u64 * 1000 + now.tv_nsec as u64 / 1_000_000
 }
 
 /// Where the plugin that plays the sounds runs.
@@ -74,9 +98,11 @@ pub fn watch(log: &dyn Fn(&str), plugins: Plugins) {
         .spawn(move || {
             let log = Logger::from_env();
             let done = panic::catch_unwind(AssertUnwindSafe(|| {
-                let base = wait_for_engine();
+                let engine = wait_for_engine();
+                #[cfg(target_os = "macos")]
+                let engine = engine?;
                 let started = Instant::now();
-                install(base, mixer.clone()).map(|()| started.elapsed().as_millis())
+                install(engine, mixer.clone()).map(|()| started.elapsed().as_millis())
             }));
             match &done {
                 Ok(Ok(ms)) => log.log(&format!(
@@ -96,9 +122,9 @@ pub fn watch(log: &dyn Fn(&str), plugins: Plugins) {
     }
 }
 
-/// Finds the place in the library mapped at `base` and puts the detour in.
-fn install(base: usize, mixer: Arc<Mixer>) -> Result<(), String> {
-    let at = locate(base)?;
+/// Finds the place in the engine's library and puts the detour in.
+fn install(engine: Engine, mixer: Arc<Mixer>) -> Result<(), String> {
+    let at = locate(engine)?;
     let mut set = hook::global()
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
@@ -110,7 +136,14 @@ fn install(base: usize, mixer: Arc<Mixer>) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+fn locate((addr, code): Engine) -> Result<MicBlock, String> {
+    phoecord_sigs::mic_block_arm64::mic_block(addr, code).map_err(|e| format!("not located: {e}"))
+}
+
+#[cfg(windows)]
 fn locate(base: usize) -> Result<MicBlock, String> {
+    use phoecord_sigs::mic_block::{self, Library};
     // SAFETY: `base` is a module mapped in this process, and it stays mapped.
     unsafe { read(base) }.and_then(|library| {
         mic_block::mic_block(&Library {
@@ -129,9 +162,17 @@ fn locate(base: usize) -> Result<MicBlock, String> {
 /// mapped, whose answer and input hold the bytes `at` names.
 unsafe fn prepare(set: &mut HookSet, at: MicBlock, mixer: Arc<Mixer>) -> Result<(), HookError> {
     let detour: ProcessFn = detour;
+    let entry = detour as *const () as usize;
+    // The arm64 function takes the answer's place in `x8`: a stub makes it the first argument.
+    #[cfg(target_os = "macos")]
+    let entry = crate::macos::call::sret_entry(entry).map_err(HookError::from)?;
     // SAFETY: the caller's contract; the detour has the same signature.
-    let hook = unsafe { set.add(at.process as *const (), detour as *const ()) }?;
-    ORIGINAL.store(hook.original() as usize, Ordering::Release);
+    let hook = unsafe { set.add(at.process as *const (), entry as *const ()) }?;
+    let original = hook.original() as usize;
+    // And one moves it back for the engine's function.
+    #[cfg(target_os = "macos")]
+    let original = crate::macos::call::sret_thunk(original).map_err(HookError::from)?;
+    ORIGINAL.store(original, Ordering::Release);
     let _ = STATE.set(State { at, mixer });
     Ok(())
 }
@@ -250,6 +291,30 @@ mod tests {
         std::hint::black_box(out)
     }
 
+    /// The stand-in as the engine has it on this system.
+    #[cfg(windows)]
+    fn placed() -> usize {
+        process as *const () as usize
+    }
+
+    /// The stand-in as the engine has it on this system: its answer's place comes in `x8`.
+    #[cfg(target_os = "macos")]
+    fn placed() -> usize {
+        static PLACED: OnceLock<usize> = OnceLock::new();
+        *PLACED
+            .get_or_init(|| crate::macos::call::sret_entry(process as *const () as usize).unwrap())
+    }
+
+    /// The engine's function as its worker calls it, through the detour once that is in.
+    fn engine() -> ProcessFn {
+        #[cfg(windows)]
+        let at = placed();
+        #[cfg(target_os = "macos")]
+        let at = crate::macos::call::x86_shaped(placed());
+        // SAFETY: the stand-in, or the thunk that calls it, has this shape.
+        unsafe { std::mem::transmute(at) }
+    }
+
     /// One block through the engine as its worker does it: process, publish the gate, silence a
     /// muted block. Gives the block that is sent and whether it is.
     fn capture(
@@ -292,7 +357,7 @@ mod tests {
         SET.get_or_init(|| {
             let mut set = HookSet::new();
             let at = MicBlock {
-                process: process as *const () as usize,
+                process: placed(),
                 failed: 0,
                 open: 0x30,
                 muted: 8,
@@ -336,7 +401,7 @@ mod tests {
                     block[3] = f32::NAN;
                     block[4] = 9.0;
                     let expected = capture(original(), &mut p, muted, block.clone());
-                    assert_eq!(capture(process, &mut p, muted, block), expected);
+                    assert_eq!(capture(engine(), &mut p, muted, block), expected);
                 }
             }
         }
@@ -349,19 +414,19 @@ mod tests {
             channels: 1,
             gate: 1,
         };
-        capture(process, &mut live, false, voice(480));
+        capture(engine(), &mut live, false, voice(480));
         mixer.play(&vec![[0.5, 0.5]; 48_000], 1.0).unwrap();
         for (channels, len) in [(1, 960), (2, 480), (0, 480), (9, 4320), (1, 441), (1, 1)] {
             let mut p = Processor { channels, gate: 1 };
             let expected = capture(original(), &mut p, false, voice(len));
-            assert_eq!(capture(process, &mut p, false, voice(len)), expected);
+            assert_eq!(capture(engine(), &mut p, false, voice(len)), expected);
         }
         let mut p = Processor {
             channels: 1,
             gate: 2,
         };
         let expected = capture(original(), &mut p, false, voice(480));
-        assert_eq!(capture(process, &mut p, false, voice(480)), expected);
+        assert_eq!(capture(engine(), &mut p, false, voice(480)), expected);
     }
 
     #[test]
@@ -369,11 +434,11 @@ mod tests {
         let (_one, mixer) = hooked();
         for channels in 1..=8usize {
             let mut p = Processor { channels, gate: 1 };
-            let own = floats(&capture(process, &mut p, false, voice(channels * 480)).0);
+            let own = floats(&capture(engine(), &mut p, false, voice(channels * 480)).0);
             assert_eq!(mixer.microphone(), Mic::Live);
             mixer.play(&vec![[0.25, 0.25]; 3 * 480], 1.0).unwrap();
             // Speaking: both, in the first two channels, and within range.
-            let (block, failed, open) = capture(process, &mut p, false, voice(channels * 480));
+            let (block, failed, open) = capture(engine(), &mut p, false, voice(channels * 480));
             assert_eq!((failed, open), (0, 1));
             for (i, (mixed, own)) in floats(&block).iter().zip(&own).enumerate() {
                 let add = if i % channels < 2 { 0.25 } else { 0.0 };
@@ -381,19 +446,19 @@ mod tests {
             }
             // Not speaking, or the push-to-talk key is up: the gate opens for the sound alone.
             p.gate = 0;
-            let (block, _, open) = capture(process, &mut p, false, voice(channels * 480));
+            let (block, _, open) = capture(engine(), &mut p, false, voice(channels * 480));
             assert_eq!(open, 1);
             for (i, mixed) in floats(&block).iter().enumerate() {
                 let only = if i % channels < 2 { 0.25 } else { 0.0 };
                 assert!((mixed - only).abs() < 1e-3, "the microphone leaked");
             }
             // Muted in the middle of it: the gate stays closed, zeros are sent.
-            let (block, _, open) = capture(process, &mut p, true, voice(channels * 480));
+            let (block, _, open) = capture(engine(), &mut p, true, voice(channels * 480));
             assert_eq!(open, 0);
             assert!(block.iter().all(|&b| b == 0));
             // Unmuted: the rest of the sound is gone.
             let expected = capture(original(), &mut p, false, voice(channels * 480));
-            let after = capture(process, &mut p, false, voice(channels * 480));
+            let after = capture(engine(), &mut p, false, voice(channels * 480));
             assert_eq!(after, expected);
         }
     }
@@ -405,7 +470,7 @@ mod tests {
             channels: 1,
             gate: 1,
         };
-        capture(process, &mut p, false, voice(480));
+        capture(engine(), &mut p, false, voice(480));
         mixer.play(&vec![[0.5, 0.5]; 48_000], 1.0).unwrap();
         let state = STATE.get().unwrap();
         let mut out = Answer([0; 0x38]);
@@ -480,7 +545,7 @@ mod tests {
             channels: 2,
             gate: 0,
         };
-        capture(process, &mut p, false, voice(960));
+        capture(engine(), &mut p, false, voice(960));
         let mut body = Val::map();
         body.set("sound_id", Val::Str("7".into()));
         let verdict = plugin.on_event(
@@ -494,7 +559,7 @@ mod tests {
         assert!(matches!(verdict, Verdict::Reply { status: 204, .. }));
         let mut sent = Vec::new();
         loop {
-            let (block, _, open) = capture(process, &mut p, false, voice(960));
+            let (block, _, open) = capture(engine(), &mut p, false, voice(960));
             if open == 0 {
                 break;
             }
@@ -518,6 +583,7 @@ mod tests {
     }
 
     /// The real engine library, mapped without running it: `PHOECORD_MEDIA_DLL` names it.
+    #[cfg(windows)]
     #[test]
     #[ignore = "needs PHOECORD_MEDIA_DLL"]
     fn the_detour_goes_into_the_real_engine_library() {

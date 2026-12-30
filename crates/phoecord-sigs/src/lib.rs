@@ -27,6 +27,8 @@ pub mod media_gain;
 pub mod media_gain_arm64;
 #[cfg(desktop_locators)]
 pub mod mic_block;
+#[cfg(desktop_locators)]
+pub mod mic_block_arm64;
 pub mod pattern;
 pub mod registry;
 pub mod sorted;
