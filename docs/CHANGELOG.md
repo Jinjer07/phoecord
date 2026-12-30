@@ -6,6 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- macOS: TypingTweaks and NoTypingAnimation can be tried on Canary too, with the same `PHOECORD_MAC_TRY=typing_tweaks` (#1657). PhoeCord now finds what draws the typing line, a channel's row and the server's header there. Found in the files of Canary 2.0.102275, not tried live.
 - macOS: BetterFriendList can be tried with `PHOECORD_MAC_TRY=friends_page`: the Friends page in the order you pick, and how many people its tabs hold. With two accounts signed in, the tabs get no numbers and the order by date is Discord's own. Read in the client's files on Stable 2.0.102170 and Canary 2.0.102275. Not tried live.
 - macOS: PermissionsViewer's shield beside a profile's roles can be tried with `PHOECORD_MAC_TRY=role_button` (#1657): a click opens the member's permissions in that server. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 - macOS: the toolbox (`[plugins.toolbox]`), a "PhoeCord" button in the title bar with a menu of plugin switches, can be tried with `PHOECORD_MAC_TRY=toolbox` (#1657). `left` moves it if it covers one of Discord's buttons. Not tried live.

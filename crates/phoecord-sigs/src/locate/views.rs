@@ -637,12 +637,19 @@ fn takes_more_than_a_render(ix: &Index<'_>, render: usize) -> bool {
 /// The views whose render the search gives on arm64 is the code generic over the view, read to be
 /// good to hook too: it takes the output in `x8` and the view, the window and the context first, as
 /// a render does, and its two functions after them, which the loader's view wrap hands on
-/// (`FullProfileView` on macOS Stable 2.0.102170 and Canary 2.0.102246 and 2.0.102275).
-const ARM64_GENERIC: &[&str] = &["discord_desktop_profile_view::full_profile::FullProfileView"];
+/// (`FullProfileView` on macOS Stable 2.0.102170 and Canary 2.0.102246 and 2.0.102275, the others
+/// on that last Canary).
+const ARM64_GENERIC: &[&str] = &[
+    "discord_desktop_profile_view::full_profile::FullProfileView",
+    "discord_desktop::ui::sidebar::banner::GuildHeaderView",
+    "discord_desktop_channel_list::channel_row_view::ChannelRowView",
+    "discord_desktop_chat::chat::typing::TypingIndicator",
+];
 
 /// Whether the generic code at `render` is the copy made for the view `type_name` alone: it loads
-/// the view's name (for its tracing spans), and one closure calls it. A copy shared by several
-/// views would run a hook of one of them for all.
+/// the view's name (for its tracing spans), and one closure calls it, or copies of one, which hand
+/// it the same render's body (`TypingIndicator`'s two on macOS Canary 2.0.102275). A copy shared by
+/// several views would run a hook of one of them for all.
 fn made_for(ix: &Index<'_>, render: usize, type_name: &[u8]) -> bool {
     let named = |name: &[u8]| {
         ix.text(name).into_iter().any(|hit| {
@@ -651,8 +658,32 @@ fn made_for(ix: &Index<'_>, render: usize, type_name: &[u8]) -> bool {
                 .any(|func| func.start == render)
         })
     };
-    ix.call_sites(render).len() == 1
+    takes_one_body(ix, &ix.call_sites(render))
         && (named(type_name) || moved_names(ix, type_name).iter().any(|name| named(name)))
+}
+
+/// Whether the calls at `sites` are one, or all pass the same function as the fourth argument: the
+/// render's body the generic code runs.
+fn takes_one_body(ix: &Index<'_>, sites: &[usize]) -> bool {
+    let body = |site: usize| {
+        let fourth = ix.isa.arg(3)?;
+        let steps = ix.function(site)?.steps();
+        let before = steps.iter().take_while(|step| step.at < site);
+        let set = before
+            .filter(|step| step.writes & 1 << fourth != 0)
+            .last()?;
+        match set.op {
+            Op::Addr { target, .. } => Some(target),
+            _ => None,
+        }
+    };
+    match sites {
+        [] => false,
+        [_] => true,
+        [first, rest @ ..] => {
+            body(*first).is_some_and(|known| rest.iter().all(|&site| body(site) == Some(known)))
+        }
+    }
 }
 
 /// The views whose find on arm64 was read in the client's code (macOS Stable 2.0.102170 and
@@ -663,8 +694,8 @@ fn made_for(ix: &Index<'_>, render: usize, type_name: &[u8]) -> bool {
 /// two). `DiscordApp` stays out: there the search gives a helper of 0xa0 bytes the wrapper calls
 /// first, and the root view is found by what it draws ([`super::app`]). Where a closure calls
 /// code generic over the view in place of its render (on that Canary `GuildHeaderView`,
-/// `ChannelRowView` and `TypingIndicator`), [`takes_more_than_a_render`] turns it away. A name goes in here
-/// once its function was read.
+/// `ChannelRowView` and `TypingIndicator`), [`takes_more_than_a_render`] turns it away unless the
+/// view is one of [`ARM64_GENERIC`]. A name goes in here once its function was read.
 const ARM64_READ: &[&str] = &[
     "discord_desktop::ui::user_panel_view::PanelView",
     "discord_desktop::ui::sidebar::banner::GuildHeaderView",
@@ -1046,20 +1077,25 @@ mod tests {
     }
 
     #[test]
-    fn generic_code_is_a_views_own_by_its_name_and_its_one_caller() {
+    fn generic_code_is_a_views_own_by_its_name_and_the_one_body_it_runs() {
         const RENDER: usize = 0x20;
         const NAME: usize = 0x800;
         let view = ARM64_GENERIC[0].as_bytes();
-        let own = |second_call: u32, asked: &[u8]| {
-            let mut words = vec![
-                0x9400_0008, // bl render
-                0xD65F_03C0, // ret
-                0xD503_201F,
-                0xD503_201F,
+        // `x3` set to a function, `bl render` and `ret`, twice.
+        let calls = |second_set: u32, second_call: u32| {
+            [
+                0x9000_0003, // adrp x3, the page
+                0x9100_0063, // add x3, x3, #0
+                0x9400_0006,
+                0xD65F_03C0,
+                0x9000_0003,
+                second_set,
                 second_call,
                 0xD65F_03C0,
-            ];
-            words.resize(RENDER / 4, 0xD503_201F);
+            ]
+        };
+        let own = |calls: [u32; RENDER / 4], asked: &[u8]| {
+            let mut words = calls.to_vec();
             words.extend([
                 0x9000_0000, // adrp x0, the page
                 0x9120_0000, // add x0, x0, the name in it
@@ -1082,13 +1118,21 @@ mod tests {
             });
             made_for(&Index::new(&img, Isa::Aarch64), BASE + RENDER, asked)
         };
-        assert!(own(0xD503_201F, view));
-        // Another view's name, and a second caller.
-        assert!(!own(
-            0xD503_201F,
-            b"discord_desktop_chat::chat::typing::TypingIndicator"
-        ));
-        assert!(!own(0x9400_0004, view));
+        const NOP: u32 = 0xD503_201F;
+        const CALL: u32 = 0x9400_0002;
+        const SAME: u32 = 0x9100_0063;
+        assert!(own(calls(SAME, NOP), view));
+        // A copy of the closure hands over the same body.
+        assert!(own(calls(SAME, CALL), view));
+        // Another body (`add x3, x3, #0x10`), and one not known (`mov x3, x19`).
+        assert!(!own(calls(0x9100_4063, CALL), view));
+        assert!(!own(calls(0xAA13_03E3, CALL), view));
+        // No caller, and another view's name.
+        let mut none = calls(SAME, NOP);
+        none[2] = NOP;
+        assert!(!own(none, view));
+        let other = b"discord_desktop_chat::chat::typing::TypingIndicator";
+        assert!(!own(calls(SAME, NOP), other));
         for generic in ARM64_GENERIC {
             assert!(ARM64_READ.contains(generic), "{generic}");
         }

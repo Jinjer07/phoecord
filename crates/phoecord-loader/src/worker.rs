@@ -858,7 +858,7 @@ fn mac_message_rows(
 }
 
 /// macOS: [`typing_surface`], held back until it has run on a Mac, where the typing view's render is
-/// found (Stable 2.0.102170; Canary 2.0.102275 has none that `phoecord sigs` finds).
+/// found (Stable 2.0.102170; on Canary 2.0.102275 the code generic over the view that calls it).
 #[cfg(target_os = "macos")]
 fn mac_typing_surface(
     hooks: &mut crate::hooks::view_wrap::ViewHooks,
