@@ -281,3 +281,7 @@ table profile_popout_open
 table profile_popout_workspace_type
 mosaic
 plugin mosaic
+profile roles
+plugin friends_page
+plugin friends_tabs
+table profile_roles_render
