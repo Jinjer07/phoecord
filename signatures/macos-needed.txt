@@ -285,3 +285,13 @@ profile roles
 plugin friends_page
 plugin friends_tabs
 table profile_roles_render
+view channel_row_render
+view guild_header_render
+view typing_render
+dm name
+voice row flags
+voice menu flag
+voice menu channel
+voice list row
+plugin window_refresh
+attach button
