@@ -30,6 +30,7 @@ pub mod record;
 pub mod rest;
 pub mod rpc_bridge;
 pub mod server;
+pub mod streamer_relay;
 pub mod timers;
 pub mod timing;
 pub mod trust;
@@ -195,6 +196,9 @@ impl Proxy {
         shared.messages = phoecord_plugins::late::saw_frame;
         // MessageClickActions' reply and edit go back to the loader that asked (`message.click`).
         shared.message_commands = message_relay::shared();
+        // Refuses until a loader has the client's switch (macOS, `streamer.sub`); elsewhere the
+        // loader's observer asks the client itself.
+        shared.streamer_mode = streamer_relay::shared();
         let mut sink = ipc::ProxyFontSink::new(
             phoecord_transport::fonts::FontCache::new(phoecord_transport::fonts::cache_root(
                 &paths.data,

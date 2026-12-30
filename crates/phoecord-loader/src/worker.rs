@@ -952,6 +952,14 @@ pub fn prepare_macos_views(
     // After the chat bar, which takes the count into its own row.
     mac_character_counter_surface(&mut hooks, scan, base, log);
     mac_draft_surface(&mut hooks, scan, log);
+    match crate::hooks::skip::not_run_on_mac("streamer_mode") {
+        Some(why) => log.log(&format!("streamer mode: off ({why})")),
+        None => {
+            if streamer_mode_surface(&mut hooks, scan, base, log) {
+                crate::hooks::streamer_mode::feed();
+            }
+        }
+    }
     // The roles section's builder on arm64 reads eight register arguments and six stack words
     // (the window the last, the app before it), so it goes through the wide stubs.
     view_wrap::set_args(crate::found::View::ProfileRoles, 14, 13);
@@ -5769,20 +5777,30 @@ pub fn typing_row_surface(
 /// StreamerModeOnStream's switch (P.73): the client's own `set_streamer_mode`, called at the
 /// next frame after a plugin asks (`hooks::streamer_mode`). Put in whether or not the plugin is
 /// on at start (one atomic load per root render), so switching it on later needs no restart.
+/// Whether it went in.
 pub fn streamer_mode_surface(
     hooks: &mut crate::hooks::view_wrap::ViewHooks,
     scan: &crate::hooks::found::Scan<'_>,
     base: usize,
     log: &Logger,
-) {
+) -> bool {
     let setter = match scan.structural.map(|s| &s.targets.tweaks.streamer_mode) {
         Some(Ok(rva)) => *rva,
-        Some(Err(e)) => return log.log(&format!("streamer mode: off ({e})")),
-        None => return log.log("streamer mode: off (no structural locators on this build)"),
+        Some(Err(e)) => {
+            log.log(&format!("streamer mode: off ({e})"));
+            return false;
+        }
+        None => {
+            log.log("streamer mode: off (no structural locators on this build)");
+            return false;
+        }
     };
     let requests = match scan.frame_requests() {
         Ok(found) => found,
-        Err(e) => return log.log(&format!("streamer mode: off, no frames ({e})")),
+        Err(e) => {
+            log.log(&format!("streamer mode: off, no frames ({e})"));
+            return false;
+        }
     };
     // SAFETY: each address is the unique match of that function's locator in this image.
     unsafe {
@@ -5794,6 +5812,7 @@ pub fn streamer_mode_surface(
         crate::hooks::streamer_mode::install(hooks, base + setter);
     }
     log.log("streamer mode: the client's switch is in");
+    true
 }
 
 /// InstantScreenshare (P.94): the client's own Go Live and the hotkey (`hooks::go_live`). Put in

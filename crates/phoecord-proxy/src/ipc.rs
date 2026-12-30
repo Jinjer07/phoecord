@@ -683,6 +683,9 @@ pub fn serve_connection<R: BufRead, W: Write>(
             Msg::VoiceSub => break serve_voice(&mut writer, GATE_TICK),
             Msg::RolesSub => break serve_roles(&mut writer, GATE_TICK),
             Msg::VoiceColorsSub => break serve_voice_colors(&mut writer, GATE_TICK),
+            Msg::StreamerSub { pid } => {
+                break crate::streamer_relay::shared().serve(&mut writer, pid, GATE_TICK);
+            }
             Msg::SpotifySub => {
                 #[cfg(windows)]
                 crate::media::watch();
@@ -738,6 +741,7 @@ pub fn serve_connection<R: BufRead, W: Write>(
             | Msg::VoicePush { .. }
             | Msg::RolesPush { .. }
             | Msg::VoiceColorsPush { .. }
+            | Msg::StreamerPush { .. }
             | Msg::SpotifyPush { .. }
             | Msg::MicPush { .. }
             | Msg::ReplayPush { .. }

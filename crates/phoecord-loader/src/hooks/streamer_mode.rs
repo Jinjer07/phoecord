@@ -14,6 +14,9 @@
 //! `automatic` is `false`, as for the user's own toggle: the client then forgets that its OBS
 //! check turned streamer mode on, and that check does not turn it off behind the plugin.
 //!
+//! On macOS the plugins run in the proxy only, so the wishes come over the socket ([`feed`],
+//! `streamer.push`); the part stays out until a live test (`skip::not_run_on_mac`).
+//!
 //! **Not run on Phoenix** (2.5.1).
 
 use crate::found::View;
@@ -66,6 +69,39 @@ pub struct SharedSink;
 impl StreamerModeSink for SharedSink {
     fn set(&self, _plugin: &str, on: bool) -> Result<(), String> {
         want(on)
+    }
+}
+
+/// Takes the wishes of the plugin in the proxy for the life of the process: on macOS no plugin runs
+/// in the client. Called once, when the switch is in.
+#[cfg(target_os = "macos")]
+pub fn feed() {
+    let sub = crate::ipc::Msg::StreamerSub {
+        pid: Some(std::process::id()),
+    };
+    super::voice_feed::subscribe("streamer mode", sub, |mut r| {
+        read_pushes(&mut r, &|on| {
+            // Refused only while the switch is not in, and this starts after it.
+            let _ = want(on);
+        })
+    });
+}
+
+/// Gives each `streamer.push` line from `r` to `wish` until the connection ends. Returns why.
+#[cfg(any(target_os = "macos", test))]
+fn read_pushes<R: std::io::BufRead>(r: &mut R, wish: &dyn Fn(bool)) -> String {
+    use crate::ipc::{self, Msg, Read1};
+    loop {
+        match ipc::read_line(r) {
+            Err(e) => return format!("read failed: {e}"),
+            Ok(Err(e)) => return format!("bad line: {e}"),
+            Ok(Ok(Read1::Eof)) => return "closed".into(),
+            Ok(Ok(Read1::Line(line))) => match ipc::decode_line(&line) {
+                Ok(Msg::StreamerPush { on }) => on.into_iter().for_each(wish),
+                Ok(_) => return "not a streamer.push".into(),
+                Err(e) => return format!("bad line: {e}"),
+            },
+        }
     }
 }
 
@@ -123,5 +159,29 @@ mod tests {
         assert_eq!(take(), None);
         want(true).unwrap();
         assert_eq!(take(), Some(true));
+    }
+
+    #[test]
+    fn the_proxys_wishes_are_read_until_the_connection_ends() {
+        use crate::ipc::{self, Msg};
+        let wire = |msgs: &[Msg]| {
+            let lines = msgs.iter().map(|m| ipc::encode_line(m).unwrap());
+            std::io::Cursor::new(lines.collect::<Vec<_>>().concat())
+        };
+        let push = |on| Msg::StreamerPush { on };
+        let got = std::cell::RefCell::new(Vec::new());
+        let read = |msgs: &[Msg]| read_pushes(&mut wire(msgs), &|on| got.borrow_mut().push(on));
+        assert_eq!(
+            read(&[push(Some(true)), push(None), push(Some(false))]),
+            "closed"
+        );
+        assert_eq!(
+            *got.borrow(),
+            [true, false],
+            "a keep-alive asks for nothing"
+        );
+        let sub = Msg::StreamerSub { pid: Some(7) };
+        assert_eq!(read(&[sub, push(Some(true))]), "not a streamer.push");
+        assert_eq!(got.borrow().len(), 2);
     }
 }

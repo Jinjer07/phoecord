@@ -67,6 +67,8 @@
 //! | `voice.sub` | loader → proxy | who is in voice (UserVoiceShow's badges in a macOS member list); the proxy keeps this connection and pushes `voice.push` lines on it |
 //! | `voice.push` | proxy → loader | `reset?`, `open`, `muted`, `deafened` (user ids now in voice, by how they are silenced), `remove` (user ids that left); see [`voice_lines`] |
 //! | `roles.sub` | loader → proxy | the roles' colours (RoleColorEverywhere's role headers in a macOS member list); the proxy keeps this connection and pushes `roles.push` lines on it |
+//! | `streamer.sub` | loader → proxy | `pid?`; the loader has the client's streamer mode switch (StreamerModeOnStream on macOS); the proxy keeps this connection and pushes `streamer.push` lines on it |
+//! | `streamer.push` | proxy → loader | `on?` (switch it on or off; a line without it is a keep-alive) |
 //! | `roles.push` | proxy → loader | `reset?`, `colors` (pairs of role id and `0xRRGGBB`, put), `remove` (role ids that no longer have one); see [`role_lines`] |
 //! | `voice.colors.sub` | loader → proxy | the role colours of who is in voice (RoleColorEverywhere's voice names in a macOS channel list); the proxy keeps this connection and pushes `voice.colors.push` lines on it |
 //! | `voice.colors.push` | proxy → loader | `reset?`, `colors` (pairs of user id and `[server id, 0xRRGGBB]`, put), `remove` (user ids that left voice or have no colour there); see [`voice_color_lines`] |
@@ -659,6 +661,20 @@ pub enum Msg {
         colors: Vec<(u64, u32)>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         remove: Vec<u64>,
+    },
+    /// The loader of process `pid` has the client's streamer mode switch and takes what
+    /// StreamerModeOnStream asks for (macOS, where the plugin runs in the proxy). An older proxy
+    /// drops the connection, and the plugin is refused.
+    #[serde(rename = "streamer.sub")]
+    StreamerSub {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pid: Option<u32>,
+    },
+    /// Switch streamer mode (pushed on `streamer.sub`); without `on` a keep-alive.
+    #[serde(rename = "streamer.push")]
+    StreamerPush {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on: Option<bool>,
     },
     /// Subscribe to the role colours of the people in voice: the loader draws RoleColorEverywhere's
     /// voice names and sees no gateway itself (macOS). An older proxy drops the connection, and the

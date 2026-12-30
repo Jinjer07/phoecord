@@ -10,7 +10,8 @@
 //! streamer's id, as the client's do) and [`Host::set_streamer_mode`] is asked to flip the
 //! switch. On Phoenix the loader does it with the client's own `set_streamer_mode` (located
 //! structurally, `phoecord_sigs::locate::streamer_mode`), at the client's next frame; it runs in
-//! the loader's observer too, so a proxy launch switches it. A host that cannot (the proxy's own
+//! the loader's observer too, so a proxy launch switches it; on macOS the proxy hands the wish to
+//! the loader (`streamer.push`). A host that cannot (the proxy's own
 //! copy, a build whose switch is not located) refuses, and the plugin writes that once per run to
 //! the log. Traffic is never changed. No settings, as in Vencord.
 
