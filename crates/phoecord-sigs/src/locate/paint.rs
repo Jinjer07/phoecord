@@ -18,6 +18,7 @@ use crate::{
     layout,
     locate::{
         arg_offset, kept, memory_operand, passes_on, places, regs_of, seeded_steps, stack_arg,
+        stack_arity_to_return,
     },
     only,
 };
@@ -113,7 +114,12 @@ const ATLAS: &[u8] = b"the atlas built no tile";
 /// corners where the function reads 16 bytes ([`subject`]), and the quad.
 pub fn paints(ix: &Index<'_>) -> Found<Paints> {
     let window = ix.source("src/window.rs");
-    let named = ix.literal(ATLAS).and(&window);
+    let mut named = ix.literal(ATLAS).and(&window);
+    // macOS arm64 2.0.102275 names the message in a cold function of its own, which only
+    // `paint_image` in `window.rs` calls.
+    if named.is_empty() && ix.isa == crate::index::Isa::Aarch64 {
+        named = ix.literal(ATLAS).callers().and(&window);
+    }
     if named.len() < 2 {
         let image = named.one("paint_image")?;
         return paints_from(ix, &window, image);
@@ -205,13 +211,15 @@ fn paints_from<'ix>(ix: &'ix Index<'ix>, window: &Funcs<'ix>, image: Func<'ix>) 
         .collect::<Vec<_>>();
     let (quad, quad_arg, shape, scale) = crate::one("paint_quad", &quads)?;
     for func in [&glyph, &image, &quad] {
-        passes_on(ix, func)?;
+        hands_on(ix, func)?;
     }
     let subject = [
         subject(ix, &glyph.steps(), "paint_glyph's color")?,
         subject(ix, &image.steps(), "paint_image's corners").or_else(|why| {
             if single {
-                handed_whole(ix, &image).map_err(|whole| format!("{why}; {whole}"))
+                unsized_one(ix, &image.steps())
+                    .or_else(|_| handed_whole(ix, &image))
+                    .map_err(|whole| format!("{why}; {whole}"))
             } else {
                 Err(why)
             }
@@ -229,6 +237,21 @@ fn paints_from<'ix>(ix: &'ix Index<'ix>, window: &Funcs<'ix>, image: Func<'ix>) 
         scale,
         clips: only(clips(ix, &quad), "window content masks").ok(),
     })
+}
+
+/// [`passes_on`], on arm64 up to the last return: what stands behind it is the cleanup after a
+/// panic, which finds the frame still there and reads its own slots ([`stack_arity_to_return`]).
+fn hands_on(ix: &Index<'_>, func: &Func<'_>) -> Found<()> {
+    const PASSED: usize = 8;
+    if ix.isa != crate::index::Isa::Aarch64 {
+        return passes_on(ix, func);
+    }
+    match stack_arity_to_return(ix, func) {
+        Some(arity) if arity > PASSED => Err(format!(
+            "{func:?} takes {arity} arguments, more than a hook passes on"
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// The window's content masks. Check that the neighboring length and pointer
@@ -306,6 +329,65 @@ fn subject(ix: &Index<'_>, steps: &[Step], what: &str) -> Found<usize> {
     subject_of(ix, steps, 8, what)
 }
 
+/// Of the arguments [`subject`] finds in an arm64 `paint_image`, the one that is not its bounds:
+/// macOS 2.0.102170 reads both the bounds and the corners 16 bytes each, but tests the bounds'
+/// width and height against zero first, a float at 8 and one at 12 each compared with 0.
+fn unsized_one(ix: &Index<'_>, steps: &[Step]) -> Found<usize> {
+    if ix.isa != crate::index::Isa::Aarch64 {
+        return Err("sizes are told on arm64 only".to_owned());
+    }
+    let found = (1..8)
+        .filter(|&index| reads(ix, steps, index) == (u16::MAX, false))
+        .filter(|&index| ix.isa.arg(index).is_some_and(|arg| !sized(ix, steps, arg)))
+        .collect::<Vec<_>>();
+    crate::one("an argument whose size is not tested", &found)
+}
+
+/// Whether `steps` compare with zero the floats at 8 and at 12 of what `arg` points to.
+fn sized(ix: &Index<'_>, steps: &[Step], arg: Reg) -> bool {
+    let mut loaded = HashMap::new();
+    let mut compared = [false; 2];
+    flow::follow(ix.isa, steps, arg, |step, holds| match float(ix, step) {
+        Some(Float::Load(load)) => {
+            for &reg in &load.regs {
+                loaded.remove(&reg);
+            }
+            if holds(load.base)
+                && load.size == 4
+                && let [reg] = load.regs[..]
+            {
+                loaded.insert(reg, load.offset);
+            }
+        }
+        Some(Float::Cmp(Operand::Reg(reg), Operand::Zero)) => match loaded.get(&reg).copied() {
+            Some(8) => compared[0] = true,
+            Some(12) => compared[1] = true,
+            _ => {}
+        },
+        Some(other) => {
+            if let Some(dst) = written(&other) {
+                loaded.remove(&dst);
+            }
+        }
+        None => {}
+    });
+    compared == [true; 2]
+}
+
+/// The float register `op` writes, if any.
+const fn written(op: &Float) -> Option<Reg> {
+    match *op {
+        Float::Copy { dst, .. }
+        | Float::Zero(dst)
+        | Float::Add { dst, .. }
+        | Float::Mul { dst, .. }
+        | Float::MulLanes { dst, .. }
+        | Float::Shuffle { dst, .. }
+        | Float::Write(dst) => Some(dst),
+        Float::Load(_) | Float::Spill { .. } | Float::Cmp(..) => None,
+    }
+}
+
 /// The argument of `paint_svg` that points to its color, or why no hook can
 /// change it. A `paint_svg` of up to eight arguments is passed on whole by
 /// any hook. One of more is hooked on Win64 only, where the hook changes the
@@ -315,7 +397,7 @@ fn svg_color(ix: &Index<'_>, svg: &Func<'_>) -> Found<usize> {
     const READ: usize = 8;
     const WHAT: &str = "paint_svg's color";
     let steps = svg.steps();
-    let Err(why) = passes_on(ix, svg) else {
+    let Err(why) = hands_on(ix, svg) else {
         return subject(ix, &steps, WHAT);
     };
     if !matches!(ix.isa, crate::index::Isa::X86_64 { win64: true }) {
@@ -798,12 +880,26 @@ fn single_insert<'ix>(ix: &'ix Index<'ix>, image: &Func<'ix>) -> Found<(Funcs<'i
     }
 }
 
-/// The kind of primitive `func` hands each call of `inserts`: the last
-/// small constant it stores before the call, the `Primitive`'s tag.
-fn kinds(func: &Func<'_>, inserts: &Funcs<'_>) -> Vec<Option<u64>> {
+/// The kinds of primitive `func` hands each call of `inserts`: the last small constant it stores
+/// before the call, the `Primitive`'s tag. Empty where it is not told. arm64 stores no
+/// immediate: the tag is put in a register first, on each path that reaches the store
+/// ([`tags_into`]), and `paint_glyph` on macOS 2.0.102170 picks one of two that way.
+fn kinds(ix: &Index<'_>, func: &Func<'_>, inserts: &Funcs<'_>) -> Vec<Vec<u64>> {
     const BEFORE: usize = 12;
     const TAGS: u64 = 16;
     let steps = func.steps();
+    let arm64 = ix.isa == crate::index::Isa::Aarch64;
+    let stored = |at: usize| match steps[at].op {
+        Op::Store {
+            value: crate::index::Value::Imm(tag),
+            ..
+        } => Some(vec![tag]),
+        Op::Store {
+            value: crate::index::Value::Reg(reg),
+            ..
+        } if arm64 => tags_into(&steps, at, reg),
+        _ => None,
+    };
     steps
         .iter()
         .enumerate()
@@ -811,18 +907,41 @@ fn kinds(func: &Func<'_>, inserts: &Funcs<'_>) -> Vec<Option<u64>> {
             matches!(step.op, Op::Call(callee) if inserts.iter().any(|insert| insert.start == callee))
         })
         .map(|(at, _)| {
-            steps[at.saturating_sub(BEFORE)..at]
-                .iter()
+            (at.saturating_sub(BEFORE)..at)
                 .rev()
-                .find_map(|step| match step.op {
-                    Op::Store {
-                        value: crate::index::Value::Imm(tag),
-                        ..
-                    } if tag < TAGS => Some(tag),
-                    _ => None,
-                })
+                .find_map(|i| stored(i).filter(|tags| tags.iter().all(|&tag| tag < TAGS)))
+                .unwrap_or_default()
         })
         .collect()
+}
+
+/// The constants `reg` holds when `steps[at]` runs: the last write of it before, on the way in
+/// and on each jump to it, must set it to one. `None` where one does not.
+fn tags_into(steps: &[Step], at: usize, reg: Reg) -> Option<Vec<u64>> {
+    const BACK: usize = 24;
+    let set_before = |end: usize| {
+        steps[end.saturating_sub(BACK)..end]
+            .iter()
+            .rev()
+            .find(|step| step.writes & (1 << reg) != 0)
+            .and_then(|step| match step.op {
+                Op::Imm { reg: to, value } if to == reg => Some(value),
+                _ => None,
+            })
+    };
+    let target = steps[at].at;
+    let mut tags = vec![set_before(at)?];
+    for (from, step) in steps.iter().enumerate() {
+        match step.op {
+            Op::Jump(to) if to == target => tags.push(set_before(from)?),
+            // A conditional branch to it: the value on that way is the one before it too.
+            Op::Branch(to) if to == target => tags.push(set_before(from)?),
+            _ => {}
+        }
+    }
+    tags.sort_unstable();
+    tags.dedup();
+    Some(tags)
 }
 
 /// The register argument of `func` some callee reads exactly the 16 bytes
@@ -914,8 +1033,9 @@ fn takes_origin(ix: &Index<'_>, func: &Func<'_>, head: usize) -> bool {
 }
 
 /// `paint_svg` where one insert takes every primitive: the caller of it
-/// other than `skip`, `paint_glyph` and `paint_image`, that inserts only the
-/// kind of primitive `paint_glyph` does, a monochrome sprite ([`kinds`]), and
+/// other than `skip`, `paint_glyph` and `paint_image`, that inserts only
+/// kinds of primitive `paint_glyph` does, a monochrome sprite ([`kinds`];
+/// on macOS `paint_glyph` may insert a polychrome one instead), and
 /// takes its color, the 16 bytes of an `Hsla`, through one argument
 /// ([`subject`]) and reads more through another.
 fn svg_of_single<'ix>(
@@ -925,16 +1045,22 @@ fn svg_of_single<'ix>(
     skip: [&Func<'_>; 2],
 ) -> Vec<Func<'ix>> {
     let [glyph, _] = skip;
-    let [Some(sprite)] = kinds(glyph, inserts)[..] else {
+    let [ref sprites] = kinds(ix, glyph, inserts)[..] else {
         return Vec::new();
     };
+    if sprites.is_empty() {
+        return Vec::new();
+    }
     painters
         .iter()
         .copied()
         .filter(|func| skip.iter().all(|skip| skip.start != func.start))
         .filter(|func| {
-            let kinds = kinds(func, inserts);
-            !kinds.is_empty() && kinds.iter().all(|&kind| kind == Some(sprite))
+            let kinds = kinds(ix, func, inserts);
+            !kinds.is_empty()
+                && kinds
+                    .iter()
+                    .all(|kind| !kind.is_empty() && kind.iter().all(|tag| sprites.contains(tag)))
         })
         .filter(|func| {
             let steps = func.steps();
@@ -1143,6 +1269,12 @@ fn arm64_float(word: u32) -> Option<Float> {
         }
     } else if word & 0xBFE0_FC00 == 0x0EA0_1C00 && a == b || word & 0xFFFF_FC00 == 0x1E20_4000 {
         Float::Copy { dst, src: reg(5) }
+    } else if word & 0xFFE7_9C00 == 0x6E04_0400 {
+        // `mov vD.s[i], vN.s[j]` (INS, element): one float lane from another register.
+        let (lane, from) = (((word >> 19) & 3) as u8, ((word >> 13) & 3) as u8);
+        let mut picks = [(dst, 0), (dst, 1), (dst, 2), (dst, 3)];
+        picks[usize::from(lane)] = (reg(5), from);
+        Float::Shuffle { dst, picks }
     } else if writes_float(word) {
         Float::Write(dst)
     } else {
@@ -1301,7 +1433,10 @@ const fn writes_float(word: u32) -> bool {
 mod tests {
     use std::borrow::Cow;
 
-    use super::{arm64_vec_load, subject, svg_color};
+    use super::{
+        Float, arm64_float, arm64_vec_load, hands_on, subject, svg_color, tags_into, takes_origin,
+        unsized_one,
+    };
     use crate::{
         Found,
         image::{Format, Pdata, Segment},
@@ -1381,5 +1516,84 @@ mod tests {
         );
         // ldr q0, [x1]; ldr q1, [x2]; ret
         assert!(subject(&[0x3DC0_0020, 0x3DC0_0041, 0xD65F_03C0]).is_err());
+    }
+
+    const RET: u32 = 0xD65F_03C0;
+
+    #[test]
+    fn an_arm64_lane_insert_reads_its_source() {
+        // mov.s v0[1], v1[0]
+        assert_eq!(
+            arm64_float(0x6E0C_0420),
+            Some(Float::Shuffle {
+                dst: 0,
+                picks: [(0, 0), (1, 0), (0, 2), (0, 3)]
+            })
+        );
+        // mov.d v0[1], v1[0]: two lanes at once, only a write
+        assert_eq!(arm64_float(0x6E18_0420), Some(Float::Write(0)));
+    }
+
+    #[test]
+    fn an_origin_put_into_lanes_is_taken() {
+        let origin =
+            |words: &[u32]| arm64(words, |ix| takes_origin(ix, &ix.func(BASE).unwrap(), 24));
+        // fmul s0, s0, s2; mov.s v0[1], v1[0]; ret
+        assert!(origin(&[0x1E22_0800, 0x6E0C_0420, RET]));
+        // fmul s0, s0, s2; fmov.2s v1, #4.0; mov.s v0[1], v1[0]; ret: s1 written first
+        assert!(!origin(&[0x1E22_0800, 0x0F00_F601, 0x6E0C_0420, RET]));
+    }
+
+    #[test]
+    fn a_tag_put_in_a_register_on_two_paths_is_both() {
+        let tags = |words: &[u32]| {
+            arm64(words, |ix| {
+                let steps = ix.func(BASE).unwrap().steps();
+                tags_into(&steps, 4, 8)
+            })
+        };
+        let mut code = [
+            0x3600_0060, // tbz w0, #0, +3
+            0x5280_00E8, // mov w8, #7
+            0x1400_0002, // b +2
+            0x5280_00C8, // mov w8, #6
+            0xF900_33E8, // str x8, [sp, #0x60]
+            RET,
+        ];
+        assert_eq!(tags(&code), Some(vec![6, 7]));
+        // ldr x8, [x1]: one way the tag is not told
+        code[1] = 0xF940_0028;
+        assert_eq!(tags(&code), None);
+    }
+
+    #[test]
+    fn the_corners_are_the_argument_whose_size_is_not_tested() {
+        let corners =
+            |words: &[u32]| arm64(words, |ix| unsized_one(ix, &ix.func(BASE).unwrap().steps()));
+        let code = [
+            0xBD40_0840, // ldr s0, [x2, #8]
+            0x1E20_2008, // fcmp s0, #0.0
+            0xBD40_0C41, // ldr s1, [x2, #0xc]
+            0x1E20_2028, // fcmp s1, #0.0
+            0x3DC0_0042, // ldr q2, [x2]
+            0x3DC0_0063, // ldr q3, [x3]
+            RET,
+        ];
+        assert_eq!(corners(&code), Ok(3));
+        // Only the width tested: either could be the bounds.
+        let mut height = code;
+        height[3] = 0xD503_201F; // nop
+        assert!(corners(&height).is_err());
+    }
+
+    #[test]
+    fn arm64_cleanup_past_the_return_is_no_argument() {
+        let hand = |words: &[u32]| arm64(words, |ix| hands_on(ix, &ix.func(BASE).unwrap()));
+        // sub sp, sp, #0x40; add sp, sp, #0x40; ret; ldr x8, [sp, #0x30]; udf #0
+        let cleanup = [0xD101_03FF, 0x9101_03FF, RET, 0xF940_1BE8, 0];
+        assert_eq!(hand(&cleanup), Ok(()));
+        // sub sp, sp, #0x40; ldr x8, [sp, #0x70]; add sp, sp, #0x40; ret: the caller's
+        let stacked = [0xD101_03FF, 0xF940_3BE8, 0x9101_03FF, RET];
+        assert!(hand(&stacked).is_err());
     }
 }
