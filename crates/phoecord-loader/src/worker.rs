@@ -748,7 +748,6 @@ pub fn prepare_linux_views(
     #[cfg(windows)]
     voice_ping_surface(&mut hooks, scan, base, log);
     account_profile_surface(&mut hooks, scan, base, log);
-    #[cfg(target_arch = "x86_64")]
     shown_account_surface(&mut hooks, log);
     gif_provider_surface(&mut hooks, scan, base, log);
     spotify_player_surface(&mut hooks, scan, base, log);
@@ -996,6 +995,7 @@ pub fn prepare_macos_views(
     // the page's host, which asks the proxy for the plugins and writes `config.toml` for it.
     account_surface(&mut hooks, scan, structural_settings_page(), base, log);
     account_profile_surface(&mut hooks, scan, base, log);
+    shown_account_surface(&mut hooks, log);
     call_timer_surface(&mut hooks, scan, base, log);
     #[cfg(windows)]
     voice_ping_surface(&mut hooks, scan, base, log);
@@ -6209,12 +6209,33 @@ fn ask_for_accounts() {
     }
 }
 
+/// The accounts signed in, for a hook that asks at every render: the proxy's last answer, asked
+/// again from a thread of its own once it is 5 s old. Empty until the first one.
+#[cfg(target_os = "macos")]
+fn accounts_of_the_proxy() -> std::io::Result<impl Fn() -> Vec<u64> + Send + Sync + 'static> {
+    let fetch = |()| {
+        let name = pipe::current_pipe_name().ok()?;
+        match pipe::request(&name, &Msg::AccountGet { id: 1 }).ok()? {
+            Msg::AccountValue { accounts, .. } => Some(Some(
+                accounts.iter().map(|(id, _)| *id).collect::<Vec<u64>>(),
+            )),
+            _ => None,
+        }
+    };
+    let (stale, retry) = (Duration::from_secs(5), Duration::from_secs(2));
+    let asked = crate::hooks::ask::spawn("phoecord-accounts", stale, retry, fetch)?;
+    Ok(move || asked.get((), std::time::Instant::now()).unwrap_or_default())
+}
+
 /// The account on screen ([`crate::hooks::shown_account`]): for ActiveAccountNotifications, and for
 /// what the user does in a window or with a button that names no channel. With one account signed
-/// in it tells nothing.
-#[cfg(target_arch = "x86_64")]
+/// in it tells nothing. On macOS out until a live test (`skip::not_run_on_mac`).
 pub fn shown_account_surface(hooks: &mut crate::hooks::view_wrap::ViewHooks, log: &Logger) {
     use crate::hooks::shown_account::{ShownAccount, proxy_teller};
+    #[cfg(target_os = "macos")]
+    if let Some(why) = crate::hooks::skip::not_run_on_mac("shown_account") {
+        return log.log(&format!("shown account: off ({why})"));
+    }
     let to_proxy = in_process().is_none().then(proxy_teller);
     let tell = move |account| {
         Logger::from_env().log("shown account: another account is on screen");
@@ -6224,7 +6245,13 @@ pub fn shown_account_surface(hooks: &mut crate::hooks::view_wrap::ViewHooks, log
             tell(account);
         }
     };
+    #[cfg(not(target_os = "macos"))]
     let known = || crate::ui::accounts::ids();
+    #[cfg(target_os = "macos")]
+    let known = match accounts_of_the_proxy() {
+        Ok(known) => known,
+        Err(e) => return log.log(&format!("shown account: off (no thread: {e})")),
+    };
     let note = |line: &str| Logger::from_env().log(line);
     let hook = ShownAccount::new(crate::hooks::ProcessMemory, known, tell, note);
     let hook = std::sync::Arc::new(hook);
