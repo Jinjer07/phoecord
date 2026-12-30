@@ -13,7 +13,8 @@
 //!
 //! This is the voice connection's payload, written by the client itself, so it is rewritten in
 //! the client (the proxy only sees the gateway, not the voice server). Windows x64 and Linux
-//! x86-64; not on macOS yet. `[plugins.stream_codec_selector]`, off by default; read when the
+//! x86-64; on macOS arm64, where the function returns through `x8`, behind the stubs of
+//! `macos::call` and out until a live test (`skip::not_run_on_mac`). `[plugins.stream_codec_selector]`, off by default; read when the
 //! client starts, so a change needs a client restart. Settings: `videoCodec` (`auto`, `AV1`,
 //! `H265`, `H264`, `VP9`, `VP8`), `fallbackVideoCodec` (`none` or one of those), `audioCodec`
 //! (`auto`, `opus`, `G722`) and `forceCodec` (default on).
@@ -223,10 +224,16 @@ impl Preferences {
     }
 }
 
-#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+#[cfg(any(
+    all(any(windows, target_os = "linux"), target_arch = "x86_64"),
+    all(native_hooks, target_os = "macos")
+))]
 pub use install::prepare;
 
-#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+#[cfg(any(
+    all(any(windows, target_os = "linux"), target_arch = "x86_64"),
+    all(native_hooks, target_os = "macos")
+))]
 mod install {
     use super::{Codec, Preferences};
     use crate::hook::{HookError, HookSet};
@@ -272,16 +279,17 @@ mod install {
         at: CodecList,
         preferences: Preferences,
     ) -> Result<(), HookError> {
+        let detour = serialize as SerializeFn as *const () as usize;
+        #[cfg(target_os = "macos")]
+        let detour = crate::macos::call::sret_entry(detour).map_err(HookError::from)?;
         // SAFETY: forwarded from the caller; `serialize` takes the serializer's two arguments in
-        // the platform's order and returns its output slot.
-        let hook = unsafe {
-            set.add(
-                at.serialize as *const (),
-                serialize as SerializeFn as *const (),
-            )
-        }?;
+        // the platform's order, behind the stub on macOS, and returns its output slot.
+        let hook = unsafe { set.add(at.serialize as *const (), detour as *const ()) }?;
+        let original = hook.original() as usize;
+        #[cfg(target_os = "macos")]
+        let original = crate::macos::call::sret_thunk(original).map_err(HookError::from)?;
         let _ = STATE.set(State {
-            original: hook.original() as usize,
+            original,
             at,
             preferences,
         });

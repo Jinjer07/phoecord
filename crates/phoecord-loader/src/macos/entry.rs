@@ -653,6 +653,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let viewer = prepare_avatar_viewer(log, &mut set, base);
     let reply_ping = prepare_reply_ping(log, &mut set, base);
     let emojis = prepare_no_server_emojis(log, &mut set, base);
+    let codecs = prepare_stream_codecs(log, &mut set, base);
     let gif_paste = prepare_gif_paste(log, &mut set, base);
     let column = prepare_no_mosaic(log, &mut set, base);
     let headers = prepare_role_headers(log, &mut set, scan, base);
@@ -682,6 +683,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && !reply_ping
         && emojis.is_none()
         && gif_paste.is_none()
+        && codecs.is_none()
         && column.is_none()
         && headers.is_none()
         && voices.is_none()
@@ -757,7 +759,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                 crate::hooks::role_feed::start_voices();
             }
             for on in [
-                quotes, split, search, viewer, emojis, gif_paste, column, headers, voices,
+                quotes, split, search, viewer, emojis, gif_paste, codecs, column, headers, voices,
                 edit_last, trust, jump, format, organized,
             ]
             .into_iter()
@@ -1579,6 +1581,56 @@ fn prepare_no_server_emojis(
         Err(e) => {
             let _ = set.roll_back(before);
             off(&e)
+        }
+    }
+}
+
+/// StreamCodecSelector, if the user switched it on and its choices change something (#1657): the
+/// codec list a voice connection advertises. What to log once the detour is installed. Out until a
+/// live test (`skip::not_run_on_mac`).
+fn prepare_stream_codecs(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{codecs, skip};
+    use phoecord_sigs::locate::codecs::CodecList;
+    use phoecord_transport::config::{Config, Paths};
+    const PART: &str = "stream_codecs";
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    let table = config.plugins.get(codecs::ID);
+    let preferences =
+        codecs::Preferences::from_table(table.filter(|_| config.is_enabled(codecs::ID)))?;
+    if skip::skipped("patches") || skip::skipped(PART) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("stream codecs: off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac(PART) {
+        return off(&why);
+    }
+    let found = match crate::structural::layouts().map(|l| &l.codec_list) {
+        Some(Ok(found)) => *found,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural layouts"),
+    };
+    let at = CodecList {
+        serialize: base + found.serialize,
+        ..found
+    };
+    let before = set.len();
+    // SAFETY: the serializer is the unique match of its structural locator in the image at `base`,
+    // with the codec layout read from the client's own serializer.
+    match unsafe { codecs::prepare(set, at, preferences) } {
+        Ok(()) => Some(format!(
+            "stream codecs: the codec list hooked (rva {:#x}, codec size {:#x})",
+            found.serialize, found.size
+        )),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e.to_string())
         }
     }
 }
