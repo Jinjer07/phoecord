@@ -1,6 +1,6 @@
 //! Key presses and the pasteboard inside the client on macOS (#1657), for the hooks that finish a
-//! click with keys: GifPaste (Cmd+V into the message box) and BetterUploadButton (the "+" menu's
-//! first item).
+//! click with keys: GifPaste (Cmd+V into the message box), BetterUploadButton (the "+" menu's first
+//! item) and NoMaskedUrlPaste (Backspace before Cmd+V).
 //!
 //! The presses are `NSEvent`s posted to the client's own queue, so they reach its key window as
 //! typed ones do and need no accessibility permission, which `CGEventPost` would. In a process
@@ -34,6 +34,19 @@ pub static PASTE: [Key; 1] = [Key {
     text: c"v",
     flags: COMMAND,
 }];
+/// Backspace (`NSDeleteCharacter`), then Cmd+V.
+pub static CLEAR_PASTE: [Key; 2] = [
+    Key {
+        code: 51,
+        text: c"\u{7f}",
+        flags: 0,
+    },
+    Key {
+        code: 9,
+        text: c"v",
+        flags: COMMAND,
+    },
+];
 /// Down (`NSDownArrowFunctionKey`), then Return.
 pub static DOWN_RETURN: [Key; 2] = [
     Key {
@@ -128,6 +141,28 @@ extern "C" fn press(context: *mut c_void) {
     }
 }
 
+/// The general pasteboard's text, of `max` UTF-16 units at most; `None` when it holds none or a
+/// longer one, or in a process without AppKit.
+pub fn text(max: usize) -> Option<String> {
+    let _pool = Pool::new();
+    let class = class(c"NSPasteboard")?;
+    // SAFETY: each method with its own signature, `nil` checked; the string and its UTF-8 bytes
+    // live until the pool is drained, after the copy.
+    unsafe {
+        let board = send!(class, c"generalPasteboard"; Id);
+        let kind = string(c"public.utf8-plain-text")?;
+        let text = send!(board, c"stringForType:", kind => Id; Id);
+        if text.is_null() || send!(text, c"length"; usize) > max {
+            return None;
+        }
+        let bytes = send!(text, c"UTF8String"; *const std::ffi::c_char);
+        if bytes.is_null() {
+            return None;
+        }
+        Some(CStr::from_ptr(bytes).to_string_lossy().into_owned())
+    }
+}
+
 /// Puts `text` on the general pasteboard; `false` when it did not take it, or in a process without
 /// AppKit.
 pub fn copy(text: &CStr) -> bool {
@@ -164,6 +199,7 @@ mod tests {
             (PASTE[0], true, "v"),
             (DOWN_RETURN[0], true, "\u{f701}"),
             (DOWN_RETURN[1], false, "\r"),
+            (CLEAR_PASTE[0], true, "\u{7f}"),
         ] {
             // SAFETY: under the pool; each getter with its own signature.
             unsafe {

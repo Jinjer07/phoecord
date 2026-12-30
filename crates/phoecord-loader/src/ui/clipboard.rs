@@ -211,7 +211,11 @@ pub fn read_text(max: usize) -> Option<String> {
     {
         windows::read(max)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        crate::macos::keys::text(max)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = max;
         None

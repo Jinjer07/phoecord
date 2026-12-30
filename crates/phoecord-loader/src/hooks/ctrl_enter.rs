@@ -368,12 +368,12 @@ pub use install::prepare;
     all(target_os = "macos", target_arch = "aarch64")
 ))]
 mod install {
-    #[cfg(windows)]
-    use super::read_key;
-    use super::{FocusId, boxes, enter_swap, observed_editor};
+    use super::{FocusId, boxes, enter_swap, observed_editor, read_key};
     use crate::hook::{HookError, HookSet};
     #[cfg(windows)]
     use crate::hooks::line_select;
+    #[cfg(target_os = "macos")]
+    use crate::hooks::no_masked_url_paste::Unmask;
     use phoecord_sigs::locate::ctrl_enter::CtrlEnter;
     use phoecord_sigs::locate::gpui::KeyDown;
     use phoecord_sigs::locate::gpui::composer_input::ObserverArgs;
@@ -385,11 +385,9 @@ mod install {
     /// handled it.
     type Dispatch = unsafe fn(*mut c_void, *mut u8, *mut c_void) -> (bool, bool);
     /// The key-down's destructor, for a key that is not passed on.
-    #[cfg(windows)]
     type DropEvent = unsafe extern "C" fn(*mut u8);
     /// What the dispatcher answers for a key that was used: GPUI's `DispatchEventResult` with
     /// `propagate` off and `default_prevented` on, so the window does no more with it.
-    #[cfg(windows)]
     const USED: (bool, bool) = (false, true);
     type Observer = unsafe extern "C" fn(*const u8, *const u8, *mut c_void, *mut c_void);
     /// The message box's render: its result slot, pane, channel, one more, Window, Context.
@@ -407,6 +405,9 @@ mod install {
         /// PreviewMessage's Ctrl+Shift+Enter is on, with the key-down's destructor. Windows only.
         #[cfg(windows)]
         preview: Option<DropEvent>,
+        /// NoMaskedUrlPaste's part on macOS, when it is on, with the key-down's destructor.
+        #[cfg(target_os = "macos")]
+        unmask: Option<(Unmask, DropEvent)>,
         dispatch: Dispatch,
         observer: Observer,
         render: Render,
@@ -453,6 +454,14 @@ mod install {
         #[cfg(windows)]
         if let Some(drop_event) = state.preview
             && preview(state, window, event)
+        {
+            // SAFETY: the dispatcher owns `event` and would have dropped it; it is not passed on.
+            unsafe { drop_event(event) };
+            return USED;
+        }
+        #[cfg(target_os = "macos")]
+        if let Some((unmask, drop_event)) = &state.unmask
+            && unmask_on_mac(unmask, state, window, event, app)
         {
             // SAFETY: the dispatcher owns `event` and would have dropped it; it is not passed on.
             unsafe { drop_event(event) };
@@ -660,6 +669,40 @@ mod install {
         }));
     }
 
+    /// NoMaskedUrlPaste's part of a key-down on macOS: whether the paste key in a focused message
+    /// box was taken, with Backspace and the paste key on their way instead.
+    #[cfg(target_os = "macos")]
+    fn unmask_on_mac(
+        unmask: &Unmask,
+        state: &State,
+        window: *mut c_void,
+        event: *mut u8,
+        app: *mut c_void,
+    ) -> bool {
+        use crate::hooks::no_masked_url_paste::is_mac_paste_key;
+        use crate::macos::keys;
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // SAFETY: the dispatcher's live key-down, laid out as the locator verified.
+            let key = unsafe { read_key(event, &state.found.key_down) };
+            if !key.is_some_and(|key| is_mac_paste_key(&key)) {
+                return false;
+            }
+            let entity = focused(window, state.found.focused)
+                .filter(|id| id[0] != 0)
+                .and_then(|id| boxes().message_box(id));
+            entity.is_some_and(|entity| {
+                unmask.takes(
+                    &crate::macos::memory::ProcessMemory,
+                    app as usize,
+                    entity,
+                    crate::ui::clipboard::read_text,
+                    || keys::press_later(&keys::CLEAR_PASTE, std::time::Duration::ZERO),
+                )
+            })
+        }))
+        .unwrap_or(false)
+    }
+
     /// The window's focused `FocusId` (`[0, _]` for none).
     fn focused(window: *const c_void, focused: usize) -> Option<FocusId> {
         if window.is_null() {
@@ -781,7 +824,7 @@ mod install {
     /// base the locator's RVAs are relative to. On an error the set is left as it was found.
     /// `enter` switches CtrlEnterSend's swap on; `select` is ComposerSelect's setup when it is
     /// on, `preview` PreviewMessage's key with the client's key-down destructor (both Windows
-    /// only).
+    /// only); `unmask` is NoMaskedUrlPaste's part on macOS.
     ///
     /// # Safety
     /// `found` is what the structural locators found in this image, `base` its load address;
@@ -793,6 +836,7 @@ mod install {
         enter: bool,
         #[cfg(windows)] select: Option<line_select::Setup>,
         #[cfg(windows)] preview: Option<usize>,
+        #[cfg(target_os = "macos")] unmask: Option<Unmask>,
     ) -> Result<(), HookError> {
         let before = set.len();
         let result = (|| {
@@ -831,6 +875,12 @@ mod install {
                     // SAFETY: the caller's contract: the client's own key-down destructor.
                     #[cfg(windows)]
                     preview: preview.map(|at| std::mem::transmute::<usize, DropEvent>(at)),
+                    // SAFETY: the located destructor of the client's key-down.
+                    #[cfg(target_os = "macos")]
+                    unmask: unmask.map(|unmask| {
+                        let drop_event = base + found.drop_event;
+                        (unmask, std::mem::transmute::<usize, DropEvent>(drop_event))
+                    }),
                     dispatch: std::mem::transmute::<*const (), Dispatch>(dispatch.original()),
                     observer: std::mem::transmute::<*const (), Observer>(observer.original()),
                     render: std::mem::transmute::<*const (), Render>(render),
@@ -1189,7 +1239,7 @@ mod mac_tests {
         };
         let mut set = HookSet::new();
         // SAFETY: the targets are the stand-ins above, at base 0, with the client's shapes.
-        set.install_new(|set| unsafe { prepare(set, 0, &found, true) })
+        set.install_new(|set| unsafe { prepare(set, 0, &found, true, None) })
             .unwrap();
 
         // Called through pointers the optimizer does not follow, as the client's code would.

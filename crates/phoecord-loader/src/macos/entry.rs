@@ -650,7 +650,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     };
     let calls = prepare_no_accidental_calls(log, &mut set, scan, base);
     let voice = prepare_voice_join(log, &mut set, scan, base);
-    let enter = prepare_ctrl_enter_send(log, &mut set, scan, base);
+    let [enter, unmask] = prepare_message_keys(log, &mut set, scan, base);
     let pins = prepare_pin_dms(log, &mut set, scan, base);
     let crown = prepare_owner_crown(log, &mut set, scan, base);
     let members = prepare_member_rows(log, &mut set, scan, base, crown.is_some());
@@ -687,6 +687,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && !calls
         && voice.is_none()
         && !enter
+        && !unmask
         && pins.is_none()
         && crown.is_none()
         && !members.any()
@@ -749,6 +750,12 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                 log.log(&format!(
                     "{}: Enter starts a new line and Ctrl+Enter sends in the message box",
                     crate::hooks::ctrl_enter::ID
+                ));
+            }
+            if unmask {
+                log.log(&format!(
+                    "{}: a link pasted over selected text in the message box goes in plain",
+                    crate::hooks::no_masked_url_paste::ID
                 ));
             }
             if let Some(sync) = pins {
@@ -932,51 +939,82 @@ fn install_picture_urls(log: &Logger, scan: &crate::found::Scan<'_>, base: usize
     crate::worker::install_picture_hook(log, scan, base)
 }
 
-/// CtrlEnterSend, if the user switched it on, from the structural `ctrl_enter` target (#1657).
-/// Whether its four detours are prepared. Out until a live test (`skip::not_run_on_mac`).
-fn prepare_ctrl_enter_send(
+/// The message box's keys, from the structural `ctrl_enter` target (#1657): CtrlEnterSend and
+/// NoMaskedUrlPaste, those the user switched on. Which of the two are prepared, with the four
+/// detours they share. Each is out until a live test (`skip::not_run_on_mac`).
+fn prepare_message_keys(
     log: &Logger,
     set: &mut crate::hook::HookSet,
     scan: &crate::found::Scan<'_>,
     base: usize,
-) -> bool {
-    use crate::hooks::{ctrl_enter, skip};
+) -> [bool; 2] {
+    use crate::hooks::{ctrl_enter, no_masked_url_paste, skip};
     use phoecord_transport::config::{Config, Paths};
-    let id = ctrl_enter::ID;
+    const OFF: [bool; 2] = [false; 2];
     if skip::skipped("patches") {
-        return false;
+        return OFF;
     }
-    if !Config::load(&Paths::resolve().config).is_ok_and(|cfg| cfg.is_enabled(id)) {
-        return false;
+    let Ok(cfg) = Config::load(&Paths::resolve().config) else {
+        return OFF;
+    };
+    let wanted = |id: &str| {
+        cfg.is_enabled(id)
+            && skip::not_run_on_mac(id)
+                .map(|why| log.log(&format!("{id}: off ({why})")))
+                .is_none()
+    };
+    let enter = wanted(ctrl_enter::ID);
+    let unmask = wanted(no_masked_url_paste::ID);
+    if !enter && !unmask {
+        return OFF;
     }
-    if let Some(why) = skip::not_run_on_mac(id) {
-        log.log(&format!("{id}: off ({why})"));
-        return false;
-    }
-    let found = match scan.structural.map(|s| &s.targets.ctrl_enter) {
-        Some(Ok(found)) => found,
-        Some(Err(e)) => {
-            log.log(&format!("{id}: off ({e})"));
-            return false;
-        }
-        None => {
-            log.log(&format!("{id}: off (no structural locators on this build)"));
-            return false;
+    let ids = [(enter, ctrl_enter::ID), (unmask, no_masked_url_paste::ID)]
+        .into_iter()
+        .filter_map(|(on, id)| on.then_some(id))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let Some(targets) = scan.structural.map(|s| &s.targets) else {
+        log.log(&format!(
+            "{ids}: off (no structural locators on this build)"
+        ));
+        return OFF;
+    };
+    let found = match &targets.ctrl_enter {
+        Ok(found) => found,
+        Err(e) => {
+            log.log(&format!("{ids}: off ({e})"));
+            return OFF;
         }
     };
     if found.bar {
         // As on Windows: that render is the chat bar's to wrap.
         log.log(&format!(
-            "{id}: off (this build draws the message box in the button row's render)"
+            "{ids}: off (this build draws the message box in the button row's render)"
         ));
-        return false;
+        return OFF;
     }
+    let unmask = match (unmask, &targets.text_selection, &targets.composer_draft) {
+        (false, ..) => None,
+        (true, Ok(layout), Ok(draft)) => Some(no_masked_url_paste::Unmask::new(
+            *layout,
+            draft.text,
+            std::sync::Arc::new(|l: &str| Logger::from_env().log(l)),
+        )),
+        (true, Err(e), _) | (true, _, Err(e)) => {
+            log.log(&format!("{}: off ({e})", no_masked_url_paste::ID));
+            None
+        }
+    };
+    if !enter && unmask.is_none() {
+        return OFF;
+    }
+    let prepared = [enter, unmask.is_some()];
     // SAFETY: each target is the unique match of its locator in this image, at `base`.
-    match unsafe { ctrl_enter::prepare(set, base, found, true) } {
-        Ok(()) => true,
+    match unsafe { ctrl_enter::prepare(set, base, found, enter, unmask) } {
+        Ok(()) => prepared,
         Err(e) => {
-            log.log(&format!("{id}: not installed ({e})"));
-            false
+            log.log(&format!("{ids}: not installed ({e})"));
+            OFF
         }
     }
 }

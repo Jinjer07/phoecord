@@ -8,6 +8,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 - macOS (Apple Silicon) Stable 2.0.102170 and Canary 2.0.102275: `element paints` is found again (#1657), so a theme's `::text`, `::image` and `::box` rules and `backdrop-filter` go in there again, as they did on 2.0.101652. Not tried live on these builds. Canary names the atlas message in a cold function of its own; `paint_glyph` picks its sprite kind on two paths and moves the origin with a lane insert; the bounds of `paint_image` are told from its corners by the zero tests of their size. `paint_svg` takes nine arguments there and is left out: icons keep their colour.
 - macOS: PhoeCord now finds the function that decides which settings pages Discord shows, and says whether the page PhoeCord's settings use needs a flag to be listed (#1657). Only `phoecord sigs` prints it, so nothing changes in the client. Found in the files of Stable 2.0.102170 and Canary 2.0.102275.
+- macOS: NoMaskedUrlPaste can be tried with `PHOECORD_MAC_TRY=no_masked_url_paste` (#1657): a link pasted with Cmd+V over selected text in the message box goes in as the plain link. Not tried live.
 - macOS: PictureInPicture's button on a video can be tried with `PHOECORD_MAC_TRY=picture_in_picture` (#1657): the video plays in a small window over the others, in the system's own player. A WebM opens in the browser instead. Not tried in Discord.
 
 ## [1.6.25] - 2026-12-30
