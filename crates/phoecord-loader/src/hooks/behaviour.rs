@@ -41,6 +41,13 @@
 //! Each patch has its own locator: a miss turns off only that patch. The replacements are a few
 //! instructions that cannot panic or allocate, so they run without a panic guard. They are read
 //! once, when the loader starts; a change needs a client restart (as in Vencord).
+//!
+//! # macOS
+//!
+//! Read in the files of Stable 2.0.102170 and Canary 2.0.102275 (arm64), not run on a Mac: the
+//! download and jump checks return through `x8`, so their replacements go in behind
+//! `macos::call::sret_entry`; the protocol check is as elsewhere. Each plugin stays out until
+//! [`crate::hooks::skip`] lets its part in (`always_trust`, `no_unblock_to_jump`).
 
 use crate::found::{Found, LocatorError, Scan};
 use phoecord_transport::config::Config;
@@ -110,10 +117,10 @@ pub fn wanted(cfg: &Config) -> Vec<Patch> {
         .collect()
 }
 
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 pub use install::{prepare, prepare_jump};
 
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 mod install {
     use super::Patch;
     use crate::hook::{HookError, HookSet};
@@ -156,15 +163,28 @@ mod install {
         out
     }
 
+    /// `detour`, which takes the output buffer as its first argument, as the client calls a
+    /// function that returns through one: as it is on x86-64, behind a stub on arm64.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(clippy::unnecessary_wraps, reason = "only the macOS stub can fail")
+    )]
+    fn with_output(detour: *const ()) -> Result<*const (), HookError> {
+        #[cfg(target_os = "macos")]
+        let detour = crate::macos::call::sret_entry(detour as usize)? as *const ();
+        Ok(detour)
+    }
+
     /// Prepares NoUnblockToJump's detour over the check at `target`.
     ///
     /// # Safety
     /// `target` must be the entry of the jump check, located by its signature, with enough
     /// relocatable bytes at its start.
     pub unsafe fn prepare_jump(set: &mut HookSet, target: usize) -> Result<(), HookError> {
+        let detour = with_output(jump_allowed as *const ())?;
         // SAFETY: forwarded from the caller's contract; the replacement has the signature and
         // ABI of the function it replaces.
-        unsafe { set.add(target as *const (), jump_allowed as *const ()) }.map(drop)
+        unsafe { set.add(target as *const (), detour) }.map(drop)
     }
 
     /// Prepares the detour of `patch` over the function at `target` (not active until the set is
@@ -176,7 +196,7 @@ mod install {
     pub unsafe fn prepare(set: &mut HookSet, patch: Patch, target: usize) -> Result<(), HookError> {
         let detour = match patch {
             Patch::Domain | Patch::Protocol => trusted as *const (),
-            Patch::File => not_suspicious as *const (),
+            Patch::File => with_output(not_suspicious as *const ())?,
         };
         // SAFETY: forwarded from the caller's contract; each replacement has the signature and
         // ABI of the function it replaces.
@@ -255,7 +275,12 @@ mod tests {
         );
     }
 
-    #[cfg(all(native_hooks, target_arch = "x86_64"))]
+    /// A result returned through the caller's buffer on every platform, as the client's are.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct Output([u64; 4]);
+
+    #[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
     #[test]
     fn the_detours_replace_the_checks_and_are_removed() {
         use crate::hook::HookSet;
@@ -267,22 +292,16 @@ mod tests {
             black_box(len) == usize::MAX
         }
         #[inline(never)]
-        unsafe extern "C" fn suspicious(out: *mut u64, _url: *const u8, len: usize) -> *mut u64 {
-            // SAFETY: the test passes a valid buffer.
-            unsafe { out.write(black_box(len) as u64) };
-            out
+        extern "C" fn suspicious(_url: *const u8, len: usize) -> Output {
+            Output([black_box(len) as u64; 4])
         }
         type Trusted = extern "C" fn(*mut u8, *const u8, usize) -> bool;
-        type Suspicious = unsafe extern "C" fn(*mut u64, *const u8, usize) -> *mut u64;
+        type Suspicious = extern "C" fn(*const u8, usize) -> Output;
         let trusted_fn = black_box(untrusted as Trusted);
         let suspicious_fn = black_box(suspicious as Suspicious);
         let call = || {
-            let mut out = 0u64;
             let null = std::ptr::null_mut();
-            // SAFETY: `out` is a valid buffer; neither stand-in reads the url.
-            let back = unsafe { suspicious_fn(&mut out, null, 7) };
-            assert_eq!(back, &raw mut out);
-            (trusted_fn(null, null, 7), out)
+            (trusted_fn(null, null, 7), suspicious_fn(null, 7).0[0])
         };
         assert_eq!(call(), (false, 7));
 
@@ -313,7 +332,7 @@ mod tests {
         )));
     }
 
-    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
     #[test]
     fn the_jump_detour_allows_and_is_removed() {
         use crate::hook::HookSet;
@@ -321,20 +340,14 @@ mod tests {
 
         // A stand-in with the check's signature that refuses (case 1).
         #[inline(never)]
-        unsafe extern "C" fn refused(out: *mut u64, _client: *const u8, _m: *const u8) -> *mut u64 {
-            // SAFETY: the test passes a valid buffer.
-            unsafe { out.write(black_box(0x8000_0000_0000_0001)) };
-            out
+        extern "C" fn refused(_client: *const u8, _m: *const u8) -> Output {
+            Output([black_box(0x8000_0000_0000_0001); 4])
         }
-        type Check = unsafe extern "C" fn(*mut u64, *const u8, *const u8) -> *mut u64;
+        type Check = extern "C" fn(*const u8, *const u8) -> Output;
         let check = black_box(refused as Check);
         let call = || {
-            let mut out = 0u64;
             let null = std::ptr::null();
-            // SAFETY: `out` is a valid buffer; the stand-in reads nothing else.
-            let back = unsafe { check(&mut out, null, null) };
-            assert_eq!(back, &raw mut out);
-            out
+            check(null, null).0[0]
         };
         assert_eq!(call(), 0x8000_0000_0000_0001);
 

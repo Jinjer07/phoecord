@@ -6,7 +6,7 @@
 
 use crate::{
     Found,
-    arm64::Insn,
+    arm64::{Insn, mov_mask},
     index::{Func, Index, Isa, Native, Op, Step, Value, flow},
     one,
 };
@@ -59,7 +59,7 @@ fn stores_first_word(ix: &Index<'_>, func: &Func<'_>, value: u64) -> bool {
                 .filter(|before| before.writes & 1 << reg != 0);
             let imm = |step: &Step| match step.op {
                 Op::Imm { value, .. } => Some(value),
-                _ => None,
+                _ => bit_run(step),
             };
             writes.next().is_some_and(|last| {
                 imm(last)
@@ -69,6 +69,14 @@ fn stores_first_word(ix: &Index<'_>, func: &Func<'_>, value: u64) -> bool {
         }
         _ => None::<()>.is_some(),
     })
+}
+
+/// The constant arm64 writes with one `orr`, as it does `8000000000000001h`.
+fn bit_run(step: &Step) -> Option<u64> {
+    match step.native {
+        Native::Arm64(insn) => mov_mask(insn).map(|(_, value)| value),
+        _ => None,
+    }
 }
 
 /// What `step` leaves in the 64-bit register it changes when that held `before`: `inc reg` and
@@ -372,7 +380,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        image::{Format, Segment, test_eh_frame},
+        image::{Format, FunctionStarts, Segment, test_eh_frame},
         index::test_image::{BASE, image},
     };
 
@@ -483,6 +491,64 @@ mod tests {
         code.extend(i32::try_from(TEXT - BASE - next).unwrap().to_le_bytes());
         code.extend([0x5b, 0xc3]); // pop rbx; ret
         code
+    }
+
+    /// The arm64 check, with `second` as the second refusal's low word: the out pointer in `x8`,
+    /// `(client, message)` left where they came in, the first refusal one `orr`.
+    fn rejection_arm64(second: u32, asked: u32) -> Found<usize> {
+        const STORE: u32 = 0xF900_0268; // str x8, [x19]
+        let words = [
+            0xA9BE_4FF4, // stp x20, x19, [sp, #-32]!
+            0xA901_7BFD, // stp x29, x30, [sp, #16]
+            0xAA08_03F3, // mov x19, x8
+            asked,
+            0x9400_003C, // bl BASE + 100h
+            0x3600_0060, // tbz w0, #0, +12
+            0xB241_07E8, // orr x8, xzr, #8000000000000001h
+            STORE,
+            0xD280_0008 | second << 5, // mov x8, #second
+            0xF2F0_0008,               // movk x8, #8000h, lsl #48
+            STORE,
+            0xD2F0_0008, // mov x8, #8000000000000000h
+            STORE,
+            0x9000_0000, // adrp x0, BASE
+            0x9108_0000, // add x0, x0, #200h
+            0xA941_7BFD, // ldp x29, x30, [sp, #16]
+            0xA8C2_4FF4, // ldp x20, x19, [sp], #32
+            0xD65F_03C0, // ret
+        ];
+        let mut code = words
+            .iter()
+            .flat_map(|word| word.to_le_bytes())
+            .collect::<Vec<_>>();
+        code.resize(0x100, 0);
+        code.extend(0xD65F_03C0_u32.to_le_bytes());
+        code.resize(0x200, 0);
+        let mut img = image(Format::MachO, code);
+        img.segments.push(Segment {
+            addr: BASE + 0x200,
+            bytes: Cow::Borrowed(b"a Display implementation returned an error"),
+            executable: false,
+            writable: false,
+        });
+        // The two functions, as distances from `BASE - 1`: 1, then 100h.
+        img.segments.push(Segment {
+            addr: BASE + 0x400,
+            bytes: Cow::Borrowed(&[1, 0x80, 2]),
+            executable: false,
+            writable: false,
+        });
+        img.function_starts = Some(FunctionStarts::new(BASE + 0x400, 3, BASE - 1));
+        jump_rejection(&Index::new(&img, Isa::Aarch64))
+    }
+
+    #[test]
+    fn the_refusals_are_read_on_arm64() {
+        const NOP: u32 = 0xD503_201F;
+        assert_eq!(rejection_arm64(2, NOP), Ok(BASE));
+        assert!(rejection_arm64(4, NOP).is_err());
+        // It asks about something else than its own arguments: `mov x1, x2`.
+        assert!(rejection_arm64(2, 0xAA02_03E1).is_err());
     }
 
     #[test]

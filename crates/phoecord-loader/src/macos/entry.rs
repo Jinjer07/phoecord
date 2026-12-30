@@ -652,6 +652,8 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let viewer = prepare_avatar_viewer(log, &mut set, base);
     let headers = prepare_role_headers(log, &mut set, scan, base);
     let voices = prepare_voice_colours(log, &mut set, scan, base);
+    let trust = prepare_always_trust(log, &mut set, scan, base);
+    let jump = prepare_jump_to_blocked(log, &mut set, scan, base);
     let format = prepare_format_bar(log, &mut set, scan, base);
     let organized = prepare_settings_menu(log, &mut set, base);
     let mentions = prepare_mention_avatars(log, &mut set, scan, base);
@@ -673,6 +675,8 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && viewer.is_none()
         && headers.is_none()
         && voices.is_none()
+        && trust.is_none()
+        && jump.is_none()
         && format.is_none()
         && organized.is_none()
         && mentions.is_none()
@@ -742,7 +746,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                 crate::hooks::role_feed::start_voices();
             }
             for on in [
-                quotes, split, search, viewer, headers, voices, format, organized,
+                quotes, split, search, viewer, headers, voices, trust, jump, format, organized,
             ]
             .into_iter()
             .flatten()
@@ -1448,6 +1452,79 @@ fn prepare_avatar_viewer(
             let _ = set.roll_back(before);
             off(&e.to_string())
         }
+    }
+}
+
+/// AlwaysTrust's checks the user switched on (#1657): no question before an app link or a
+/// suspicious download. Each is located on its own; the website check has no locator on 2.0.x
+/// builds. What to log once the detours are installed. Out until a live test
+/// (`skip::not_run_on_mac`).
+fn prepare_always_trust(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{behaviour, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let id = behaviour::ID;
+    let wanted = behaviour::wanted(&Config::load(&Paths::resolve().config).ok()?);
+    if skip::skipped("patches") || wanted.is_empty() {
+        return None;
+    }
+    if let Some(why) = skip::not_run_on_mac(id) {
+        log.log(&format!("{id}: off ({why})"));
+        return None;
+    }
+    let mut on = Vec::new();
+    for patch in wanted {
+        let name = patch.setting();
+        let prepared = match patch.locate(scan) {
+            // SAFETY: the target is the unique match of this patch's locator in the image at
+            // `base`.
+            Ok(rva) => unsafe { behaviour::prepare(set, patch, base + rva as usize) }
+                .map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        match prepared {
+            Ok(()) => on.push(name),
+            Err(e) => log.log(&format!("{id}: {name} off ({e})")),
+        }
+    }
+    (!on.is_empty()).then(|| format!("{id}: patched ({})", on.join(", ")))
+}
+
+/// NoUnblockToJump, if the user switched it on (#1657): a jump to a message is never refused for
+/// its author. What to log once the detour is installed. Out until a live test
+/// (`skip::not_run_on_mac`).
+fn prepare_jump_to_blocked(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{behaviour, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let id = behaviour::NO_UNBLOCK_ID;
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || !behaviour::jump_wanted(&config) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{id}: off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac(id) {
+        return off(&why);
+    }
+    let rva = match scan.jump_rejection() {
+        Ok(found) => found.rva,
+        Err(e) => return off(&e.to_string()),
+    };
+    // SAFETY: the target is the unique match of its locator in the image at `base`.
+    match unsafe { behaviour::prepare_jump(set, base + rva as usize) } {
+        Ok(()) => Some(format!("{id}: a jump to a message is not refused")),
+        Err(e) => off(&e.to_string()),
     }
 }
 
