@@ -35,9 +35,9 @@ pub fn ready() -> bool {
 
 /// Whether the server list can be given a second column.
 pub fn can_widen() -> bool {
-    #[cfg(all(native_hooks, target_arch = "x86_64"))]
+    #[cfg(native_hooks)]
     return ready() && detours::knows_callers();
-    #[cfg(not(all(native_hooks, target_arch = "x86_64")))]
+    #[cfg(not(native_hooks))]
     false
 }
 
@@ -65,17 +65,15 @@ pub fn boxed() -> u32 {
 }
 
 /// The server list's own width at 100% zoom, when Discord's function for it is hooked.
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(native_hooks)]
 pub fn rail() -> Option<f32> {
     detours::own_rail()
 }
 
-#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
+#[cfg(native_hooks)]
 pub use detours::{installed, prepare_configured};
 
-/// On macOS (#1657) the widths are hooked as elsewhere, but the server list gets no second column:
-/// its callers are known on x86 only ([`can_widen`]).
-#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
+#[cfg(native_hooks)]
 mod detours {
     use super::{BOXED, COLUMN, EXTRA, IN, RAIL_GONE, SHOWN};
     use crate::hook::{HookError, HookSet};
@@ -118,12 +116,10 @@ mod detours {
         static SAVING: Cell<bool> = const { Cell::new(false) };
     }
 
-    #[cfg(target_arch = "x86_64")]
     pub fn knows_callers() -> bool {
         CALLERS.get().is_some()
     }
 
-    #[cfg(target_arch = "x86_64")]
     pub fn own_rail() -> Option<f32> {
         // SAFETY: Discord's own function, which takes nothing and reads its own constants.
         Some(unsafe { (ORIGINALS.get()?.rail?)() })
@@ -323,6 +319,27 @@ mod detours {
             assert_eq!(told(72.0, 1, true), 144.0);
             assert_eq!(told(72.0, 3, true), 288.0);
             assert_eq!(told(72.0, 1, false), 72.0);
+        }
+
+        #[test]
+        fn a_caller_is_known_by_where_its_call_returns() {
+            // SAFETY: Discord's own function is not there, so nothing of it is called.
+            let told_at = |returns| unsafe { rail_for(returns) };
+            let _ = CALLERS.set(Callers {
+                boxes: 0x100,
+                beside: vec![0x200],
+            });
+            super::super::widen(1);
+            // One in the list, which sizes its entries, before and after the box is made.
+            assert_eq!(told_at(0x300), RAIL);
+            assert_eq!(super::super::boxed(), 0);
+            assert_eq!(told_at(0x200), 2.0 * RAIL);
+            assert_eq!(super::super::boxed(), 0);
+            assert_eq!(told_at(0x100), 2.0 * RAIL);
+            assert_eq!(super::super::boxed(), 1);
+            super::super::widen(0);
+            assert_eq!(told_at(0x100), RAIL);
+            assert_eq!(super::super::boxed(), 0);
         }
     }
 }

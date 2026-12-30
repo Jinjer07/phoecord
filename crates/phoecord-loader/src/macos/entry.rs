@@ -649,6 +649,8 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         crate::worker::prepare_unix_menus(log, &mut set, scan, base)
     };
     let calls = prepare_no_accidental_calls(log, &mut set, scan, base);
+    // Before the plugins that read the open server off the same function.
+    let folders = prepare_better_folders(log, &mut set, scan, base);
     let voice = prepare_voice_join(log, &mut set, scan, base);
     let [enter, unmask] = prepare_message_keys(log, &mut set, scan, base);
     let pins = prepare_pin_dms(log, &mut set, scan, base);
@@ -718,6 +720,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && mentions.is_none()
         && widths.is_none()
         && roles.is_none()
+        && folders.is_none()
     {
         log.log("UI hooks: none went in; the client runs untouched");
         return false;
@@ -794,6 +797,10 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                 crate::hooks::role_menu::set_in_place();
                 crate::hooks::role_feed::start_menus();
             }
+            if folders.is_some() {
+                crate::hooks::folder_column::installed();
+                crate::hooks::folder_column::report(log);
+            }
             if headers.is_some() {
                 crate::hooks::role_feed::start();
             }
@@ -806,6 +813,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
             for on in [
                 quotes, split, search, viewer, emojis, gif_paste, upload, codecs, column, headers,
                 voices, friends, edit_last, badges, trust, jump, format, organized, widths, roles,
+                folders,
             ]
             .into_iter()
             .flatten()
@@ -1477,9 +1485,52 @@ fn prepare_loading_quotes(
     unsafe { loading_tip::prepare_configured(log, set, base, &config) }
 }
 
+/// BetterFolders, if the user switched it on (#1657): the server list's own detours and the
+/// folders' (`worker::rail_surface`). The open server is read by them from then on, for the plugins
+/// that ask for it. What to log once they are installed. Out until a live test
+/// (`skip::not_run_on_mac`).
+fn prepare_better_folders(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{folder_column, open_server, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let id = folder_column::PLUGIN;
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || skip::skipped("server_list") || !config.is_enabled(id) {
+        return None;
+    }
+    if let Some(why) = skip::not_run_on_mac(id) {
+        log.log(&format!("{id}: off ({why})"));
+        return None;
+    }
+    let before = set.len();
+    if !crate::worker::rail_surface(set, scan, base, log) {
+        log.log(&format!("{id}: off (the server list is not hooked)"));
+        return None;
+    }
+    if !folder_column::prepared() {
+        // Why is in the log already; the list's detours are there for the folders alone.
+        let _ = set.roll_back(before);
+        return None;
+    }
+    if let Some(Ok(open)) = scan.structural.map(|s| &s.targets.open_server) {
+        open_server::configure(
+            open.field,
+            std::sync::Arc::new(|line: &str| Logger::from_env().log(line)),
+        );
+    }
+    // Also where it was not found: nothing else may detour the list's entries.
+    open_server::watched();
+    Some(format!("{id}: the server list and its folders are hooked"))
+}
+
 /// What sizes the server and channel lists, if CollapsibleUI or BetterFolders is on (#1657): the
-/// detours that let CollapsibleUI hide the two lists. BetterFolders gets no second column here.
-/// What to log once they are installed. Out until a live test (`skip::not_run_on_mac`).
+/// detours that let CollapsibleUI hide the two lists and give BetterFolders' columns their room.
+/// What to log once they are installed. Out until a live test (`skip::not_run_on_mac`), of their own
+/// or of BetterFolders, which needs them.
 fn prepare_sidebar_widths(
     log: &Logger,
     set: &mut crate::hook::HookSet,
@@ -1495,7 +1546,9 @@ fn prepare_sidebar_widths(
     if !wanted.iter().any(|id| config.is_enabled(id)) {
         return None;
     }
-    if let Some(why) = skip::not_run_on_mac("sidebar_widths") {
+    let folders = phoecord_plugins::better_folders::PLUGIN_ID;
+    let for_folders = config.is_enabled(folders) && skip::not_run_on_mac(folders).is_none();
+    if let Some(why) = skip::not_run_on_mac("sidebar_widths").filter(|_| !for_folders) {
         log.log(&format!("sidebar widths: off ({why})"));
         return None;
     }

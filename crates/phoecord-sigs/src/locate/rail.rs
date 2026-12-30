@@ -314,6 +314,7 @@ pub fn list(ix: &Index<'_>) -> Found<List> {
         })
         .find(|(fields, _)| !fields.is_empty())
         .unwrap_or_default();
+    let node = node || takes_no_slot(ix, &steps);
     let (field, borrow) = one("the server list's list field", &fields)?;
     let found = ix
         .source(LIST_SOURCE)
@@ -340,6 +341,16 @@ pub fn list(ix: &Index<'_>) -> Found<List> {
         remeasure,
         node,
     })
+}
+
+/// Whether a function does without a return slot: on arm64 that has a register of its own (`x8`), so
+/// the other arguments are where they always are, and the function that has one keeps it.
+fn takes_no_slot(ix: &Index<'_>, steps: &[Step]) -> bool {
+    ix.isa == Isa::Aarch64
+        && ix
+            .isa
+            .slot()
+            .is_some_and(|slot| !reads_before_writing(ix.isa, None, steps, slot))
 }
 
 /// `(field, borrow)` of each list method the render calls with `&self.field`, `self` in `this`.
@@ -616,6 +627,19 @@ mod tests {
             test_image::{BASE, image},
         },
     };
+
+    #[test]
+    fn an_arm64_render_that_keeps_no_slot_gives_a_node() {
+        let node = |words: &[u32]| {
+            crate::index::test_image::arm64(words, |ix| {
+                takes_no_slot(ix, &ix.func(BASE).unwrap().flat_steps())
+            })
+        };
+        // mov x27, x0; str x8, [sp]; ldp x9, x8, [x0, #0x10]; ret
+        assert!(!node(&[0xAA00_03FB, 0xF900_03E8, 0xA941_2009, 0xD65F_03C0]));
+        // The same without the store: x8 is written before anything reads it.
+        assert!(node(&[0xAA00_03FB, 0xA941_2009, 0xF900_03E8, 0xD65F_03C0]));
+    }
 
     /// `rsi`, the rail under System V.
     const RAIL: Reg = 6;

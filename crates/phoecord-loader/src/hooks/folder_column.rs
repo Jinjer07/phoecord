@@ -26,14 +26,22 @@
 //! All of the column is put in at start with the plugin on, or none. What fails later turns it
 //! off for the run ([`give_up`]): the list draws its folders as before with the next frame.
 //!
+//! macOS (#1657, `PHOECORD_MAC_TRY=better_folders`, not run live): the same, found in Stable
+//! 2.0.102170. In Canary 2.0.102275 an open folder is made of UI nodes, and the calls that put it
+//! together are not looked for on arm64: no column there, only the settings that open and close
+//! folders.
+//!
 //! Third-party code (EUPL-1.2): see LICENSES/.
 
 use crate::hooks::element::{Builders, Child, intern};
 use crate::hooks::element_rules::layout::{Style, base_of, children, gpui_px, zoomed};
 use crate::hooks::element_rules::{FOUND, refresh};
+#[cfg(target_arch = "x86_64")]
 use crate::hooks::folder_nodes::Part;
+use crate::hooks::rail_parts::{
+    self, AreaFn, AreaNodeFn, Captures, ContainsFn, Element, TransitionFn, add_slotted,
+};
 use crate::hooks::server_grid;
-use crate::hooks::server_row::{self, AreaFn, Captures, ContainsFn, Element, TransitionFn};
 use crate::hooks::sidebar_widths;
 use crate::log::Logger;
 use phoecord_plugins::better_folders::{Folder, PLUGIN_ID, Seen, Settings};
@@ -192,34 +200,28 @@ pub unsafe fn prepare(
     column: bool,
 ) -> Result<(), String> {
     if column {
-        let hooks: [(usize, usize, &AtomicUsize); 3] = [
-            (
-                found.folders.contains,
-                contains as ContainsFn as usize,
-                &CONTAINS,
-            ),
-            (
-                found.area,
-                if found.area_node {
-                    area_node as server_row::AreaNodeFn as usize
-                } else {
-                    area as AreaFn as usize
-                },
-                &AREA,
-            ),
-            (
-                found.transition,
-                transition as TransitionFn as usize,
-                &TRANSITION,
-            ),
-        ];
-        for (target, detour, original) in hooks {
-            // SAFETY: forwarded from the caller's contract; each detour has its target's
-            // signature and passes every argument on.
-            let hook = unsafe { set.add(target as *const (), detour as *const ()) }
-                .map_err(|e| format!("{target:#x}: {e}"))?;
-            // Before the set is installed, so a detour never runs without it.
-            original.store(hook.original() as usize, Ordering::Release);
+        // SAFETY: forwarded from the caller's contract; each detour has its target's signature and
+        // passes every argument on. The two that return a large value go through a slot. Each
+        // original is kept before the set is installed, so a detour never runs without it.
+        unsafe {
+            let at = |target: usize| move |e: crate::hook::HookError| format!("{target:#x}: {e}");
+            let asked = found.folders.contains;
+            let hook = set
+                .add(asked as *const (), contains as ContainsFn as *const ())
+                .map_err(at(asked))?;
+            CONTAINS.store(hook.original() as usize, Ordering::Release);
+            let original = if found.area_node {
+                set.add(
+                    found.area as *const (),
+                    area_node as AreaNodeFn as *const (),
+                )
+                .map(|hook| hook.original() as usize)
+            } else {
+                add_slotted(set, found.area, area as AreaFn as usize)
+            };
+            AREA.store(original.map_err(at(found.area))?, Ordering::Release);
+            let slid = add_slotted(set, found.transition, transition as TransitionFn as usize);
+            TRANSITION.store(slid.map_err(at(found.transition))?, Ordering::Release);
         }
     }
     let live = Live {
@@ -230,6 +232,11 @@ pub unsafe fn prepare(
         column,
     };
     LIVE.set(live).map_err(|_| "prepared twice".to_owned())
+}
+
+/// Whether [`prepare`] went through.
+pub fn prepared() -> bool {
+    LIVE.get().is_some()
 }
 
 /// Said once the set the hooks were prepared in is installed.
@@ -304,6 +311,7 @@ unsafe extern "C-unwind" fn contains(set: usize, id: *const u64) -> bool {
 ///
 /// # Safety
 /// `child` is a live node handle the drawer is building, on its UI thread.
+#[cfg(target_arch = "x86_64")]
 pub(crate) unsafe fn hide_part(part: Part, child: &mut usize) {
     if !matches!(part, Part::Backdrop | Part::Tile)
         || !ONLY_SERVERS.try_with(Cell::get).unwrap_or_default()
@@ -314,7 +322,7 @@ pub(crate) unsafe fn hide_part(part: Part, child: &mut usize) {
     }
     guard("hiding a folder's part", || {
         // SAFETY: the caller's handle.
-        if let Some(style) = unsafe { server_row::node_style(child) } {
+        if let Some(style) = unsafe { rail_parts::node_style(child) } {
             style.set(style.at.display, DISPLAY_NONE);
         }
     });
@@ -329,14 +337,12 @@ unsafe extern "C-unwind" fn area_node(node: usize, args: *const Captures) -> usi
     let args = if ours { &raw const rest } else { args };
     // SAFETY: the client's own call, or live references read during it.
     let mut returned = unsafe {
-        std::mem::transmute::<usize, server_row::AreaNodeFn>(AREA.load(Ordering::Acquire))(
-            node, args,
-        )
+        std::mem::transmute::<usize, AreaNodeFn>(AREA.load(Ordering::Acquire))(node, args)
     };
     if ours && returned != 0 && drawing != Drawing::Column {
         guard("placing a folder's servers", || {
             // SAFETY: the node the closure just returned to its drawer.
-            if let Some(style) = unsafe { server_row::node_style(&mut returned) } {
+            if let Some(style) = unsafe { rail_parts::node_style(&mut returned) } {
                 style.set(style.at.display, DISPLAY_NONE);
             }
         });
@@ -400,7 +406,7 @@ unsafe extern "C-unwind" fn transition(
     if ours && returned != 0 {
         // SAFETY: the locator found the transition writing these fields of what it returns.
         unsafe {
-            server_row::settle(returned, open & 0xFF != 0);
+            rail_parts::settle(returned, open & 0xFF != 0);
             // The client draws a server's icon in one place: small in a closed folder or in an open
             // folder's server area. It goes by the first progress value of whoever drew the folder
             // last, which is the list. So the list says the icons are in the area, which it makes
@@ -514,15 +520,15 @@ unsafe fn folders_of(
 ) -> Option<Vec<(usize, Folder)>> {
     // SAFETY: forwarded; every read is bounded by the vectors' own counts.
     unsafe {
-        let (_, count) = server_row::vec_of(rail, live.folders.entries)?;
+        let (_, count) = rail_parts::vec_of(rail, live.folders.entries)?;
         let mut found = Vec::new();
         for index in 0..count {
-            let Some((tile, (id, set))) = server_row::folder_of(rail, &live.folders, index) else {
+            let Some((tile, (id, set))) = rail_parts::folder_of(rail, &live.folders, index) else {
                 continue;
             };
             let mut servers = Vec::new();
             if let Some(server_id) = server_id {
-                let (at, count) = server_row::vec_of(tile, live.folders.servers + 8)?;
+                let (at, count) = rail_parts::vec_of(tile, live.folders.servers + 8)?;
                 for server in 0..count {
                     let server = *((at + server * 8) as *const usize);
                     let id = server
@@ -574,7 +580,7 @@ pub unsafe fn entry(
     let badges = [count & 0xFFFF_FFFF, marked & 0xFF];
     let changed = guard("reading a folder's badges", || {
         // SAFETY: forwarded from the caller's contract.
-        let folder = unsafe { server_row::folder_of(rail, &live.folders, index) };
+        let folder = unsafe { rail_parts::folder_of(rail, &live.folders, index) };
         let Some((_, (id, _))) = folder else {
             return false;
         };
@@ -714,7 +720,7 @@ unsafe fn build(
     // used once.
     unsafe {
         for child in children(out as *mut u8).into_iter().flatten() {
-            let over = server_row::div_in(&live.builders, child);
+            let over = rail_parts::div_in(&live.builders, child);
             if let Some(over) = over.and_then(|over| base_of(over, found)) {
                 keep_left(&over, rail);
             }
@@ -754,7 +760,7 @@ unsafe fn only_servers(live: &Live, element: &Element, area: usize) -> Option<()
     let found = FOUND.get()?;
     // SAFETY: the caller's element and its children, all live.
     unsafe {
-        let div = |element: &Element| server_row::div_in(&live.builders, element);
+        let div = |element: &Element| rail_parts::div_in(&live.builders, element);
         let interactivity =
             |div: usize| ((div + found.rules.div.interactivity) as *const usize).read_unaligned();
         let entry = div(element)?;

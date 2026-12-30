@@ -19,7 +19,7 @@
 use crate::hooks::element::{Builders, intern};
 use crate::hooks::element_rules::layout::{Style, base_of, fraction, gpui_px, zoomed};
 use crate::hooks::element_rules::{FOUND, refresh};
-use crate::hooks::server_row::{Element, vec_of};
+use crate::hooks::rail_parts::{Element, vec_of};
 use crate::log::Logger;
 use phoecord_sigs::locate::gpui_layout::StyleOffsets;
 use phoecord_sigs::locate::server_row::Folders;

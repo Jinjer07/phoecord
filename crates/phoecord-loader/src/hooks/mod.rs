@@ -258,7 +258,7 @@ pub mod engine_module;
 #[cfg(feature = "dll")]
 pub mod fake_pictures;
 /// An open server folder in a column of its own beside the server list (BetterFolders).
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(native_hooks)]
 pub mod folder_column;
 /// The calls that put an open server folder together where it is made of UI nodes.
 #[cfg(all(native_hooks, target_arch = "x86_64"))]
@@ -399,6 +399,9 @@ pub mod profile_probe;
 pub mod ptt_mouse;
 /// QuickSwitcherFilter (P.108): people who are no friends go last in the quick switcher's list.
 pub mod quick_switcher;
+/// What the hooks on the server list share (HorizontalServerList, BetterFolders).
+#[cfg(native_hooks)]
+pub mod rail_parts;
 /// Phoenix's own restart (Ctrl+R) goes through `phoecord launch`, so it keeps PhoeCord.
 #[cfg(windows)]
 pub mod restart;
@@ -430,7 +433,7 @@ pub mod section_draw;
 /// SplitLargeMessages: a long text gets through the message box's length check.
 pub mod send_limit;
 /// The server list in two or three columns (BetterFolders' `serverColumns`).
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(native_hooks)]
 pub mod server_grid;
 /// Plugin buttons under Home in the server list (task 2.4.24).
 #[cfg(feature = "dll")]
