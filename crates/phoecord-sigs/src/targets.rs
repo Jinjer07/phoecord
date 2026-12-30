@@ -19,6 +19,7 @@ use crate::{
         chat::PaneCommands,
         composer_draft::ComposerDraft,
         ctrl_enter::CtrlEnter,
+        edit_last::EditLast,
         elements::{ElementIds, ElementLayout, ElementRules},
         folder_icon::FolderGrid,
         frames::WindowRefresh,
@@ -167,6 +168,11 @@ pub struct Targets {
     /// Kept apart from [`Targets::report`] like `tweaks`.
     #[serde(default = "friends_page_not_run")]
     pub friends_page: Found<FriendsPage>,
+    /// The check the Up arrow asks of each message (`locate::edit_last`), `check` as an RVA;
+    /// MessageLogger answers no for a message it keeps after its deletion. macOS only. Kept apart
+    /// from [`Targets::report`] like `tweaks`.
+    #[serde(default = "edit_last_not_run")]
+    pub edit_last: Found<EditLast>,
     /// The join functions a sidebar voice channel click reaches (`locate::voice_join`), as RVAs;
     /// VoiceChatDoubleClick (P.74) skips a single click. Kept apart from [`Targets::report`] like
     /// `tweaks`.
@@ -479,6 +485,10 @@ fn quick_switcher_not_run() -> Found<QuickSwitcher> {
 }
 
 fn friends_page_not_run() -> Found<FriendsPage> {
+    Err("not located by this locator code".to_owned())
+}
+
+fn edit_last_not_run() -> Found<EditLast> {
     Err("not located by this locator code".to_owned())
 }
 
@@ -1363,6 +1373,7 @@ impl Targets {
             autocomplete: Err(not_x86()),
             quick_switcher: Err(not_x86()),
             friends_page: Err(not_x86()),
+            edit_last: Err(not_x86()),
             voice_join: Err(not_x86()),
             voice_switch: Err(not_x86()),
             global_key: Err(not_x86()),
@@ -1568,6 +1579,10 @@ impl Targets {
                     ..l
                 }),
                 ..f
+            }),
+            edit_last: crate::locate::edit_last::edit_last(ix).map(|e| EditLast {
+                check: rva(e.check),
+                ..e
             }),
             voice_join: crate::locate::voice_join::voice_join(ix).map(|v| VoiceJoin {
                 joins: v.joins.into_iter().map(rva).collect(),
@@ -1929,6 +1944,13 @@ impl Targets {
                     .map_err(Clone::clone)
                     .and_then(|f| f.label.as_ref().map_err(Clone::clone))
                     .map(|l| format!("{l:x?}")),
+            ),
+            (
+                "edit_last",
+                self.edit_last
+                    .as_ref()
+                    .map(|e| format!("{e:x?}"))
+                    .map_err(Clone::clone),
             ),
             (
                 "voice_join",

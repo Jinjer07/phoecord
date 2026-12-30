@@ -280,6 +280,7 @@ mod tests {
             autocomplete: Err("x".into()),
             quick_switcher: Err("x".into()),
             friends_page: Err("x".into()),
+            edit_last: Err("x".into()),
             voice_join: Err("x".into()),
             voice_switch: Err("x".into()),
             global_key: Err("x".into()),

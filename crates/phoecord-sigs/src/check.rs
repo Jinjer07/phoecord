@@ -340,6 +340,7 @@ const MACOS_ONLY: &[&str] = &[
     "access_enforced",
     "row owners",
     "composer_draft",
+    "edit_last",
 ];
 /// Plugin targets of Linux only (NoMiddleClickPaste's primary selection): elsewhere, and on a
 /// System V image that is not an ELF, their misses are listed apart.

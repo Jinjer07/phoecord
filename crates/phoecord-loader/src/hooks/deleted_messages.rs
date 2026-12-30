@@ -31,6 +31,10 @@
 //! Windows x64: `pick(env, item) -> *const Message`, `item` a 16-byte slot of the channel's
 //! list. A returned message holds its id at [`MESSAGE_ID`].
 //!
+//! macOS arm64: the walk has no such predicate of its own, so the detour is on the check it asks of
+//! each message, whether you may edit it (`phoecord_sigs::locate::edit_last`), and answers no for
+//! one marked deleted. On with `PHOECORD_MAC_TRY=edit_last` until it has run on a Mac.
+//!
 //! # `+:emoji:`
 //!
 //! From ken's live stack probe on 0.1.0.2208 (2026-12-03, private recon note
@@ -51,7 +55,8 @@
 //! check.
 //!
 //! The marks are those of the built-in plugin in this process ([`deleted`]): an in-process
-//! launch. Through the proxy nothing is marked here and the patch changes nothing. On with
+//! launch, or one whose message rows draw the proxy's (`logger_marks`, Linux and macOS). Through
+//! the proxy on Windows nothing is marked here and the patch changes nothing. On with
 //! `[plugins.message_logger] enabled = true`. **Not run on Phoenix** (2.5.1).
 
 use super::abi::Memory;
@@ -62,10 +67,15 @@ pub const MESSAGE_ID: usize = 0x1d8;
 /// Whether the message at `msg` (as the predicate returned it) must be skipped: its id is one
 /// `deleted` says yes to. A message whose id cannot be read is kept, as the client chose it.
 pub fn skip(mem: &dyn Memory, msg: usize, deleted: impl Fn(u64) -> bool) -> bool {
+    skip_at(mem, msg, MESSAGE_ID, deleted)
+}
+
+/// [`skip`] for a message whose id is at `id_at`.
+fn skip_at(mem: &dyn Memory, msg: usize, id_at: usize, deleted: impl Fn(u64) -> bool) -> bool {
     if msg == 0 {
         return false;
     }
-    msg.checked_add(MESSAGE_ID)
+    msg.checked_add(id_at)
         .and_then(|at| mem.word(at))
         .is_some_and(|id| id != 0 && deleted(id as u64))
 }
@@ -274,6 +284,61 @@ mod install {
     }
 }
 
+#[cfg(all(native_hooks, target_os = "macos"))]
+pub use mac::prepare_edit_last;
+
+#[cfg(all(native_hooks, target_os = "macos"))]
+mod mac {
+    use super::{deleted, skip_at};
+    use crate::hook::{HookError, HookSet};
+    use crate::hooks::ProcessMemory;
+    use phoecord_sigs::locate::edit_last::EditLast;
+    use std::panic;
+    use std::sync::OnceLock;
+
+    /// `check(message, user) -> bool`, the answer in the low bit of the register.
+    type CheckFn = unsafe extern "C-unwind" fn(usize, usize) -> usize;
+
+    /// The relocated original and where a message has its id, set before the hook set is installed.
+    static CHECK: OnceLock<(usize, usize)> = OnceLock::new();
+
+    /// Prepares the detour over the check of the client at `base`.
+    ///
+    /// # Safety
+    /// `at` must be the unique match of its locator in the image at `base`.
+    pub unsafe fn prepare_edit_last(
+        set: &mut HookSet,
+        base: usize,
+        at: EditLast,
+    ) -> Result<(), HookError> {
+        // SAFETY: forwarded from the caller's contract; `check` has the signature of the function
+        // it covers and passes both arguments on.
+        let hook = unsafe {
+            set.add(
+                (base + at.check) as *const (),
+                check as CheckFn as *const (),
+            )
+        }?;
+        let _ = CHECK.set((hook.original() as usize, at.id));
+        Ok(())
+    }
+
+    unsafe extern "C-unwind" fn check(message: usize, user: usize) -> usize {
+        let Some(&(original, id_at)) = CHECK.get() else {
+            // Not reachable: set before the hook is installed. No message is editable then.
+            return 0;
+        };
+        // SAFETY: stored by `prepare_edit_last`; the client's own arguments.
+        let editable = unsafe { std::mem::transmute::<usize, CheckFn>(original)(message, user) };
+        if editable & 1 == 0 {
+            return editable;
+        }
+        // Nothing may unwind into the client; it keeps its own answer then.
+        let kept = panic::catch_unwind(|| skip_at(&ProcessMemory, message, id_at, deleted));
+        if kept.unwrap_or(false) { 0 } else { editable }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,6 +388,14 @@ mod tests {
         let deleted = |id| id == 42;
         assert!(skip(&message(42), MSG, deleted));
         assert!(!skip(&message(43), MSG, deleted));
+        // Another build's message has its id elsewhere.
+        assert!(skip_at(
+            &message(42),
+            MSG - 0x10,
+            MESSAGE_ID + 0x10,
+            deleted
+        ));
+        assert!(!skip_at(&message(42), MSG, 0x10, deleted));
     }
 
     #[test]

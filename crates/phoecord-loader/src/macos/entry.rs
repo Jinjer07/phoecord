@@ -652,6 +652,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let viewer = prepare_avatar_viewer(log, &mut set, base);
     let headers = prepare_role_headers(log, &mut set, scan, base);
     let voices = prepare_voice_colours(log, &mut set, scan, base);
+    let edit_last = prepare_edit_last(log, &mut set, base);
     let trust = prepare_always_trust(log, &mut set, scan, base);
     let jump = prepare_jump_to_blocked(log, &mut set, scan, base);
     let format = prepare_format_bar(log, &mut set, scan, base);
@@ -675,6 +676,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && viewer.is_none()
         && headers.is_none()
         && voices.is_none()
+        && edit_last.is_none()
         && trust.is_none()
         && jump.is_none()
         && format.is_none()
@@ -746,7 +748,8 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                 crate::hooks::role_feed::start_voices();
             }
             for on in [
-                quotes, split, search, viewer, headers, voices, trust, jump, format, organized,
+                quotes, split, search, viewer, headers, voices, edit_last, trust, jump, format,
+                organized,
             ]
             .into_iter()
             .flatten()
@@ -1452,6 +1455,36 @@ fn prepare_avatar_viewer(
             let _ = set.roll_back(before);
             off(&e.to_string())
         }
+    }
+}
+
+/// MessageLogger's part of the Up arrow (#1657), if the plugin is on: messages it keeps after their
+/// deletion are skipped. What to log once the detour is installed. Out until a live test
+/// (`skip::not_run_on_mac`).
+fn prepare_edit_last(log: &Logger, set: &mut crate::hook::HookSet, base: usize) -> Option<String> {
+    use crate::hooks::{deleted_messages, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let id = "message_logger";
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || skip::skipped("edit_last") || !config.is_enabled(id) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{id}: edit-last patch off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac("edit_last") {
+        return off(&why);
+    }
+    let at = match crate::structural::current().map(|s| &s.targets.edit_last) {
+        Some(Ok(at)) => *at,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural locators on this build"),
+    };
+    // SAFETY: the unique match of its locator in the client's image, which is at `base`.
+    match unsafe { deleted_messages::prepare_edit_last(set, base, at) } {
+        Ok(()) => Some(format!("{id}: edit-last patched (rva {:#x})", at.check)),
+        Err(e) => off(&e.to_string()),
     }
 }
 

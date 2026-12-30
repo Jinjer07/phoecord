@@ -710,6 +710,7 @@ pub(crate) mod tests {
             autocomplete: miss(),
             quick_switcher: miss(),
             friends_page: miss(),
+            edit_last: miss(),
             voice_join: miss(),
             voice_switch: miss(),
             global_key: miss(),
