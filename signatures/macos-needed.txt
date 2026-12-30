@@ -297,3 +297,7 @@ plugin window_refresh
 attach button
 settings visibility
 element paints
+message row body
+table message_body_render
+table message_body_render_2
+table message_body_render_3
