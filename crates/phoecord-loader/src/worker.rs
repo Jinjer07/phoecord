@@ -864,6 +864,42 @@ fn mac_message_rows(
     Some(layout.render)
 }
 
+/// macOS: ChannelTabs on a Mac (#1657). The bar and its clicks go in as elsewhere; out until a
+/// live test names `channel_tabs`: the channel on screen, from the typing view's render as on x86
+/// ([`crate::hooks::typing::track`]), for the star, and a bookmark's click handed to the client by
+/// `open` (`crate::client_link`). Logs one line either way.
+#[cfg(target_os = "macos")]
+fn mac_shown_channel(
+    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    scan: &crate::hooks::found::Scan<'_>,
+    log: &Logger,
+) {
+    use phoecord_plugins::channel_tabs::PLUGIN_ID;
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    if !config.is_enabled(PLUGIN_ID) {
+        return;
+    }
+    if let Some(why) = crate::hooks::skip::not_run_on_mac("channel_tabs") {
+        return log.log(&format!(
+            "{PLUGIN_ID}: a bookmark opens nothing and the star knows no channel ({why})"
+        ));
+    }
+    if let Err(e) = scan.view_render(crate::found::View::Typing) {
+        return log.log(&format!("{PLUGIN_ID}: the star knows no channel ({e})"));
+    }
+    if !crate::hooks::view_layout::set_typing_shift() {
+        return log.log(&format!(
+            "{PLUGIN_ID}: the star knows no channel (the typing view's fields are not known on this build)"
+        ));
+    }
+    crate::hooks::typing::track(hooks, crate::hooks::ProcessMemory);
+    log.log(&format!(
+        "{PLUGIN_ID}: the channel on screen for the star, and a bookmark's click handed to the \
+         client by `open`, not run on a Mac before"
+    ));
+}
+
 /// macOS: [`typing_surface`], held back until it has run on a Mac, where the typing view's render is
 /// found (Stable 2.0.102170; on Canary 2.0.102275 the code generic over the view that calls it).
 #[cfg(target_os = "macos")]
@@ -1062,6 +1098,7 @@ pub fn prepare_macos_views(
     quest_card_surface(&mut hooks, scan, base, log);
     media_buttons_surface(&mut hooks, scan, base, log);
     mac_typing_surface(&mut hooks, scan, base, log);
+    mac_shown_channel(&mut hooks, scan, log);
     // ImageZoom's zoom and lens in the client's viewer, out until a live test.
     let tried = crate::hooks::skip::not_run_on_mac("image_zoom").map_or(Ok(()), Err);
     image_zoom_surface(&mut hooks, Some(scan.build), tried, log);
