@@ -681,6 +681,14 @@ pub fn serve_connection<R: BufRead, W: Write>(
                 );
             }
             Msg::VoiceSub => break serve_voice(&mut writer, GATE_TICK),
+            Msg::InCallSub => {
+                break serve_in_call(
+                    &mut writer,
+                    phoecord_plugins::collapsible_ui::in_call,
+                    IN_CALL_EVERY,
+                    GATE_TICK,
+                );
+            }
             Msg::RolesSub => break serve_roles(&mut writer, GATE_TICK),
             Msg::RoleMenusSub => break serve_role_menus(&mut writer, GATE_TICK),
             Msg::VoiceColorsSub => break serve_voice_colors(&mut writer, GATE_TICK),
@@ -748,6 +756,7 @@ pub fn serve_connection<R: BufRead, W: Write>(
             | Msg::TranslatePush { .. }
             | Msg::FakeNitroPush { .. }
             | Msg::VoicePush { .. }
+            | Msg::InCallPush { .. }
             | Msg::RolesPush { .. }
             | Msg::RoleMenusPush { .. }
             | Msg::VoiceColorsPush { .. }
@@ -1438,6 +1447,33 @@ fn serve_voice<W: Write>(writer: &mut W, tick: Duration) -> String {
         if wait_changed(seen, tick) != seen {
             std::thread::sleep(GATE_DEBOUNCE);
         }
+    }
+}
+
+/// How often CollapsibleUI's note of the call is looked at for `in_call.sub`: as often as the
+/// loader's thread looks at it.
+const IN_CALL_EVERY: Duration = Duration::from_millis(500);
+
+/// Pushes whether you are in a call (`now`, CollapsibleUI's note) to the loader: at once, then
+/// each change, looked at every `every`, and the same again at least every `tick` as a keep-alive.
+/// Returns why it ended, for the log.
+fn serve_in_call<W: Write>(
+    writer: &mut W,
+    now: impl Fn() -> Option<bool>,
+    every: Duration,
+    tick: Duration,
+) -> String {
+    let mut sent: Option<(Option<bool>, std::time::Instant)> = None;
+    loop {
+        let in_call = now();
+        let due = sent.is_none_or(|(was, at)| was != in_call || at.elapsed() >= tick);
+        if due {
+            if let Err(e) = reply_to(writer, &Msg::InCallPush { in_call }) {
+                return format!("in call push: write failed: {e}");
+            }
+            sent = Some((in_call, std::time::Instant::now()));
+        }
+        std::thread::sleep(every);
     }
 }
 
@@ -2530,6 +2566,53 @@ mod tests {
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
+    }
+
+    /// What `serve_in_call` wrote, as messages.
+    fn in_call_pushes(w: &Limited) -> Vec<Msg> {
+        w.lines
+            .split_inclusive(|b| *b == b'\n')
+            .map(|l| ipc::decode_line(l).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn the_call_is_pushed_when_it_changes_and_again_as_a_keep_alive() {
+        // The last answer changes too: the write after the third fails and ends the loop.
+        let answers = [
+            None,
+            None,
+            Some(false),
+            Some(false),
+            Some(true),
+            Some(true),
+            None,
+        ];
+        let asked = std::cell::Cell::new(0);
+        let now = || {
+            let at = asked.get();
+            asked.set(at + 1);
+            answers[at.min(answers.len() - 1)]
+        };
+        let mut w = Limited {
+            left: 3,
+            lines: Vec::new(),
+        };
+        let hour = Duration::from_secs(3600);
+        let end = serve_in_call(&mut w, now, Duration::ZERO, hour);
+        assert!(end.contains("write failed"), "{end}");
+        let push = |in_call| Msg::InCallPush { in_call };
+        assert_eq!(
+            in_call_pushes(&w),
+            vec![push(None), push(Some(false)), push(Some(true))]
+        );
+        // Each look is a keep-alive once the tick is over.
+        let mut w = Limited {
+            left: 2,
+            lines: Vec::new(),
+        };
+        serve_in_call(&mut w, || Some(false), Duration::ZERO, Duration::ZERO);
+        assert_eq!(in_call_pushes(&w), vec![push(Some(false)); 2]);
     }
 
     #[test]

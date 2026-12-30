@@ -107,6 +107,7 @@ pub mod banner;
 pub mod behaviour;
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub mod browser;
+pub mod call_feed;
 pub mod call_timer;
 /// NoAccidentalCalls: the DM header's call buttons function replaced as a whole (task 2.4.23).
 pub mod calls;
