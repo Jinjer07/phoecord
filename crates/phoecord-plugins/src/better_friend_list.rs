@@ -10,7 +10,7 @@
 //!   ([`Counts::of_tab`]).
 //!
 //! The page is native code: the loader puts the client's own rows in order as the client gathers
-//! them (`phoecord_loader::hooks::friends_page`, Windows and Linux x86-64), so scrolling, search,
+//! them (`phoecord_loader::hooks::friends_page`, Windows, Linux and, to try, macOS), so scrolling, search,
 //! clicks and menus stay the client's. A row says who it is, their status and what they are to
 //! you. Since when, and how many there are of each kind, comes from the gateway ([`People`]):
 //! `READY`'s `relationships` and presences, then `RELATIONSHIP_*` and `PRESENCE_UPDATE`.
@@ -19,6 +19,7 @@
 //! settings are live.
 
 use crate::friend_invites::iso_unix;
+use crate::names::Reads;
 use crate::state::{dispatch_data, is_one_of};
 use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
 use serde::{Deserialize, Serialize};
@@ -247,7 +248,7 @@ struct Person {
     since: Option<i64>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Account {
     people: HashMap<u64, Person>,
     /// Everyone whose presence came without a server and is not offline. Presences may come before
@@ -271,6 +272,31 @@ pub enum Told {
 /// The most people one [`Told`] carries, so a line to the loader stays small.
 const TOLD_USERS: usize = 1_000;
 
+/// What changed of one account's people, for a loader that sees no gateway (macOS): the proxy takes
+/// it from [`People::changes`], the loader gives it to [`People::pushed`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Change {
+    pub account: u64,
+    /// The account's first one: what was known of it before is forgotten.
+    pub reset: bool,
+    /// New or changed: the user, the relationship type and since when.
+    pub people: Vec<(u64, u8, Option<i64>)>,
+    pub gone: Vec<u64>,
+    pub online: Vec<u64>,
+    pub offline: Vec<u64>,
+}
+
+/// What a loader was already told ([`People::changes`]).
+#[derive(Debug, Default)]
+pub struct Sent(HashMap<u64, Account>);
+
+/// The items in pieces one [`Change`] may carry, in the order of their ids.
+fn pieces<T: Ord + Clone>(items: impl Iterator<Item = T>) -> Vec<Vec<T>> {
+    let mut items = items.collect::<Vec<_>>();
+    items.sort_unstable();
+    items.chunks(TOLD_USERS).map(<[T]>::to_vec).collect()
+}
+
 #[derive(Debug, Default)]
 struct Known {
     accounts: HashMap<u64, Account>,
@@ -286,6 +312,8 @@ pub struct People {
     version: AtomicU64,
     /// Counts every change, presences too.
     moves: AtomicU64,
+    /// The dispatches read, for [`People::wait`].
+    reads: Reads,
 }
 
 /// The one model of the process.
@@ -436,6 +464,116 @@ impl People {
             self.moves.fetch_add(1, Ordering::Release);
         } else {
             self.changed();
+        }
+        self.reads.one_more();
+    }
+
+    /// The number of dispatches so far that can change someone.
+    #[must_use]
+    pub fn seen(&self) -> u64 {
+        *self.reads.lock()
+    }
+
+    /// Waits up to `limit` for such a dispatch after the first `seen`; returns their number then.
+    pub fn wait(&self, seen: u64, limit: Duration) -> u64 {
+        self.reads.wait(seen, limit)
+    }
+
+    /// What brings a loader that was told `sent` to what is known now, in pieces of a bounded size;
+    /// `sent` is that afterwards.
+    pub fn changes(&self, sent: &mut Sent) -> Vec<Change> {
+        let known = self.known.read().unwrap_or_else(PoisonError::into_inner);
+        let mut out = Vec::new();
+        for (&account, own) in &known.accounts {
+            let reset = !sent.0.contains_key(&account);
+            let before = sent.0.entry(account).or_default();
+            // Presences may come before the relationships: only those of known people are told.
+            let online: HashSet<u64> = own
+                .online
+                .iter()
+                .filter(|user| own.people.contains_key(user))
+                .copied()
+                .collect();
+            let new = own
+                .people
+                .iter()
+                .filter(|&(user, person)| before.people.get(user) != Some(person))
+                .map(|(&user, p)| (user, p.relationship, p.since));
+            let gone = before.people.keys().copied();
+            let gone = gone.filter(|user| !own.people.contains_key(user));
+            let of = |put: fn(&mut Change, Vec<u64>), users: Vec<Vec<u64>>| {
+                users.into_iter().map(move |users| {
+                    let mut change = Change {
+                        account,
+                        ..Change::default()
+                    };
+                    put(&mut change, users);
+                    change
+                })
+            };
+            let mut changes = pieces(new)
+                .into_iter()
+                .map(|people| Change {
+                    account,
+                    people,
+                    ..Change::default()
+                })
+                .chain(of(|c, users| c.gone = users, pieces(gone)))
+                .chain(of(
+                    |c, users| c.online = users,
+                    pieces(online.difference(&before.online).copied()),
+                ))
+                .chain(of(
+                    |c, users| c.offline = users,
+                    pieces(before.online.difference(&online).copied()),
+                ))
+                .collect::<Vec<_>>();
+            // An account without anyone is known too.
+            if reset && changes.is_empty() {
+                changes.push(Change {
+                    account,
+                    ..Change::default()
+                });
+            }
+            if let Some(first) = changes.first_mut() {
+                first.reset = reset;
+            }
+            out.append(&mut changes);
+            before.people.clone_from(&own.people);
+            before.online = online;
+        }
+        out
+    }
+
+    /// Takes a [`Change`] the proxy pushed.
+    pub fn pushed(&self, change: &Change) {
+        let mut known = self.known.write().unwrap_or_else(PoisonError::into_inner);
+        if change.reset {
+            known.accounts.insert(change.account, Account::default());
+        }
+        // Without its first one the account stays unknown.
+        let Some(own) = known.accounts.get_mut(&change.account) else {
+            return;
+        };
+        for &(user, relationship, since) in &change.people {
+            let person = Person {
+                relationship,
+                since,
+            };
+            own.people.insert(user, person);
+        }
+        for user in &change.gone {
+            own.people.remove(user);
+        }
+        own.online.extend(&change.online);
+        for user in &change.offline {
+            own.online.remove(user);
+        }
+        drop(known);
+        if change.reset || !change.people.is_empty() || !change.gone.is_empty() {
+            self.changed();
+        } else {
+            self.moves.fetch_add(1, Ordering::Release);
         }
     }
 
@@ -601,6 +739,68 @@ mod tests {
             Some(7),
         );
         people
+    }
+
+    #[test]
+    fn a_loader_without_a_gateway_is_told_everyone_and_then_what_changed() {
+        let (people, loader, mut sent) = (known(), People::default(), Sent::default());
+        let send = |sent: &mut Sent| {
+            let changes = people.changes(sent);
+            changes.iter().for_each(|c| loader.pushed(c));
+            assert_eq!(loader.counts(7), people.counts(7));
+            changes
+        };
+        let first = send(&mut sent);
+        assert!(first[0].reset && !first[0].people.is_empty());
+        assert!(first[1..].iter().all(|c| !c.reset));
+        assert_eq!(
+            loader.since(Some(7), [1, 2, 3].into_iter()),
+            people.since(Some(7), [1, 2, 3].into_iter())
+        );
+        assert_eq!(send(&mut sent), []);
+        // Someone who is nobody to you is not told.
+        let presence = |user: u64, status: &str| {
+            j(&format!(
+                r#"{{"user":{{"id":"{user}"}},"status":"{status}"}}"#
+            ))
+        };
+        people.observe("PRESENCE_UPDATE", &presence(99, "online"), Some(7));
+        assert_eq!(send(&mut sent), []);
+        let (version, moves) = (loader.version(), loader.moves());
+        people.observe("PRESENCE_UPDATE", &presence(1, "offline"), Some(7));
+        people.observe("PRESENCE_UPDATE", &presence(2, "dnd"), Some(7));
+        let change = |change: Change| Change {
+            account: 7,
+            ..change
+        };
+        let online = change(Change {
+            online: vec![2],
+            ..Change::default()
+        });
+        let offline = change(Change {
+            offline: vec![1],
+            ..Change::default()
+        });
+        assert_eq!(send(&mut sent), [online, offline]);
+        assert_eq!(loader.version(), version, "a status is no new date");
+        assert_ne!(loader.moves(), moves);
+        people.observe("RELATIONSHIP_REMOVE", &j(r#"{"id":"2"}"#), Some(7));
+        send(&mut sent);
+        assert_ne!(loader.version(), version);
+        // A new connection of the loader starts anew; an account without anyone is known.
+        people.observe("READY", &j(r#"{"user":{"id":"8"}}"#), None);
+        send(&mut sent);
+        assert_eq!(loader.counts(8), Some(Counts::default()));
+        let again = People::default();
+        for change in people.changes(&mut Sent::default()) {
+            again.pushed(&change);
+        }
+        assert_eq!(again.accounts(), people.accounts());
+        assert_eq!(again.counts(7), people.counts(7));
+        // What does not begin with an account's first change is not taken.
+        let late = People::default();
+        late.pushed(&change(Change::default()));
+        assert_eq!(late.counts(7), None);
     }
 
     fn row(user: u64, status: u8, relationship: u8) -> Row {

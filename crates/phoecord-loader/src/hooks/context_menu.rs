@@ -1927,7 +1927,7 @@ extern "C" fn on_dm(user: u64, channel: u64) {
     not(target_os = "macos"),
     allow(clippy::unnecessary_wraps, reason = "only the macOS stub can fail")
 )]
-fn entry_for(detour: *const ()) -> Result<*const (), HookError> {
+pub(in crate::hooks) fn entry_for(detour: *const ()) -> Result<*const (), HookError> {
     #[cfg(target_os = "macos")]
     let detour = crate::macos::call::sret_entry(detour as usize)? as *const ();
     Ok(detour)
@@ -1938,7 +1938,7 @@ fn entry_for(detour: *const ()) -> Result<*const (), HookError> {
     not(target_os = "macos"),
     allow(clippy::unnecessary_wraps, reason = "only the macOS thunk can fail")
 )]
-fn callable(original: usize) -> Result<usize, HookError> {
+pub(in crate::hooks) fn callable(original: usize) -> Result<usize, HookError> {
     #[cfg(target_os = "macos")]
     let original = crate::macos::call::sret_thunk(original)?;
     Ok(original)

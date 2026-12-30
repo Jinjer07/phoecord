@@ -686,6 +686,13 @@ pub fn serve_connection<R: BufRead, W: Write>(
             Msg::StreamerSub { pid } => {
                 break crate::streamer_relay::shared().serve(&mut writer, pid, GATE_TICK);
             }
+            Msg::PeopleSub => {
+                break serve_people(
+                    &mut writer,
+                    &phoecord_plugins::better_friend_list::shared_people(),
+                    GATE_TICK,
+                );
+            }
             Msg::SpotifySub => {
                 #[cfg(windows)]
                 crate::media::watch();
@@ -742,6 +749,7 @@ pub fn serve_connection<R: BufRead, W: Write>(
             | Msg::RolesPush { .. }
             | Msg::VoiceColorsPush { .. }
             | Msg::StreamerPush { .. }
+            | Msg::PeoplePush { .. }
             | Msg::SpotifyPush { .. }
             | Msg::MicPush { .. }
             | Msg::ReplayPush { .. }
@@ -1521,6 +1529,44 @@ fn serve_voice_colors<W: Write>(writer: &mut W, tick: Duration) -> String {
     format!("voice colours push: write failed: {e}")
 }
 
+/// Pushes your accounts' people to the loader: all of them once they are known, then what changed; a
+/// keep-alive until then and at each tick. Returns why it ended, for the log.
+fn serve_people<W: Write>(
+    writer: &mut W,
+    people: &phoecord_plugins::better_friend_list::People,
+    tick: Duration,
+) -> String {
+    let mut sent = phoecord_plugins::better_friend_list::Sent::default();
+    loop {
+        let seen = people.seen();
+        let lines = people_lines(people.changes(&mut sent));
+        if let Err(e) = lines.iter().try_for_each(|m| reply_to(writer, m)) {
+            return format!("people push: write failed: {e}");
+        }
+        if people.wait(seen, tick) != seen {
+            std::thread::sleep(GATE_DEBOUNCE);
+        }
+    }
+}
+
+/// The `people.push` lines of `changes`, or a keep-alive.
+fn people_lines(mut changes: Vec<phoecord_plugins::better_friend_list::Change>) -> Vec<Msg> {
+    if changes.is_empty() {
+        changes.push(Default::default());
+    }
+    changes
+        .into_iter()
+        .map(|c| Msg::PeoplePush {
+            account: c.account,
+            reset: c.reset,
+            people: c.people,
+            gone: c.gone,
+            online: c.online,
+            offline: c.offline,
+        })
+        .collect()
+}
+
 type FontSnapshot = (
     u64,
     Option<phoecord_transport::fonts::CachedPack>,
@@ -2276,6 +2322,34 @@ mod tests {
             voice_changes(None, &InVoice::new()),
             [push(true, &[], &[], &[], &[])]
         );
+    }
+
+    #[test]
+    fn a_full_people_push_fits_its_lines() {
+        use phoecord_plugins::better_friend_list::{People, Sent};
+        let people = People::default();
+        assert_eq!(people_lines(people.changes(&mut Sent::default())).len(), 1);
+        let list = (0..2_500u64)
+            .map(|i| {
+                let id = u64::MAX - i;
+                format!(r#"{{"id":"{id}","type":1,"since":"2024-05-01T10:00:00+00:00"}}"#)
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let ready = format!(r#"{{"user":{{"id":"7"}},"relationships":[{list}]}}"#);
+        people.observe(
+            "READY",
+            &phoecord_core::Val::from_json(serde_json::from_str(&ready).unwrap()),
+            None,
+        );
+        let lines = people_lines(people.changes(&mut Sent::default()));
+        assert_eq!(lines.len(), 3);
+        for (i, line) in lines.iter().enumerate() {
+            assert!(ipc::encode_line(line).unwrap().len() < ipc::MAX_LINE);
+            assert!(
+                matches!(line, Msg::PeoplePush { account: 7, reset, .. } if *reset == (i == 0))
+            );
+        }
     }
 
     #[test]

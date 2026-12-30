@@ -13,11 +13,15 @@
 //! - the tabs' texts: the number is added to the text the client made ([`add`]).
 //!
 //! Everything read is checked first; the first thing that is not as the locator said turns the
-//! part off for this run, with a line in the log. x86-64, Windows and Linux.
+//! part off for this run, with a line in the log. x86-64 Windows and Linux; on macOS arm64 to try
+//! (`PHOECORD_MAC_TRY=friends_page`), where the people come from the proxy ([`feed`]).
 //! `[plugins.better_friend_list]`, off by default: `enabled` is read when the client starts, the
 //! settings again after each edit of the settings page.
 
-#![cfg_attr(not(all(native_hooks, target_arch = "x86_64")), allow(dead_code))]
+#![cfg_attr(
+    not(all(native_hooks, any(target_arch = "x86_64", target_os = "macos"))),
+    allow(dead_code)
+)]
 
 use crate::hooks::abi::Memory;
 use crate::ui::context_menu::{HEAP_FORM, STATIC_FORM};
@@ -285,14 +289,59 @@ unsafe fn add(
     true
 }
 
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+/// Keeps your accounts' people as the proxy pushes them, for the life of the process: on macOS the
+/// loader sees no gateway event. Called once, when the detours are in.
+#[cfg(target_os = "macos")]
+pub fn feed() {
+    let people = better_friend_list::shared_people();
+    super::voice_feed::subscribe("people", crate::ipc::Msg::PeopleSub, move |mut r| {
+        read_pushes(&mut r, &people)
+    });
+}
+
+/// Reads `people.push` lines from `r` into `people` until the connection ends. Returns why.
+#[cfg(any(target_os = "macos", test))]
+fn read_pushes<R: std::io::BufRead>(r: &mut R, people: &People) -> String {
+    use crate::ipc::{self, Msg, Read1};
+    loop {
+        match ipc::read_line(r) {
+            Err(e) => return format!("read failed: {e}"),
+            Ok(Err(e)) => return format!("bad line: {e}"),
+            Ok(Ok(Read1::Eof)) => return "closed".into(),
+            Ok(Ok(Read1::Line(line))) => match ipc::decode_line(&line) {
+                // A keep-alive.
+                Ok(Msg::PeoplePush { account: 0, .. }) => {}
+                Ok(Msg::PeoplePush {
+                    account,
+                    reset,
+                    people: put,
+                    gone,
+                    online,
+                    offline,
+                }) => people.pushed(&better_friend_list::Change {
+                    account,
+                    reset,
+                    people: put,
+                    gone,
+                    online,
+                    offline,
+                }),
+                Ok(_) => return "not a people.push".into(),
+                Err(e) => return format!("bad line: {e}"),
+            },
+        }
+    }
+}
+
+#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 pub use install::prepare_configured;
 
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 mod install {
     use super::{EDITS, Gathered, ID, NO_INCOMING, Stamp, TABS, chosen};
-    use crate::hook::HookSet;
+    use crate::hook::{HookError, HookSet};
     use crate::hooks::ProcessMemory;
+    use crate::hooks::context_menu::{callable, entry_for};
     use crate::hooks::frames::Frames;
     use crate::hooks::pending_redraw::PendingRedraws;
     use crate::hooks::quick_switcher::reorder;
@@ -311,7 +360,7 @@ mod install {
 
     type ListFn = unsafe extern "C-unwind" fn(usize, usize, usize, usize) -> usize;
     type GatherFn = unsafe extern "C-unwind" fn(usize, usize) -> usize;
-    type LabelFn = unsafe extern "C-unwind" fn(usize, u8) -> usize;
+    type LabelFn = unsafe extern "C-unwind" fn(usize, usize) -> usize;
     type AllocFn = unsafe extern "C-unwind" fn(usize, usize) -> *mut u8;
     type DeallocFn = unsafe extern "C-unwind" fn(*mut u8, usize, usize);
 
@@ -384,15 +433,10 @@ mod install {
         // SAFETY (both): the unique match of its locator in this image, which read there what the
         // function takes and writes.
         let both = unsafe {
-            set.add((base + at.list) as *const (), list as ListFn as *const ())
-                .map(|hook| hook.original() as usize)
-                .and_then(|list| {
-                    let hook = set.add(
-                        (base + at.gather) as *const (),
-                        gather as GatherFn as *const (),
-                    )?;
-                    Ok((list, hook.original() as usize))
-                })
+            detour(set, base + at.list, list as ListFn as *const ()).and_then(|list| {
+                let gather = detour(set, base + at.gather, gather as GatherFn as *const ())?;
+                Ok((list, gather))
+            })
         };
         let (list, gather) = match both {
             Ok(both) => both,
@@ -445,16 +489,33 @@ mod install {
         Some(on)
     }
 
+    /// Adds a detour that takes where to write the result first, as x86-64 passes it; how it calls
+    /// the original in the same way.
+    ///
+    /// # Safety
+    /// As [`HookSet::add`], and the function at `at` writes its result through a pointer.
+    unsafe fn detour(set: &mut HookSet, at: usize, detour: *const ()) -> Result<usize, HookError> {
+        let detour = entry_for(detour)?;
+        // SAFETY: forwarded from the caller's contract.
+        let hook = unsafe { set.add(at as *const (), detour) }?;
+        callable(hook.original() as usize)
+    }
+
     fn prepare_label(
         set: &mut HookSet,
         base: usize,
         at: TabLabel,
         allocator: Allocator,
     ) -> Result<Label, String> {
+        let before = set.len();
         // SAFETY: the unique match of its locator in this image.
-        let hook = unsafe { set.add((base + at.text) as *const (), label as LabelFn as *const ()) };
+        let original = unsafe { detour(set, base + at.text, label as LabelFn as *const ()) };
+        let original = original.map_err(|e| {
+            let _ = set.roll_back(before);
+            e.to_string()
+        })?;
         Ok(Label {
-            original: hook.map_err(|e| e.to_string())?.original() as usize,
+            original,
             at,
             alloc: base + allocator.alloc,
             dealloc: base + allocator.dealloc,
@@ -682,7 +743,8 @@ mod install {
         returned
     }
 
-    unsafe extern "C-unwind" fn label(out: usize, tab: u8) -> usize {
+    /// `tab` is a byte; the client leaves whatever it had in the rest of the register.
+    unsafe extern "C-unwind" fn label(out: usize, tab: usize) -> usize {
         let state = state();
         let Some(label) = &state.label else {
             // Not reachable: this hook is in the set only with its `Label`.
@@ -693,7 +755,11 @@ mod install {
             let original: LabelFn = std::mem::transmute(label.original);
             original(out, tab)
         };
-        if panic::catch_unwind(AssertUnwindSafe(|| after_label(state, label, out, tab))).is_err() {
+        if panic::catch_unwind(AssertUnwindSafe(|| {
+            after_label(state, label, out, (tab & 0xff) as u8)
+        }))
+        .is_err()
+        {
             label.broken.store(true, Ordering::Relaxed);
         }
         returned
@@ -963,6 +1029,41 @@ mod tests {
             unsafe { crate::hooks::quick_switcher::reorder(first as *mut u8, WIDE, &order) };
         }
         println!("a thousand rows: {:?}", start.elapsed() / RUNS);
+    }
+
+    #[test]
+    fn the_proxys_pushes_fill_the_people() {
+        use crate::ipc::{Msg, encode_line};
+        let push = |account, reset, people: &[(u64, u8, Option<i64>)], online: &[u64]| {
+            encode_line(&Msg::PeoplePush {
+                account,
+                reset,
+                people: people.to_vec(),
+                gone: vec![],
+                online: online.to_vec(),
+                offline: vec![],
+            })
+            .unwrap()
+        };
+        let people = People::default();
+        let lines = [
+            push(0, false, &[], &[]),
+            push(7, true, &[(1, 1, Some(30)), (2, 2, None)], &[]),
+            push(7, false, &[], &[1]),
+        ];
+        assert_eq!(
+            read_pushes(&mut lines.concat().as_slice(), &people),
+            "closed"
+        );
+        assert_eq!(people.since(Some(7), [1, 2].into_iter()), [Some(30), None]);
+        let counts = people.counts(7).unwrap();
+        assert_eq!((counts.all, counts.online, counts.blocked), (1, 1, 1));
+        assert_eq!(people.accounts().len(), 1, "a keep-alive is no account");
+        let other = encode_line(&Msg::PeopleSub).unwrap();
+        assert_eq!(
+            read_pushes(&mut other.as_slice(), &people),
+            "not a people.push"
+        );
     }
 
     #[test]

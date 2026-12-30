@@ -658,6 +658,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let column = prepare_no_mosaic(log, &mut set, base);
     let headers = prepare_role_headers(log, &mut set, scan, base);
     let voices = prepare_voice_colours(log, &mut set, scan, base);
+    let friends = prepare_friends_page(log, &mut set, base);
     let edit_last = prepare_edit_last(log, &mut set, base);
     let badges = prepare_badge_play(log, &mut set, base);
     let trust = prepare_always_trust(log, &mut set, scan, base);
@@ -688,6 +689,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && column.is_none()
         && headers.is_none()
         && voices.is_none()
+        && friends.is_none()
         && edit_last.is_none()
         && badges.is_none()
         && trust.is_none()
@@ -760,9 +762,12 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
             if voices.is_some() {
                 crate::hooks::role_feed::start_voices();
             }
+            if friends.is_some() {
+                crate::hooks::friends_page::feed();
+            }
             for on in [
                 quotes, split, search, viewer, emojis, gif_paste, codecs, column, headers, voices,
-                edit_last, badges, trust, jump, format, organized,
+                friends, edit_last, badges, trust, jump, format, organized,
             ]
             .into_iter()
             .flatten()
@@ -1775,6 +1780,27 @@ fn prepare_badge_play(log: &Logger, set: &mut crate::hook::HookSet, base: usize)
         Ok(()) => Some(format!("{ID}: animated badges play")),
         Err(e) => off(&e.to_string()),
     }
+}
+
+/// BetterFriendList's detours on the Friends page (#1657), if the plugin is on. What to log once the
+/// detours are installed. Out until a live test (`skip::not_run_on_mac`).
+fn prepare_friends_page(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{friends_page, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || !config.is_enabled(friends_page::ID) {
+        return None;
+    }
+    if let Some(why) = skip::not_run_on_mac("friends_page") {
+        log.log(&format!("{}: off ({why})", friends_page::ID));
+        return None;
+    }
+    // SAFETY: the structural locators ran on the client's image, which is at `base`.
+    unsafe { friends_page::prepare_configured(log, set, base, &config) }
 }
 
 /// AlwaysTrust's checks the user switched on (#1657): no question before an app link or a

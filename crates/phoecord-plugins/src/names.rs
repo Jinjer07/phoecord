@@ -614,24 +614,24 @@ pub struct Names {
 }
 
 /// How many dispatches of one kind were read, and who waits for the next.
-#[derive(Default)]
-struct Reads {
+#[derive(Debug, Default)]
+pub(crate) struct Reads {
     count: Mutex<u64>,
     changed: Condvar,
 }
 
 impl Reads {
-    fn lock(&self) -> MutexGuard<'_, u64> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, u64> {
         self.count.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn one_more(&self) {
+    pub(crate) fn one_more(&self) {
         *self.lock() += 1;
         self.changed.notify_all();
     }
 
     /// Waits up to `limit` for one after the first `seen`; returns their number then.
-    fn wait(&self, seen: u64, limit: Duration) -> u64 {
+    pub(crate) fn wait(&self, seen: u64, limit: Duration) -> u64 {
         *self
             .changed
             .wait_timeout_while(self.lock(), limit, |count| *count == seen)

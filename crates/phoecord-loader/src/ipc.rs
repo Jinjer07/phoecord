@@ -69,6 +69,8 @@
 //! | `roles.sub` | loader → proxy | the roles' colours (RoleColorEverywhere's role headers in a macOS member list); the proxy keeps this connection and pushes `roles.push` lines on it |
 //! | `streamer.sub` | loader → proxy | `pid?`; the loader has the client's streamer mode switch (StreamerModeOnStream on macOS); the proxy keeps this connection and pushes `streamer.push` lines on it |
 //! | `streamer.push` | proxy → loader | `on?` (switch it on or off; a line without it is a keep-alive) |
+//! | `people.sub` | loader → proxy | your friends, requests and blocked people (BetterFriendList's order and counts on macOS); the proxy keeps this connection and pushes `people.push` lines on it |
+//! | `people.push` | proxy → loader | `account`, `reset?` (an account's first line), `people` (`[id, relationship, since?]`, put), `gone`, `online` and `offline` (ids) |
 //! | `roles.push` | proxy → loader | `reset?`, `colors` (pairs of role id and `0xRRGGBB`, put), `remove` (role ids that no longer have one); see [`role_lines`] |
 //! | `voice.colors.sub` | loader → proxy | the role colours of who is in voice (RoleColorEverywhere's voice names in a macOS channel list); the proxy keeps this connection and pushes `voice.colors.push` lines on it |
 //! | `voice.colors.push` | proxy → loader | `reset?`, `colors` (pairs of user id and `[server id, 0xRRGGBB]`, put), `remove` (user ids that left voice or have no colour there); see [`voice_color_lines`] |
@@ -675,6 +677,28 @@ pub enum Msg {
     StreamerPush {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         on: Option<bool>,
+    },
+    /// Subscribe to your friends, requests and blocked people of each account: the loader orders the
+    /// Friends page and counts its tabs for BetterFriendList, and sees no gateway itself (macOS). An
+    /// older proxy drops the connection: nobody's date is known and the tabs get no numbers.
+    #[serde(rename = "people.sub")]
+    PeopleSub,
+    /// A change to `account`'s people (pushed on `people.sub`; the fields of
+    /// `phoecord_plugins::better_friend_list::Change`). `account` 0 is a keep-alive.
+    #[serde(rename = "people.push")]
+    PeoplePush {
+        #[serde(default)]
+        account: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reset: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        people: Vec<(u64, u8, Option<i64>)>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        gone: Vec<u64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        online: Vec<u64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        offline: Vec<u64>,
     },
     /// Subscribe to the role colours of the people in voice: the loader draws RoleColorEverywhere's
     /// voice names and sees no gateway itself (macOS). An older proxy drops the connection, and the

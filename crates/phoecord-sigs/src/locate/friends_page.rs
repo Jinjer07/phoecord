@@ -15,15 +15,17 @@
 //! - the gathering copies the status and the relationship from the list's item, one byte after the
 //!   other ([`copies_bytes_side_by_side`]).
 //!
-//! The tabs' texts come from one function with a jump table on the tab's number; which number is
-//! which tab is read from the keys its cases load.
+//! The tabs' texts come from one function that branches on the tab's number, through a jump table
+//! or, on arm64, by comparing ([`compared_case`]); which number is which tab is read from the keys
+//! its cases load.
 //!
 //! Windows and Linux x86-64, and macOS arm64, whose loads and compares are read as one
 //! ([`crate::locate::fold_compares`]).
 
 use crate::{
     Found,
-    index::{Func, Index, Op, Step, Value},
+    arm64::Insn,
+    index::{Func, Index, Isa, Native, Op, Step, Value},
     one, only,
 };
 
@@ -229,8 +231,35 @@ fn gathers(ix: &Index<'_>, func: &Func<'_>, row_size: usize) -> bool {
 }
 
 /// Whether `steps` write the pointer of an empty `Vec` of 8-aligned items into its second word.
+/// arm64 stores it as one pair with the capacity, which is read as two stores.
 fn writes_empty_vec(steps: &[Step]) -> bool {
-    crate::locate::imm_stores(steps)
+    let single = steps
+        .iter()
+        .flat_map(|step| match step.op {
+            Op::StorePair {
+                values: [first, second],
+                base,
+                offset,
+                size,
+            } => {
+                let store = |value, offset, writes| Step {
+                    op: Op::Store {
+                        value: Value::Reg(value),
+                        base,
+                        offset,
+                        size,
+                    },
+                    writes,
+                    ..*step
+                };
+                let second = store(second, offset + isize::from(size), step.writes);
+                [Some(store(first, offset, 0)), Some(second)]
+            }
+            _ => [Some(*step), None],
+        })
+        .flatten()
+        .collect::<Vec<_>>();
+    crate::locate::imm_stores(&single)
         .iter()
         .any(|&(value, size, _, offset)| value == 8 && size == 8 && offset == 8)
 }
@@ -270,14 +299,20 @@ fn copies_bytes_side_by_side(steps: &[Step]) -> bool {
 fn tab_label(ix: &Index<'_>) -> Found<TabLabel> {
     let text = loader(ix, ALL, LABEL)?;
     let steps = text.steps();
-    let table = only(tables(&steps), "friends tabs jump table")?;
-    let cases = (0..TABS)
-        .map_while(|n| {
-            let to = ix.image.read_u32(table + 4 * n)? as i32;
-            let case = table.checked_add_signed(to as isize)?;
-            (text.start..text.end).contains(&case).then_some(case)
-        })
-        .collect::<Vec<_>>();
+    let cases = if ix.isa == Isa::Aarch64 {
+        (0..TABS)
+            .map_while(|tab| compared_case(&steps, tab))
+            .collect::<Vec<_>>()
+    } else {
+        let table = only(tables(&steps), "friends tabs jump table")?;
+        (0..TABS)
+            .map_while(|n| {
+                let to = ix.image.read_u32(table + 4 * n)? as i32;
+                let case = table.checked_add_signed(to as isize)?;
+                (text.start..text.end).contains(&case).then_some(case)
+            })
+            .collect()
+    };
     let tab = |key: &[u8]| {
         let keys = ix.text(key);
         let numbers = cases
@@ -295,6 +330,60 @@ fn tab_label(ix: &Index<'_>) -> Found<TabLabel> {
         pending: tab(b"PENDING")?,
         blocked: tab(b"BLOCKED")?,
     })
+}
+
+/// Where arm64 code that compares the tab's number with one constant after another goes for `tab`:
+/// the first instruction there that is no compare of it and no branch. `None` when a branch asks
+/// something else.
+fn compared_case(steps: &[Step], tab: usize) -> Option<usize> {
+    const MOST: usize = 4 * TABS;
+    let (mut n, number) = steps
+        .iter()
+        .enumerate()
+        .find_map(|(n, step)| match step.native {
+            Native::Arm64(Insn::CmpImm { rn: reg, .. } | Insn::Cbz { rt: reg, .. }) => {
+                Some((n, reg))
+            }
+            _ => None,
+        })?;
+    let mut with = None;
+    for _ in 0..MOST {
+        let step = steps.get(n)?;
+        let Native::Arm64(insn) = step.native else {
+            return None;
+        };
+        let to = match insn {
+            Insn::CmpImm { rn, imm, .. } if rn == number => {
+                with = Some(imm);
+                None
+            }
+            Insn::BCond { cond, target } => {
+                let with = with?;
+                let holds = match cond {
+                    0 => tab == with,
+                    1 => tab != with,
+                    2 | 10 => tab >= with,
+                    3 | 11 => tab < with,
+                    8 | 12 => tab > with,
+                    9 | 13 => tab <= with,
+                    _ => return None,
+                };
+                holds.then_some(target)
+            }
+            Insn::Cbz {
+                rt,
+                nonzero,
+                target,
+            } if rt == number => ((tab != 0) == nonzero).then_some(target),
+            Insn::B { target } => Some(target),
+            _ => return Some(step.at),
+        };
+        n = match to {
+            Some(to) => steps.binary_search_by_key(&to, |step| step.at).ok()?,
+            None => n + 1,
+        };
+    }
+    None
 }
 
 /// The tables of 4-byte offsets `steps` jump through: an address, then a load from it by index.
@@ -428,6 +517,60 @@ mod tests {
         let others = [store(Value::Imm(0), 8), store(Value::Imm(8), 0x10)];
         assert!(!writes_empty_vec(&steps(&others)));
         assert!(!writes_empty_vec(&steps(&[store(Value::Reg(0), 8)])));
+        // arm64: `mov w8, #8`, `stp xzr, x8, [x3]`.
+        let imm = Op::Imm { reg: 8, value: 8 };
+        let pair = |offset| Op::StorePair {
+            values: [31, 8],
+            base: OTHER,
+            offset,
+            size: 8,
+        };
+        assert!(writes_empty_vec(&steps(&[imm, pair(0)])));
+        assert!(!writes_empty_vec(&steps(&[imm, pair(8)])));
+        assert!(!writes_empty_vec(&steps(&[pair(0)])));
+    }
+
+    /// The branches of the tabs' texts as both macOS builds write them; each case is one `ret`.
+    #[test]
+    fn compares_lead_to_a_tabs_case() {
+        use crate::image::{Format, FunctionStarts, Segment};
+        use crate::index::test_image::{BASE, image};
+        const CODE: [u32; 16] = [
+            0x1200_1C09, // and w9, w0, #0xff
+            0x7100_093F, // cmp w9, #0x2
+            0x5400_00AC, // b.gt 7
+            0x3400_0129, // cbz w9, 12
+            0x7100_053F, // cmp w9, #0x1
+            0x5400_0101, // b.ne 13
+            0xD65F_03C0, // ret: 1
+            0x7100_0D3F, // cmp w9, #0x3
+            0x5400_00C0, // b.eq 14
+            0x7100_113F, // cmp w9, #0x4
+            0x5400_00A1, // b.ne 15
+            0xD65F_03C0, // ret: 4
+            0xD65F_03C0, // ret: 0
+            0xD65F_03C0, // ret: 2
+            0xD65F_03C0, // ret: 3
+            0xD65F_03C0, // ret: the others
+        ];
+        let bytes = CODE.iter().flat_map(|word| word.to_le_bytes()).collect();
+        let mut img = image(Format::MachO, bytes);
+        img.segments.push(Segment {
+            addr: BASE + 0x400,
+            bytes: std::borrow::Cow::Borrowed(&[1, 0x40]),
+            executable: false,
+            writable: false,
+        });
+        img.function_starts = Some(FunctionStarts::new(BASE + 0x400, 2, BASE - 1));
+        let ix = Index::new(&img, Isa::Aarch64);
+        let steps = ix.func(BASE).unwrap().steps();
+        let cases = (0..7).map(|tab| compared_case(&steps, tab).map(|at| (at - BASE) / 4));
+        assert_eq!(
+            cases.collect::<Vec<_>>(),
+            [12, 6, 13, 14, 11, 15, 15].map(Some)
+        );
+        // Nothing is compared: no case.
+        assert_eq!(compared_case(&steps[11..], 0), None);
     }
 
     #[test]
