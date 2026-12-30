@@ -6080,6 +6080,18 @@ impl<H: crate::hooks::view_wrap::ViewHook> crate::hooks::view_wrap::ViewHook for
     }
 }
 
+/// Whether CollapsibleUI's button and menu go in: on macOS only with
+/// `PHOECORD_MAC_TRY=collapsible_ui` until it has run on a Mac (#1657). Logs why not.
+fn collapsible_ui_here(log: &Logger) -> bool {
+    #[cfg(target_os = "macos")]
+    if let Some(why) = crate::hooks::skip::not_run_on_mac("collapsible_ui") {
+        log.log(&format!("collapsible_ui: off ({why})"));
+        return false;
+    }
+    let _ = log;
+    true
+}
+
 /// Plugin buttons in the title bar (#541), on `ChromeView`'s render beside the toolbox:
 /// registered when a plugin of [`TITLE_BAR_PLUGINS`] is on at start and the element, text, style
 /// (with its layout) and click functions are found. Says in the log why it stays off.
@@ -6096,8 +6108,7 @@ pub fn title_bar_surface(
         .iter()
         .copied()
         .filter(|id| config.is_enabled(id))
-        // Its rules and widths are hooked on Windows and Linux only.
-        .filter(|id| *id != COLLAPSIBLE_UI || !cfg!(target_os = "macos"))
+        .filter(|id| *id != COLLAPSIBLE_UI || collapsible_ui_here(log))
         .collect();
     if wanted.is_empty() {
         return;
@@ -6187,6 +6198,11 @@ pub fn title_bar_surface(
         hooks.add(crate::found::View::App, menu);
         if !crate::hooks::collapsible_ui::start() {
             log.log("collapsible_ui: off, its thread did not start");
+        }
+        #[cfg(target_os = "macos")]
+        {
+            crate::hooks::call_feed::start();
+            log.log("collapsible_ui: the menu on the root view, not run on a Mac before");
         }
     }
     // On macOS `ChromeView`'s render is not located (arm64): the root view spans the title bar, so

@@ -9,11 +9,15 @@
 //! - **The menu** ([`MenuHook`]): on the root view, over everything, as the toasts are; under the
 //!   title bar it would be painted over. Its button is drawn by [`crate::hooks::title_bar`].
 //! - **Keys and the edge**: a `WH_GETMESSAGE` hook on the client's window thread, so they work in
-//!   the client's own window only. Windows only: on Linux the button is there.
+//!   the client's own window only. Windows only: on Linux and macOS the button is there.
+//! - **The call**: on macOS the plugin runs in the proxy, which says whether you are in one
+//!   ([`crate::hooks::call_feed`]).
 //!
 //! **Not run on Phoenix yet.**
 
 use crate::hooks::abi::Memory;
+#[cfg(target_os = "macos")]
+use crate::hooks::call_feed::IN_CALL;
 use crate::hooks::element::{Builders, Placement, holds_element};
 use crate::hooks::element_rules::{self, refresh};
 use crate::hooks::guard::LogFn;
@@ -26,7 +30,9 @@ use crate::ui::collapsible_ui::{
     Ask, Effect, Hidden, Look, Now, Reveal, Settings, Texts, asked, button, menu,
 };
 use crate::ui::kit::Node;
-use phoecord_plugins::collapsible_ui::{PLUGIN_ID, Part, in_call};
+#[cfg(not(target_os = "macos"))]
+use phoecord_plugins::collapsible_ui::in_call;
+use phoecord_plugins::collapsible_ui::{PLUGIN_ID, Part};
 use phoecord_transport::config::{Config, Paths};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -48,6 +54,12 @@ const MENU_PLACE: Placement = Placement {
     from_bottom: false,
     from_left: true,
 };
+
+/// Whether you are in a call, as the plugin knows it.
+#[cfg(target_os = "macos")]
+fn in_call() -> Option<bool> {
+    IN_CALL.now()
+}
 
 /// How often the config and the call are looked at.
 const EVERY: Duration = Duration::from_millis(500);

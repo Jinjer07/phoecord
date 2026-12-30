@@ -6,6 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- macOS: CollapsibleUI can be tried with `PHOECORD_MAC_TRY=collapsible_ui` (#1657): its button in the title bar and its menu, as on Linux; add `sidebar_widths` to hide the server and channel lists too. The proxy says whether you are in a call (`in_call.sub`), so the channel list stays while you are. No keys or window edge on a Mac.
 - macOS: the entries in a role's right-click menu can be tried with `PHOECORD_MAC_TRY=role_menus` (#1657): Copy Role Color, View Role Icon and View Permissions, of BetterRoleContext, BetterRoleDot and PermissionsViewer. A profile's menu gets no Edit Role there. It needs the proxy of the same version, which tells the client the roles. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 
 ### Fixed

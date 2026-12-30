@@ -391,6 +391,18 @@ pub enum Msg {
         #[serde(default)]
         streaming: bool,
     },
+    /// Subscribe to whether you are in a call as CollapsibleUI knows it: the plugin runs in the
+    /// proxy and the loader sees no gateway (macOS). An older proxy drops the connection, and the
+    /// channel list is then never hidden.
+    #[serde(rename = "in_call.sub")]
+    InCallSub,
+    /// Whether you are in a call (pushed on `in_call.sub`), when it changes; `in_call` is absent
+    /// while the plugin saw no session begin. The same again is a keep-alive.
+    #[serde(rename = "in_call.push")]
+    InCallPush {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        in_call: Option<bool>,
+    },
     /// The loader is drawing MentionAvatars but sees only gateway dispatches.
     #[serde(rename = "avatars.sub")]
     AvatarsSub,
@@ -2368,6 +2380,19 @@ mod tests {
             got.extend(add);
         }
         assert_eq!(got, ids);
+    }
+
+    #[test]
+    fn whether_you_are_in_a_call_crosses_the_pipe() {
+        for in_call in [Some(true), Some(false), None] {
+            let push = super::Msg::InCallPush { in_call };
+            let wire = super::encode_line(&push).unwrap();
+            assert_eq!(super::decode_line(&wire).unwrap(), push);
+        }
+        let unknown = super::encode_line(&super::Msg::InCallPush { in_call: None }).unwrap();
+        assert!(!String::from_utf8_lossy(&unknown).contains("in_call\":"));
+        let wire = super::encode_line(&super::Msg::InCallSub).unwrap();
+        assert_eq!(super::decode_line(&wire).unwrap(), super::Msg::InCallSub);
     }
 
     #[test]
