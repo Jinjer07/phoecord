@@ -155,7 +155,8 @@ impl VisibilityGuard {
 /// Pages 9 to 24 switch on flags through a jump table and the rest are
 /// visible, so each copy has `page - 9`, a compare with 15, a branch, and soon
 /// after the table's address. Builds before 2.0.3 open with it; 2.0.3 first
-/// tests a new flag and handles a few pages, about 20 instructions in.
+/// tests a new flag and handles a few pages, about 20 instructions in. The macOS builds since
+/// 2.0.102170 have no range to lower; [`super::settings_visible`] reads the function there.
 pub fn settings_visibility(ix: &Index<'_>) -> Found<Vec<VisibilityGuard>> {
     const HEAD: usize = 32;
     const OPENS: usize = 24;
@@ -986,7 +987,9 @@ fn category_kind(ix: &Index<'_>, addr: usize, key: &[u8]) -> Option<usize> {
 /// 2.0.100825 also loads `us-logout` in a two-call id formatter, so the render
 /// is the one loader that builds a row and pushes it through a push it runs
 /// for every entry.
-fn sidebar_render<'ix>(ix: &'ix Index<'ix>) -> Found<(Func<'ix>, Vec<Step>, usize, usize)> {
+pub(super) fn sidebar_render<'ix>(
+    ix: &'ix Index<'ix>,
+) -> Found<(Func<'ix>, Vec<Step>, usize, usize)> {
     const ID: &[u8] = b"us-logout";
     // Pages, headers, separators and Log Out all go through the push.
     const PUSHES: usize = 3;

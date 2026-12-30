@@ -178,6 +178,8 @@ pub mod settings_menu;
 #[cfg(desktop_locators)]
 pub mod settings_page;
 #[cfg(desktop_locators)]
+pub mod settings_visible;
+#[cfg(desktop_locators)]
 pub mod sounds;
 pub mod spotify;
 pub mod staff;
@@ -1345,13 +1347,24 @@ pub const LOCATORS: &[Locator] = &[
         name: "settings visibility",
         families: DESKTOP,
         run: |ix| {
-            settings::settings_visibility(ix).map(|guards| {
+            let guards = settings::settings_visibility(ix).map(|guards| {
                 guards
                     .iter()
                     .map(|guard| format!("{:#x} (imm8 {:#x})", guard.cmp, guard.imm8()))
                     .collect::<Vec<_>>()
                     .join(", ")
-            })
+            });
+            if guards.is_ok() || !matches!(ix.isa, Isa::Aarch64) {
+                return guards;
+            }
+            let rule = settings_visible::page_rule(ix)?;
+            let page = settings::settings_section(ix)
+                .and_then(|section| settings::settings_carrier(ix, &section))
+                .map_or_else(
+                    |_| String::new(),
+                    |page| format!(", page {page} {}", rule.shows(page)),
+                );
+            Ok(format!("{:#x} (no range to lower{page})", rule.func))
         },
     },
     #[cfg(desktop_locators)]
