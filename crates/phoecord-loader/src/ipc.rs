@@ -712,6 +712,14 @@ pub enum WireTyping {
     Text(String),
 }
 
+/// `phoecord_plugins::state::Quiet` for [`voice_lines`]: this module is built without that crate too
+/// (the installer, the proxy on its own).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WireQuiet {
+    Muted,
+    Deafened,
+}
+
 /// `phoecord_plugins::soundboard_to_voice::Mic` on the wire.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -939,12 +947,7 @@ pub fn logger_lines(reset: bool, marks: Vec<WireMark>, remove: &[u64]) -> Vec<Ms
 
 /// The `voice.push` lines that put `users` in voice and take `remove` out, `reset` on the first.
 /// Always at least one line.
-pub fn voice_lines(
-    reset: bool,
-    users: &[(u64, Option<phoecord_plugins::state::Quiet>)],
-    remove: &[u64],
-) -> Vec<Msg> {
-    use phoecord_plugins::state::Quiet;
+pub fn voice_lines(reset: bool, users: &[(u64, Option<WireQuiet>)], remove: &[u64]) -> Vec<Msg> {
     let mut lines: Vec<Msg> = users
         .chunks(GATE_CHUNK)
         .map(|chunk| {
@@ -955,8 +958,8 @@ pub fn voice_lines(
             Msg::VoicePush {
                 reset: false,
                 open: of(None),
-                muted: of(Some(Quiet::Muted)),
-                deafened: of(Some(Quiet::Deafened)),
+                muted: of(Some(WireQuiet::Muted)),
+                deafened: of(Some(WireQuiet::Deafened)),
                 remove: Vec::new(),
             }
         })
@@ -2227,8 +2230,8 @@ mod tests {
 
     #[test]
     fn a_full_voice_push_fits_its_lines() {
-        use phoecord_plugins::state::Quiet;
-        let kinds = [None, Some(Quiet::Muted), Some(Quiet::Deafened)];
+        use super::WireQuiet;
+        let kinds = [None, Some(WireQuiet::Muted), Some(WireQuiet::Deafened)];
         let users: Vec<_> = (0..super::GATE_CHUNK + 1)
             .map(|i| (u64::MAX - i as u64, kinds[i % 3]))
             .collect();

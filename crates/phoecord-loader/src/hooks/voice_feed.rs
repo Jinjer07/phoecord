@@ -130,9 +130,13 @@ mod tests {
     fn the_proxys_pushes_say_who_gets_which_badge() {
         let voice = InVoice::default();
         voice.lock().insert(8, None);
-        let users = [(1, None), (2, Some(Quiet::Muted)), (3, None)];
+        let users = [(1, None), (2, Some(ipc::WireQuiet::Muted)), (3, None)];
         let mut lines = ipc::voice_lines(true, &users, &[]);
-        lines.extend(ipc::voice_lines(false, &[(1, Some(Quiet::Deafened))], &[3]));
+        lines.extend(ipc::voice_lines(
+            false,
+            &[(1, Some(ipc::WireQuiet::Deafened))],
+            &[3],
+        ));
         lines.extend(ipc::voice_lines(false, &[], &[]));
         assert_eq!(read_pushes(&mut &wire(&lines)[..], &voice), "closed");
         assert_eq!(voice.badge_of(1), Some(Badge::of(Some(Quiet::Deafened))));

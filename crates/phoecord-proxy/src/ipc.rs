@@ -1338,13 +1338,21 @@ fn serve_spotify<W: Write>(
 
 type InVoice = HashMap<u64, Option<phoecord_plugins::state::Quiet>>;
 
+fn wire_quiet(quiet: phoecord_plugins::state::Quiet) -> ipc::WireQuiet {
+    use phoecord_plugins::state::Quiet;
+    match quiet {
+        Quiet::Muted => ipc::WireQuiet::Muted,
+        Quiet::Deafened => ipc::WireQuiet::Deafened,
+    }
+}
+
 /// The lines that bring a loader's copy of who is in voice from `sent` (`None`: it has none) to
 /// `now`. Empty when nothing changed.
 fn voice_changes(sent: Option<&InVoice>, now: &InVoice) -> Vec<Msg> {
     let mut put: Vec<_> = now
         .iter()
         .filter(|&(user, quiet)| sent.and_then(|sent| sent.get(user)) != Some(quiet))
-        .map(|(&user, &quiet)| (user, quiet))
+        .map(|(&user, &quiet)| (user, quiet.map(wire_quiet)))
         .collect();
     put.sort_unstable_by_key(|&(user, _)| user);
     let mut gone: Vec<u64> = sent
