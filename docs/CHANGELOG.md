@@ -185,6 +185,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - VoiceChatDoubleClick: while you are in a call, a double click on another voice channel switches to it. Discord asks "switch voice channel?" first, and that question took the first click, so the switch never went through. With the plugin on, Discord no longer asks: the double click is the confirmation. An activity card's Join joins on one press. On macOS both only with `PHOECORD_MAC_TRY=voice_switch`. Found in the files of Stable 2.0.102170 and Canary 2.0.102280, not tried live.
 - HideMedia: "Hide or Show Media" now hides and shows the sticker of a message already on screen too, on Windows. Discord took every other part of the change but not the sticker, so it stayed until the channel was loaded again.
 
+### Fixed
+
+- macOS: the check for Go Live in HD is found on Canary 2.0.102275 again, in the client's files; Stable 2.0.102170 had it already. Not tried live.
+
 ## [1.6.24] - 2026-12-30
 
 ### Added

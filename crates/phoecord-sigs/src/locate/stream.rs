@@ -210,19 +210,21 @@ fn has_imms(steps: &[Step], imms: &[u64]) -> bool {
 }
 
 /// The account's premium type packed with the tier it stands for, a byte per type: what the HD
-/// stream check shifts to turn an overriding premium type into a tier (x86-64).
+/// stream check shifts to turn an overriding premium type into a tier.
 const PREMIUM_TIERS: u64 = 0x0103_0200;
 
 /// How far into a function [`locate_hd_by_shape`] reads: the check is under 100 instructions.
 const HD_CHECK_STEPS: usize = 160;
 
-/// [`locate_hd_near_banner`], then on x86-64 [`locate_hd_by_shape`]: since Canary 2.0.102267 the
-/// banner is drawn by one much larger function that no longer reaches the check within four
-/// calls. When both miss, the banner walk's reason is the one reported.
+/// [`locate_hd_near_banner`], then on x86-64 and arm64 [`locate_hd_by_shape`]: since Canary
+/// 2.0.102267 the banner is drawn by one much larger function that no longer reaches the check
+/// within four calls (macOS: Canary 2.0.102275). When both miss, the banner walk's reason is the one reported.
 fn locate_hd(ix: &Index<'_>) -> Found<HdGate> {
     ix.memo("stream HD gate", || {
         locate_hd_near_banner(ix).or_else(|why| match ix.isa {
-            Isa::X86_64 { .. } => locate_hd_by_shape(ix).map_err(|shape| format!("{why}; {shape}")),
+            Isa::X86_64 { .. } | Isa::Aarch64 => {
+                locate_hd_by_shape(ix).map_err(|shape| format!("{why}; {shape}"))
+            }
             _ => Err(why),
         })
     })
@@ -508,6 +510,47 @@ mod tests {
         assert_eq!(found(false, true), Ok(0x40));
         assert!(found(true, true).unwrap_err().contains("2 times"));
         assert!(found(false, false).unwrap_err().contains("0 times"));
+    }
+
+    #[test]
+    fn the_hd_check_is_found_by_its_shape_on_arm64() {
+        use crate::{
+            image::{Format, FunctionStarts},
+            index::test_image::{BASE, image},
+        };
+        use std::borrow::Cow;
+        // The check at offset 0, the one feature check it calls at 40h.
+        let found = |feature: u32| {
+            let words = [
+                0x5280_4008, // mov w8, #200h
+                0x72A0_2068, // movk w8, #103h, lsl #16
+                feature,     // mov w8, #feature
+                0x1A88_0501, // cinc w1, w8, ne
+                0x9400_000C, // bl BASE + 40h
+                0xD65F_03C0, // ret
+            ];
+            let mut code = words
+                .iter()
+                .flat_map(|word| word.to_le_bytes())
+                .collect::<Vec<_>>();
+            code.resize(0x40, 0);
+            code.extend(0xD65F_03C0_u32.to_le_bytes());
+            let mut img = image(Format::MachO, code);
+            // The two functions, as distances from `BASE - 1`: 1, then 40h.
+            img.segments.push(crate::image::Segment {
+                addr: BASE + 0x400,
+                bytes: Cow::Borrowed(&[1, 0x40]),
+                executable: false,
+                writable: false,
+            });
+            img.function_starts = Some(FunctionStarts::new(BASE + 0x400, 2, BASE - 1));
+            locate_hd(&Index::new(&img, Isa::Aarch64)).map(|gate| match gate {
+                HdGate::Check(at) => at - BASE,
+                HdGate::Feature(at) => panic!("feature {at:#x}"),
+            })
+        };
+        assert_eq!(found(0x5280_01A8), Ok(0)); // mov w8, #0Dh
+        assert!(found(0x5280_01E8).is_err()); // mov w8, #0Fh
     }
 
     #[test]
