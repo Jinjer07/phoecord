@@ -273,3 +273,8 @@ plugin voice_speed
 plugin sounds
 plugin autocomplete
 plugin quick_switcher
+profile popout
+viewer layout
+plugin panel_height
+table profile_popout_open
+table profile_popout_workspace_type
