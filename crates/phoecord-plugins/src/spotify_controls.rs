@@ -496,7 +496,14 @@ impl Player {
         )
     }
 
-    /// Waits up to `limit` for what [`Player::asked`] returns to change after generation `seen`.
+    /// The track as Discord or Spotify tells it at this moment, without what a click just did. A
+    /// change counts in [`Player::asked`]'s number too.
+    pub fn known(&self) -> Option<Track> {
+        self.told(unix_ms())
+    }
+
+    /// Waits up to `limit` for what [`Player::asked`] or [`Player::known`] returns to change after
+    /// generation `seen`.
     pub fn wait_asked(&self, seen: u64, limit: Duration) {
         drop(
             self.asked_changed
@@ -517,6 +524,7 @@ impl Player {
         *self.lock_clicked_modes() = None;
         self.set_asked(None, None);
         self.set_modes(Modes::default());
+        drop(Changed(self));
     }
 
     /// What `account` plays now. That it plays nothing says nothing of the client's other
@@ -530,8 +538,10 @@ impl Player {
             .as_ref()
             .map(|new| before.as_ref().is_none_or(|old| !old.same_play(new)));
         update(&mut slot, account, track);
+        let changed = before.as_ref() != slot.as_ref().map(|(_, t)| t);
         let gone = before.filter(|_| slot.is_none());
         drop(slot);
+        let _told = changed.then(|| Changed(self));
         if let Some(began) = began {
             *self.lock_gone() = None;
             return began;
@@ -543,6 +553,17 @@ impl Player {
         track.paused_ms = Some(now);
         *self.lock_gone() = Some(track);
         true
+    }
+}
+
+/// Tells who waits for the track ([`Player::wait_asked`]) that Discord's word changed, once
+/// everything about it is noted.
+struct Changed<'a>(&'a Player);
+
+impl Drop for Changed<'_> {
+    fn drop(&mut self) {
+        self.0.lock_asked().generation += 1;
+        self.0.asked_changed.notify_all();
     }
 }
 
@@ -1374,6 +1395,42 @@ mod tests {
         assert!(h.scheduled.is_empty());
         dispatch(&p, &mut h, "READY", &ready(""));
         assert_eq!(h.scheduled.len(), 1);
+    }
+
+    #[test]
+    fn what_discord_names_is_known_and_counted() {
+        let player = Player::default();
+        let start = unix_ms() - 5_000;
+        let song = |title: &str| {
+            Some(Track {
+                links: Links::default(),
+                title: title.into(),
+                artists: "A".into(),
+                album: None,
+                cover: None,
+                start_ms: start,
+                end_ms: start + 200_000,
+                paused_ms: None,
+            })
+        };
+        let title = |player: &Player| player.known().map(|t| t.title);
+        let seen = player.asked().1;
+        player.set(Some(7), song("One"));
+        // Spotify was not asked, so its own answer stays none.
+        let (asked, now) = player.asked();
+        assert!(asked.is_none() && now != seen);
+        assert_eq!(title(&player).as_deref(), Some("One"));
+        // The same again is nothing new.
+        player.set(Some(7), song("One"));
+        assert_eq!(player.asked().1, now);
+        // Gone before its end: paused.
+        player.set(Some(7), None);
+        assert_ne!(player.asked().1, now);
+        assert!(player.known().unwrap().paused_ms.is_some());
+        let now = player.asked().1;
+        player.stop();
+        assert_ne!(player.asked().1, now);
+        assert!(player.known().is_none());
     }
 
     #[test]

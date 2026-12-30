@@ -47,6 +47,9 @@ use std::time::Duration;
 
 mod compact;
 
+/// The card's name in `PHOECORD_MAC_TRY`.
+pub const PART: &str = "spotify_player";
+
 /// The click keys of the player's buttons: past the chat bar's and the avatars'.
 pub const SPOTIFY_KEYS: usize = crate::hooks::click::ROUTED_KEYS + (6 << 20);
 
@@ -269,6 +272,8 @@ pub struct SpotifyPlayerHook<M, N> {
     told: AtomicBool,
     layout: std::sync::OnceLock<Option<ChildrenLayout>>,
     slot_told: AtomicBool,
+    /// Whether the panel is asked to look once a second for a track that begins.
+    looks: bool,
 }
 
 impl<M: Memory + Send + Sync + 'static, N: NowPlaying> SpotifyPlayerHook<M, N> {
@@ -298,6 +303,7 @@ impl<M: Memory + Send + Sync + 'static, N: NowPlaying> SpotifyPlayerHook<M, N> {
             told: AtomicBool::new(false),
             layout: std::sync::OnceLock::new(),
             slot_told: AtomicBool::new(false),
+            looks: false,
         }
     }
 
@@ -305,6 +311,14 @@ impl<M: Memory + Send + Sync + 'static, N: NowPlaying> SpotifyPlayerHook<M, N> {
     #[must_use]
     pub fn with_base(mut self, base: usize) -> Self {
         self.base = base;
+        self
+    }
+
+    /// Has the panel drawn once a second without a track too, as CallTimer does without a call:
+    /// for a client where nothing else draws it when a track begins (macOS).
+    #[must_use]
+    pub fn with_looks(mut self) -> Self {
+        self.looks = true;
         self
     }
 
@@ -488,11 +502,11 @@ fn bar_style(width: Length, color: u32) -> Style {
 
 impl<M: Memory + Send + Sync + 'static, N: NowPlaying> ViewHook for SpotifyPlayerHook<M, N> {
     /// The card itself is put in by the stack's wrapper, inside this render; this only asks for
-    /// the next second's frame when it was.
+    /// the next second's frame when it was, or, with [`SpotifyPlayerHook::with_looks`], always.
     fn after(&self, call: &RenderCall) {
         let drawn = self.drawn.swap(0, Ordering::AcqRel);
-        if drawn != 0 && !self.off.load(Ordering::Acquire) {
-            self.ask_for_next_second(call, drawn - 1);
+        if (drawn != 0 || self.looks) && !self.off.load(Ordering::Acquire) {
+            self.ask_for_next_second(call, drawn.saturating_sub(1));
         }
     }
 }

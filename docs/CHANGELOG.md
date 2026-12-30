@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Added
+
+- macOS: SpotifyControls' player above the voice panel can be tried with `PHOECORD_MAC_TRY=spotify_player` (#1657), with its buttons, both looks and the room the lists leave for it; the cover and the buttons' own icons need `pictures` too. It needs the proxy of the same version, which tells the client what plays. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
+
 ## [1.6.25] - 2026-12-30
 
 ### Added

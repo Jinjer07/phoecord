@@ -693,12 +693,13 @@ pub fn serve_connection<R: BufRead, W: Write>(
                     GATE_TICK,
                 );
             }
-            Msg::SpotifySub => {
+            Msg::SpotifySub { named } => {
                 #[cfg(windows)]
                 crate::media::watch();
                 break serve_spotify(
                     &mut writer,
                     &phoecord_plugins::spotify_controls::shared_player(),
+                    named,
                     GATE_TICK,
                 );
             }
@@ -1359,14 +1360,16 @@ fn wire_track(track: &phoecord_plugins::spotify_controls::Track) -> ipc::WireTra
 }
 
 /// Pushes the track SpotifyControls asked Spotify for (you are Invisible) to the loader on
-/// `writer`: whole each time, at once when it changes and every `tick` as a keep-alive.
+/// `writer`, or with `named` the one it knows of at all, Discord's word first: whole each time, at once when it changes and every `tick` as a keep-alive.
 fn serve_spotify<W: Write>(
     writer: &mut W,
     player: &phoecord_plugins::spotify_controls::Player,
+    named: bool,
     tick: Duration,
 ) -> String {
     loop {
-        let (track, seen) = player.asked();
+        let (asked, seen) = player.asked();
+        let track = if named { player.known() } else { asked };
         // Read after `seen`: a change in between is pushed again at once.
         let modes = player.asked_modes();
         let push = Msg::SpotifyPush {
@@ -3053,7 +3056,7 @@ mod tests {
         }
         let player = Player::default();
         let mut loader = Loader(Vec::new(), &player);
-        let end = serve_spotify(&mut loader, &player, Duration::from_millis(5));
+        let end = serve_spotify(&mut loader, &player, false, Duration::from_millis(5));
         assert!(end.contains("write failed"), "{end}");
         let titles: Vec<Option<&str>> = loader
             .0
@@ -3064,6 +3067,48 @@ mod tests {
             })
             .collect();
         assert_eq!(titles, [None, Some("Song"), Some("Song")]);
+    }
+
+    /// The track in this player is long over, which only the loader of Windows and Linux judges by
+    /// itself; `named` tells what is known at this moment.
+    #[test]
+    fn a_loader_that_hears_no_gateway_is_told_what_is_known_now() {
+        use phoecord_plugins::spotify_controls::{Player, Track};
+        struct Once(Vec<u8>);
+        impl Write for Once {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                if !self.0.is_empty() {
+                    return Err(std::io::ErrorKind::BrokenPipe.into());
+                }
+                self.0.extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let player = Player::default();
+        let track = Track {
+            links: Default::default(),
+            title: "Song".into(),
+            artists: "A".into(),
+            album: None,
+            cover: None,
+            start_ms: 1_000_000,
+            end_ms: 1_200_000,
+            paused_ms: None,
+        };
+        assert!(player.set_asked(Some(7), Some(track)));
+        let told = |named| {
+            let mut loader = Once(Vec::new());
+            serve_spotify(&mut loader, &player, named, Duration::from_millis(1));
+            match ipc::decode_line(loader.0.trim_ascii_end()).unwrap() {
+                Msg::SpotifyPush { track, .. } => track.is_some(),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert!(told(false));
+        assert!(!told(true));
     }
 
     fn sfnt_with_family(family: &str) -> Vec<u8> {

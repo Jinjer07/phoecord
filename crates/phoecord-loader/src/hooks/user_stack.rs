@@ -238,13 +238,11 @@ pub trait StackPin: Send + Sync {
     unsafe fn pin(&self, stack: usize);
 }
 
-#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
-pub use install::set_room;
 #[cfg(any(
     all(any(windows, target_os = "linux"), target_arch = "x86_64"),
     all(target_os = "macos", target_arch = "aarch64")
 ))]
-pub use install::{add_pin, prepare, set_drawing, set_top};
+pub use install::{add_pin, prepare, set_drawing, set_room, set_top};
 
 #[cfg(any(
     all(any(windows, target_os = "linux"), target_arch = "x86_64"),
@@ -293,11 +291,10 @@ mod install {
         let _ = TOP.set(top);
     }
 
-    /// What gives the sidebar's lists the room the top card takes (Windows, Linux); set once.
+    /// What gives the sidebar's lists the room the top card takes; set once.
     static ROOM: OnceLock<PanelRoom<ProcessMemory>> = OnceLock::new();
 
     /// What gives the sidebar's lists the room the top card takes; set once.
-    #[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
     pub fn set_room(room: PanelRoom<ProcessMemory>) {
         let _ = ROOM.set(room);
     }

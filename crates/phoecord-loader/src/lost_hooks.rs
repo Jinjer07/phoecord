@@ -1000,6 +1000,7 @@ mod tests {
             "gif_picker_start",
             "member_header",
             "ptt_mouse",
+            "spotify_player",
             "stream_codecs",
             "voice_colours",
         ];

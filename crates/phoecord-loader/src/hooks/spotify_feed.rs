@@ -2,7 +2,8 @@
 //! names it then, so the proxy's plugin asks Spotify and this keeps a `spotify.sub` connection to
 //! the proxy, which pushes the answer (`spotify.push`) into the note the card reads
 //! ([`phoecord_plugins::spotify_controls::shared_player`]). While you are visible the pushes are
-//! empty and the note is the observer's, as before.
+//! empty and the note is the observer's, as before. On macOS there is no observer in the client, so
+//! the proxy is asked for the track Discord names too (`named`).
 
 use crate::ipc::{self, Msg, WireTrack};
 use phoecord_plugins::spotify_controls::{Links, Modes, Player, Repeat, Track, cover_of_hash};
@@ -12,6 +13,11 @@ use std::io::BufRead;
 const RECONNECT: std::time::Duration = std::time::Duration::from_secs(2);
 #[cfg(native_hooks)]
 const RECONNECT_MAX: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Whether the proxy also tells the track Discord names: only where this process does not hear the
+/// gateway itself.
+#[cfg(native_hooks)]
+const NAMED: bool = cfg!(target_os = "macos");
 
 /// The track the proxy sent, its cover's link built from the hash.
 fn track_of(wire: WireTrack) -> Track {
@@ -77,7 +83,7 @@ fn subscribe_forever() {
             return;
         }
         if let Ok(mut f) = crate::pipe::connect_waiting(&name)
-            && let Ok(line) = ipc::encode_line(&Msg::SpotifySub)
+            && let Ok(line) = ipc::encode_line(&Msg::SpotifySub { named: NAMED })
             && f.write_all(&line).and_then(|()| f.flush()).is_ok()
         {
             let why = read_pushes(&mut BufReader::new(f), &player, redraw);
@@ -199,7 +205,7 @@ mod tests {
 
     #[test]
     fn another_message_ends_the_connection() {
-        let line = ipc::encode_line(&Msg::SpotifySub).unwrap();
+        let line = ipc::encode_line(&Msg::SpotifySub { named: false }).unwrap();
         let end = read_pushes(&mut std::io::Cursor::new(line), &Player::default(), || {});
         assert_eq!(end, "not a spotify.push");
     }

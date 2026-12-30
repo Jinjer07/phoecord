@@ -717,12 +717,16 @@ pub enum Msg {
         remove: Vec<u64>,
     },
     /// Subscribe to the track SpotifyControls asked Spotify for while your status is Invisible or
-    /// the track is paused (no gateway event names it then): the loader's card shows it. An older proxy drops the
-    /// connection.
+    /// the track is paused (no gateway event names it then): the loader's card shows it. With `named` the track
+    /// Discord names is told as well, for a client that does not hear the gateway itself (macOS).
+    /// An older proxy drops the connection.
     #[serde(rename = "spotify.sub")]
-    SpotifySub,
+    SpotifySub {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        named: bool,
+    },
     /// The whole answer each time (pushed on `spotify.sub`); without `track` none plays, or you are
-    /// visible. The same again is a keep-alive.
+    /// visible and did not ask for `named`. The same again is a keep-alive.
     #[serde(rename = "spotify.push")]
     SpotifyPush {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2580,7 +2584,13 @@ mod tests {
             shuffle: false,
             repeat: "off".into(),
         };
-        for msg in [super::Msg::SpotifySub, push, none] {
+        let sub = |named| super::Msg::SpotifySub { named };
+        // As an older loader says it.
+        assert_eq!(
+            super::encode_line(&sub(false)).unwrap(),
+            b"{\"v\":1,\"type\":\"spotify.sub\"}\n"
+        );
+        for msg in [sub(false), sub(true), push, none] {
             let wire = super::encode_line(&msg).unwrap();
             assert_eq!(super::decode_line(&wire).unwrap(), msg);
         }

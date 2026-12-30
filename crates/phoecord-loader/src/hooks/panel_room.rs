@@ -14,7 +14,8 @@
 //! ([`crate::hooks::element_rules::refresh`]).
 //!
 //! Where the fields are is read from the render (`phoecord_sigs::locate::panel_height`, Windows
-//! and Linux x86-64; no Linux build was seen running with it yet). Where that misses, or a field
+//! and Linux x86-64 and macOS on Apple Silicon; no Linux build and no Mac was seen running with
+//! it yet). Where that misses, or a field
 //! is not as expected at run time, nothing is written and the card stays as it was.
 
 use crate::hooks::abi::Memory;

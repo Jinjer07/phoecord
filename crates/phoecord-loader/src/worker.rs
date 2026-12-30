@@ -879,7 +879,7 @@ fn mac_typing_surface(
 }
 
 /// macOS: the panel stack hooks go into the set [`prepare_macos_views`] fills, which its caller
-/// installs. Only when the call time is switched on (the one thing drawn there on macOS).
+/// installs. Only when something drawn there is switched on: the call time or the Spotify card.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn prepare_mac_panel_stack(
     set: &mut crate::hook::HookSet,
@@ -890,15 +890,33 @@ fn prepare_mac_panel_stack(
     use phoecord_transport::config::{Config, Paths};
     use std::sync::atomic::Ordering;
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
-    if crate::ui::call_timer::wanted(&config).is_none() {
+    let drawn = [
+        (
+            "call_timer_stack",
+            crate::ui::call_timer::wanted(&config).is_some(),
+        ),
+        (
+            crate::hooks::spotify_player::PART,
+            crate::ui::spotify_player::wanted(&config),
+        ),
+    ];
+    let wanted: Vec<&str> = drawn
+        .into_iter()
+        .filter_map(|(part, on)| on.then_some(part))
+        .collect();
+    if wanted.is_empty() {
         return;
     }
     if crate::hooks::skip::skipped("call_timer_stack") {
         PANEL_STACK.store(2, Ordering::Release);
         return;
     }
-    if let Some(why) = crate::hooks::skip::not_run_on_mac("call_timer_stack") {
-        log.log(&format!("panel stack: off ({why})"));
+    let held: Vec<String> = wanted
+        .iter()
+        .filter_map(|part| crate::hooks::skip::not_run_on_mac(part))
+        .collect();
+    if held.len() == wanted.len() {
+        log.log(&format!("panel stack: off ({})", held.join("; ")));
         PANEL_STACK.store(2, Ordering::Release);
         return;
     }
@@ -1023,6 +1041,7 @@ pub fn prepare_macos_views(
     call_timer_surface(&mut hooks, scan, base, log);
     #[cfg(windows)]
     voice_ping_surface(&mut hooks, scan, base, log);
+    spotify_player_surface(&mut hooks, scan, base, log);
     radial_status_surface(&mut hooks, Some(&mut *set), scan, base, log);
     quest_card_surface(&mut hooks, scan, base, log);
     media_buttons_surface(&mut hooks, scan, base, log);
@@ -6738,6 +6757,11 @@ fn user_stack_surface(
     log: &Logger,
 ) {
     use crate::hooks::user_stack;
+    // On a Mac the hooks may be in for the Spotify card alone.
+    #[cfg(target_os = "macos")]
+    if let Some(why) = crate::hooks::skip::not_run_on_mac("call_timer_stack") {
+        return log.log(&format!("call timer: the overlay draws the time ({why})"));
+    }
     if !user_stack_hooks(scan, base, log) {
         log.log("call timer: no panel stack hook, the overlay draws the time");
         return;
@@ -6756,7 +6780,10 @@ fn user_stack_surface(
 /// `[plugins.spotify_controls]` is enabled at start and the functions it draws with are found.
 /// The cover and the frame functions are optional: without them the card has no picture and the
 /// bar moves only when the panel is drawn anyway.
-#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+#[cfg(any(
+    all(any(windows, target_os = "linux"), target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 pub fn spotify_player_surface(
     hooks: &mut crate::hooks::view_wrap::ViewHooks,
     scan: &crate::hooks::found::Scan<'_>,
@@ -6768,6 +6795,10 @@ pub fn spotify_player_surface(
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
     if !crate::ui::spotify_player::wanted(&config) {
         return;
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(why) = crate::hooks::skip::not_run_on_mac(spotify_player::PART) {
+        return log.log(&format!("spotify player: off ({why})"));
     }
     let found = scan
         .element_builders()
@@ -6945,6 +6976,9 @@ pub fn spotify_player_surface(
         )
         .with_base(base)
     };
+    // No frame chain there to draw the panel when a track begins.
+    #[cfg(target_os = "macos")]
+    let hook = hook.with_looks();
     let hook = std::sync::Arc::new(hook);
     crate::hooks::user_stack::set_top(hook.clone());
     panel_room(log);
@@ -6954,7 +6988,10 @@ pub fn spotify_player_surface(
 
 /// The lists' room for the Spotify card ([`crate::hooks::panel_room`]): without its fields the
 /// card is drawn as before, over the end of the channel list.
-#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+#[cfg(any(
+    all(any(windows, target_os = "linux"), target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 fn panel_room(log: &Logger) {
     use crate::hooks::{element_rules::refresh, panel_room, user_stack};
     if crate::hooks::skip::skipped("panel_room") {
@@ -7100,9 +7137,11 @@ pub fn panel_buttons_surface(
     }
 }
 
-/// Everywhere else the card has no panel stack hook to ride on (the structural hooks are
-/// x86-64's, Windows and Linux): it stays off.
-#[cfg(not(all(any(windows, target_os = "linux"), target_arch = "x86_64")))]
+/// Everywhere else the card has no panel stack hook to ride on: it stays off.
+#[cfg(not(any(
+    all(any(windows, target_os = "linux"), target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+)))]
 pub fn spotify_player_surface(
     _hooks: &mut crate::hooks::view_wrap::ViewHooks,
     _scan: &crate::hooks::found::Scan<'_>,
