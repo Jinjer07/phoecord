@@ -31,6 +31,10 @@
 //! On Linux the row builder and the theme lookup are the same functions with System V's registers
 //! (2.0.101989 to 2.0.102198), so the hook is the same code.
 //!
+//! On macOS the row builder takes eight words instead and is not hooked; the `Lender` works there
+//! for the new list's names, with the colours the proxy pushes ([`super::role_feed`]), as this
+//! process has no names model.
+//!
 //! Not run on Phoenix yet: the live check needs a server with coloured roles and someone in one
 //! of its voice channels.
 
@@ -75,26 +79,64 @@ pub fn begin<'a, M: MemoryWrite>(
 }
 
 #[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
-pub use install::{Lender, prepare};
+pub use install::prepare;
+#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
+pub use lender::Lender;
 
-#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
-mod install {
-    use super::{ID, begin, context_of, guild_of};
-    use crate::hook::{HookError, HookSet};
+#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
+mod lender {
+    use super::begin;
     use crate::hooks::ProcessMemory;
     use crate::hooks::guard::{Breaker, LogFn};
     use crate::hooks::member_header::{Scoped, palette as palette_of};
-    use crate::hooks::voice_user_row::{self, Part, Row};
-    use phoecord_plugins::names::shared_names;
-    use phoecord_plugins::role_color_everywhere::{
-        Surface, shared_options, user_color, voice_user_color,
-    };
-    use std::any::Any;
-    use std::sync::OnceLock;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    /// The words the row builder takes (Stable 2.0.101652); the ninth points to the context.
-    const WORDS: usize = 9;
+    /// Whose colour is what: the names model of this process.
+    #[cfg(not(target_os = "macos"))]
+    mod voices {
+        use phoecord_plugins::names::shared_names;
+        use phoecord_plugins::role_color_everywhere::{
+            Surface, shared_options, user_color, voice_user_color,
+        };
+
+        /// Whether `voiceUsers` is on.
+        pub fn on() -> bool {
+            shared_options().options().on(Surface::VoiceUser)
+        }
+
+        /// The name's own server first; the voice states the names model saw else.
+        pub fn colour(guild: Option<u64>, user: u64) -> Option<u32> {
+            let (names, options) = (shared_names(), shared_options().options());
+            match guild {
+                Some(g) => user_color(&names, options, Surface::VoiceUser, Some(g), user),
+                None => voice_user_color(&names, options, user),
+            }
+        }
+
+        /// Whether it is known where `user` is in voice.
+        pub fn placed(user: u64) -> bool {
+            shared_names().voice_guild(user).is_some()
+        }
+    }
+
+    /// Whose colour is what: what the proxy pushed, which is nothing with `voiceUsers` off.
+    #[cfg(target_os = "macos")]
+    mod voices {
+        use crate::hooks::role_feed::VOICES;
+
+        pub fn on() -> bool {
+            true
+        }
+
+        pub fn colour(guild: Option<u64>, user: u64) -> Option<u32> {
+            let (server, colour) = VOICES.of(user)?;
+            guild.is_none_or(|g| g == server).then_some(colour)
+        }
+
+        pub fn placed(user: u64) -> bool {
+            VOICES.of(user).is_some()
+        }
+    }
 
     /// `theme(cx) -> &Theme`.
     type ThemeFn = unsafe extern "C-unwind" fn(usize) -> usize;
@@ -143,14 +185,8 @@ mod install {
                 &self.log,
                 || None,
                 || {
-                    let names = shared_names();
-                    let options = shared_options().options();
-                    let on = options.on(Surface::VoiceUser);
-                    // The name's own server first; the voice states the names model saw else.
-                    let colour = |user: u64| match guild {
-                        Some(g) => user_color(&names, options, Surface::VoiceUser, Some(g), user),
-                        None => voice_user_color(&names, options, user),
-                    };
+                    let on = voices::on();
+                    let colour = |user: u64| voices::colour(guild, user);
                     let palette = (on && user.is_some()).then(cx).flatten().and_then(|cx| {
                         // SAFETY: the client's theme lookup (`new`), called as the client does
                         // next (this function's contract).
@@ -177,7 +213,7 @@ mod install {
                         // No ids: these logs are posted in public.
                         let server = if guild.is_some() {
                             "known from the row"
-                        } else if user.is_some_and(|u| names.voice_guild(u).is_some()) {
+                        } else if user.is_some_and(voices::placed) {
                             "known from voice states"
                         } else {
                             "unknown"
@@ -189,6 +225,20 @@ mod install {
             )
         }
     }
+}
+
+#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+mod install {
+    use super::{ID, Lender, context_of, guild_of};
+    use crate::hook::{HookError, HookSet};
+    use crate::hooks::ProcessMemory;
+    use crate::hooks::guard::LogFn;
+    use crate::hooks::voice_user_row::{self, Part, Row};
+    use std::any::Any;
+    use std::sync::OnceLock;
+
+    /// The words the row builder takes (Stable 2.0.101652); the ninth points to the context.
+    const WORDS: usize = 9;
 
     static LENDER: OnceLock<Lender> = OnceLock::new();
 

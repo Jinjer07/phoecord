@@ -644,6 +644,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let search = prepare_search_menu(log, &mut set, scan, base);
     let viewer = prepare_avatar_viewer(log, &mut set, base);
     let headers = prepare_role_headers(log, &mut set, scan, base);
+    let voices = prepare_voice_colours(log, &mut set, scan, base);
     let format = prepare_format_bar(log, &mut set, scan, base);
     let organized = prepare_settings_menu(log, &mut set, base);
     let mentions = prepare_mention_avatars(log, &mut set, scan, base);
@@ -664,6 +665,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && search.is_none()
         && viewer.is_none()
         && headers.is_none()
+        && voices.is_none()
         && format.is_none()
         && organized.is_none()
         && mentions.is_none()
@@ -729,9 +731,14 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
             if headers.is_some() {
                 crate::hooks::role_feed::start();
             }
-            for on in [quotes, split, search, viewer, headers, format, organized]
-                .into_iter()
-                .flatten()
+            if voices.is_some() {
+                crate::hooks::role_feed::start_voices();
+            }
+            for on in [
+                quotes, split, search, viewer, headers, voices, format, organized,
+            ]
+            .into_iter()
+            .flatten()
             {
                 log.log(&format!("{on}, not run on a Mac before"));
             }
@@ -1497,6 +1504,68 @@ fn prepare_role_headers(
         Ok(()) => Some(format!(
             "{id}: role headers take their role's colour (header builder rva {:#x})",
             found.builder
+        )),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e.to_string())
+        }
+    }
+}
+
+/// RoleColorEverywhere's voice names in the new channel list, if the user switched the plugin on
+/// with `voiceUsers` (#1657). What to log once the detour is installed; the proxy is asked for the
+/// colours of who is in voice then. Out until a live test (`skip::not_run_on_mac`).
+///
+/// The classic list's rows (`voice_user_color`) stay as they are: the row builder takes other
+/// words on arm64, and where it holds the user is not read there.
+fn prepare_voice_colours(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{skip, voice_name_view};
+    use phoecord_transport::config::{Config, Paths};
+    const PLUGIN: &str = "role_color_everywhere";
+    const PART: &str = "voice_colours";
+    let id = voice_name_view::ID;
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches")
+        || skip::skipped(PART)
+        || !config.is_enabled(PLUGIN)
+        || !crate::worker::plugin_flag(&config, PLUGIN, "voiceUsers", true)
+    {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{id}: off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac(PART) {
+        return off(&why);
+    }
+    let found = match scan.structural.map(|s| &s.targets.voice_name_view) {
+        Some(Ok(found)) => *found,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural locators on this build"),
+    };
+    let say = std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    let before = set.len();
+    // SAFETY: the render and its theme lookup are the matches of their locator in the image at
+    // `base`, which checked the arguments, the ids and the palette offset there.
+    let prepared = unsafe {
+        voice_name_view::prepare(
+            set,
+            base + found.render,
+            base + found.theme,
+            found.name_at,
+            say,
+        )
+    };
+    match prepared {
+        Ok(()) => Some(format!(
+            "{id}: names in voice channels take their role colour (voice name view rva {:#x})",
+            found.render
         )),
         Err(e) => {
             let _ = set.roll_back(before);

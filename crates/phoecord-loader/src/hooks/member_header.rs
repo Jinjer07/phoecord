@@ -563,7 +563,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_lends_the_slot_while_the_header_is_built() {
-        use crate::hooks::role_feed::{COLOURS, read_pushes};
+        use crate::hooks::role_feed::{COLOURS, of_roles, read_pushes};
         use crate::ipc::{encode_line, role_lines};
         use std::hint::black_box;
 
@@ -632,7 +632,7 @@ mod tests {
         let cx = theme.as_ptr() as usize;
         let role = 990_000_000_000_000_301_u64;
         let push = encode_line(&role_lines(true, &[(role, 0x00ff00)], &[])[0]).unwrap();
-        read_pushes(&mut &push[..], &COLOURS);
+        read_pushes(&mut &push[..], &COLOURS, of_roles);
 
         let mut set = crate::hook::HookSet::new();
         let log: crate::hooks::guard::LogFn = std::sync::Arc::new(|_: &str| {});

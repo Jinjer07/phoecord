@@ -64,6 +64,8 @@
 //! | `voice.push` | proxy → loader | `reset?`, `open`, `muted`, `deafened` (user ids now in voice, by how they are silenced), `remove` (user ids that left); see [`voice_lines`] |
 //! | `roles.sub` | loader → proxy | the roles' colours (RoleColorEverywhere's role headers in a macOS member list); the proxy keeps this connection and pushes `roles.push` lines on it |
 //! | `roles.push` | proxy → loader | `reset?`, `colors` (pairs of role id and `0xRRGGBB`, put), `remove` (role ids that no longer have one); see [`role_lines`] |
+//! | `voice.colors.sub` | loader → proxy | the role colours of who is in voice (RoleColorEverywhere's voice names in a macOS channel list); the proxy keeps this connection and pushes `voice.colors.push` lines on it |
+//! | `voice.colors.push` | proxy → loader | `reset?`, `colors` (pairs of user id and `[server id, 0xRRGGBB]`, put), `remove` (user ids that left voice or have no colour there); see [`voice_color_lines`] |
 //! | `fonts.sub` | loader → proxy | subscribe to FontLoader's active cached font packs; the proxy keeps this connection and pushes `fonts.push` lines on it |
 //! | `fonts.push` | proxy → loader | `generation`, `main?`, `mono?` ([`WireFontPack`]: family, slug, files; no font bytes) |
 //!
@@ -621,6 +623,22 @@ pub enum Msg {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         remove: Vec<u64>,
     },
+    /// Subscribe to the role colours of the people in voice: the loader draws RoleColorEverywhere's
+    /// voice names and sees no gateway itself (macOS). An older proxy drops the connection, and the
+    /// names keep the client's colour.
+    #[serde(rename = "voice.colors.sub")]
+    VoiceColorsSub,
+    /// A change to those colours (pushed on `voice.colors.sub`), as [`Msg::RolesPush`]: a user is
+    /// put with the server they are in voice on and their colour there. No channel is named.
+    #[serde(rename = "voice.colors.push")]
+    VoiceColorsPush {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reset: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        colors: Vec<(u64, (u64, u32))>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remove: Vec<u64>,
+    },
     /// Subscribe to the track SpotifyControls asked Spotify for while your status is Invisible or
     /// the track is paused (no gateway event names it then): the loader's card shows it. An older proxy drops the
     /// connection.
@@ -1002,26 +1020,51 @@ pub fn voice_lines(reset: bool, users: &[(u64, Option<WireQuiet>)], remove: &[u6
 /// The most `(role id, colour)` pairs one `roles.push` line carries (32 bytes each at most).
 const ROLE_CHUNK: usize = 1_500;
 
+/// The most users one `voice.colors.push` line puts (56 bytes each at most).
+const VOICE_COLOR_CHUNK: usize = 1_000;
+
+/// The lines that put `colors`, `chunk` of them in each, and forget `remove`, with whether each is
+/// the first one, which carries the reset. Always at least one line.
+fn color_lines<V: Clone>(
+    chunk: usize,
+    colors: &[(u64, V)],
+    remove: &[u64],
+    line: impl Fn(bool, Vec<(u64, V)>, Vec<u64>) -> Msg,
+) -> Vec<Msg> {
+    let put = colors.chunks(chunk).map(|some| (some, &[][..]));
+    let gone = remove.chunks(GATE_CHUNK).map(|some| (&[][..], some));
+    let none = (colors.is_empty() && remove.is_empty()).then_some((&[][..], &[][..]));
+    put.chain(gone)
+        .chain(none)
+        .enumerate()
+        .map(|(i, (put, gone))| line(i == 0, put.to_vec(), gone.to_vec()))
+        .collect()
+}
+
 /// The `roles.push` lines that put `colors` and forget `remove`, `reset` on the first. Always at
 /// least one line.
 pub fn role_lines(reset: bool, colors: &[(u64, u32)], remove: &[u64]) -> Vec<Msg> {
-    let line = |colors: &[(u64, u32)], remove: &[u64]| Msg::RolesPush {
-        reset: false,
-        colors: colors.to_vec(),
-        remove: remove.to_vec(),
-    };
-    let mut lines: Vec<Msg> = colors
-        .chunks(ROLE_CHUNK)
-        .map(|chunk| line(chunk, &[]))
-        .chain(remove.chunks(GATE_CHUNK).map(|chunk| line(&[], chunk)))
-        .collect();
-    if lines.is_empty() {
-        lines.push(line(&[], &[]));
-    }
-    if let Some(Msg::RolesPush { reset: first, .. }) = lines.first_mut() {
-        *first = reset;
-    }
-    lines
+    color_lines(ROLE_CHUNK, colors, remove, |first, colors, remove| {
+        Msg::RolesPush {
+            reset: reset && first,
+            colors,
+            remove,
+        }
+    })
+}
+
+/// [`role_lines`] for `voice.colors.push`.
+pub fn voice_color_lines(reset: bool, colors: &[(u64, (u64, u32))], remove: &[u64]) -> Vec<Msg> {
+    color_lines(
+        VOICE_COLOR_CHUNK,
+        colors,
+        remove,
+        |first, colors, remove| Msg::VoiceColorsPush {
+            reset: reset && first,
+            colors,
+            remove,
+        },
+    )
 }
 
 /// The most `(message_id, channel_id)` pairs one `translate.push` line carries (~42 bytes each).
@@ -2312,6 +2355,26 @@ mod tests {
         let wire = super::encode_line(&super::Msg::RolesSub).unwrap();
         assert_eq!(super::decode_line(&wire).unwrap(), super::Msg::RolesSub);
         assert_eq!(super::role_lines(false, &[], &[]).len(), 1);
+    }
+
+    #[test]
+    fn a_full_voice_colors_push_fits_its_lines() {
+        let colors: Vec<_> = (0..super::VOICE_COLOR_CHUNK as u64 + 1)
+            .map(|i| (u64::MAX - i, (u64::MAX, 0xff_ffff)))
+            .collect();
+        let lines = super::voice_color_lines(true, &colors, &[7]);
+        assert_eq!(lines.len(), 3);
+        for (i, msg) in lines.iter().enumerate() {
+            let wire = super::encode_line(msg).unwrap();
+            assert!(wire.len() <= super::MAX_LINE, "{}", wire.len());
+            assert_eq!(super::decode_line(&wire).unwrap(), *msg);
+            assert!(matches!(msg, super::Msg::VoiceColorsPush { reset, .. } if *reset == (i == 0)));
+        }
+        let wire = super::encode_line(&super::Msg::VoiceColorsSub).unwrap();
+        assert_eq!(
+            super::decode_line(&wire).unwrap(),
+            super::Msg::VoiceColorsSub
+        );
     }
 
     #[test]

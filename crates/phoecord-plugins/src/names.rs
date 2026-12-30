@@ -235,6 +235,19 @@ impl Default for State {
 }
 
 impl State {
+    /// [`Names::role_color`].
+    fn role_color(&self, guild: u64, user: u64) -> Option<u32> {
+        let roles = self.members.get(&(guild, user))?.roles.as_ref()?;
+        let server = self.servers.get(&guild)?;
+        roles
+            .iter()
+            .filter_map(|id| server.roles.get(id).map(|r| (r.position, *id, r.color)))
+            .filter(|&(_, _, color)| color != 0)
+            // Highest position first; equal positions: the lower id is higher, as Discord sorts.
+            .max_by_key(|&(position, id, _)| (position, std::cmp::Reverse(id)))
+            .map(|(_, _, color)| color)
+    }
+
     fn user(&mut self, u: &Val) {
         let Some(id) = u.id_at(&["id"]) else { return };
         let Some(username) = u.str_at(&["username"]).filter(|s| !s.is_empty()) else {
@@ -594,9 +607,37 @@ struct Options {
 pub struct Names {
     state: Mutex<State>,
     options: Mutex<Options>,
-    /// How many dispatches that can change a role were read, for [`Names::wait_roles`].
-    roles_read: Mutex<u64>,
-    roles_changed: Condvar,
+    /// The dispatches that can change a role, for [`Names::wait_roles`].
+    roles_read: Reads,
+    /// Those that can change the colour of someone in voice, for [`Names::wait_voice_colors`].
+    voices_read: Reads,
+}
+
+/// How many dispatches of one kind were read, and who waits for the next.
+#[derive(Default)]
+struct Reads {
+    count: Mutex<u64>,
+    changed: Condvar,
+}
+
+impl Reads {
+    fn lock(&self) -> MutexGuard<'_, u64> {
+        self.count.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn one_more(&self) {
+        *self.lock() += 1;
+        self.changed.notify_all();
+    }
+
+    /// Waits up to `limit` for one after the first `seen`; returns their number then.
+    fn wait(&self, seen: u64, limit: Duration) -> u64 {
+        *self
+            .changed
+            .wait_timeout_while(self.lock(), limit, |count| *count == seen)
+            .unwrap_or_else(PoisonError::into_inner)
+            .0
+    }
 }
 
 /// The dispatches after which a role can be new, gone or of another colour.
@@ -609,6 +650,15 @@ const ROLE_EVENTS: &[&str] = &[
     "GUILD_ROLE_CREATE",
     "GUILD_ROLE_UPDATE",
     "GUILD_ROLE_DELETE",
+];
+
+/// The other dispatches after which someone can be in voice, or have other roles there.
+const VOICE_COLOR_EVENTS: &[&str] = &[
+    "VOICE_STATE_UPDATE",
+    "GUILD_MEMBER_ADD",
+    "GUILD_MEMBER_UPDATE",
+    "GUILD_MEMBER_REMOVE",
+    "GUILD_MEMBERS_CHUNK",
 ];
 
 impl Names {
@@ -635,29 +685,41 @@ impl Names {
             self.lock().observe(name, dispatch_data(payload));
         }
         if is_one_of(name, ROLE_EVENTS) {
-            *self.roles_read() += 1;
-            self.roles_changed.notify_all();
+            self.roles_read.one_more();
         }
-    }
-
-    fn roles_read(&self) -> MutexGuard<'_, u64> {
-        self.roles_read
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        if is_one_of(name, ROLE_EVENTS) || is_one_of(name, VOICE_COLOR_EVENTS) {
+            self.voices_read.one_more();
+        }
     }
 
     /// The number of dispatches so far that can change a role.
     pub fn roles_seen(&self) -> u64 {
-        *self.roles_read()
+        *self.roles_read.lock()
     }
 
     /// Waits up to `limit` for such a dispatch after the first `seen`; returns their number then.
     pub fn wait_roles(&self, seen: u64, limit: Duration) -> u64 {
-        *self
-            .roles_changed
-            .wait_timeout_while(self.roles_read(), limit, |read| *read == seen)
-            .unwrap_or_else(PoisonError::into_inner)
-            .0
+        self.roles_read.wait(seen, limit)
+    }
+
+    /// The number of dispatches so far that can change [`Self::voice_colors`].
+    pub fn voice_colors_seen(&self) -> u64 {
+        *self.voices_read.lock()
+    }
+
+    /// Waits up to `limit` for such a dispatch after the first `seen`; returns their number then.
+    pub fn wait_voice_colors(&self, seen: u64, limit: Duration) -> u64 {
+        self.voices_read.wait(seen, limit)
+    }
+
+    /// Everyone in a server's voice channel who has a coloured role there: the user, with the
+    /// server and the colour (`0xRRGGBB`).
+    pub fn voice_colors(&self) -> HashMap<u64, (u64, u32)> {
+        let state = self.lock();
+        let placed = state.voice.iter();
+        placed
+            .filter_map(|(&user, &guild)| Some((user, (guild, state.role_color(guild, user)?))))
+            .collect()
     }
 
     /// Every role that has a colour, on any server, as id and `0xRRGGBB`.
@@ -781,16 +843,7 @@ impl Names {
     /// The colour of `user`'s highest role on `guild` that has one, as `0xRRGGBB`; `None` when
     /// none of their roles has a colour, or their roles are not known.
     pub fn role_color(&self, guild: u64, user: u64) -> Option<u32> {
-        let state = self.lock();
-        let roles = state.members.get(&(guild, user))?.roles.as_ref()?;
-        let server = state.servers.get(&guild)?;
-        roles
-            .iter()
-            .filter_map(|id| server.roles.get(id).map(|r| (r.position, *id, r.color)))
-            .filter(|&(_, _, color)| color != 0)
-            // Highest position first; equal positions: the lower id is higher, as Discord sorts.
-            .max_by_key(|&(position, id, _)| (position, std::cmp::Reverse(id)))
-            .map(|(_, _, color)| color)
+        self.lock().role_color(guild, user)
     }
 
     /// The server of the voice channel `user` is in; `None` when they are in none, in a call, or
@@ -1066,6 +1119,40 @@ pub fn shared_names() -> Arc<Names> {
 mod tests {
     use super::*;
     use crate::testutil::j;
+
+    #[test]
+    fn who_is_in_voice_is_told_with_their_colour_there() {
+        let names = Names::default();
+        let see = |name: &str, d: &str| names.observe(name, &crate::testutil::j(d));
+        see(
+            "GUILD_CREATE",
+            r#"{"id":"9","roles":[{"id":"301","color":255,"position":1},{"id":"302","color":0}],
+                "members":[{"user":{"id":"1","username":"ann"},"roles":["301"]},
+                           {"user":{"id":"2","username":"bob"},"roles":["302"]},
+                           {"user":{"id":"3","username":"cid"},"roles":["301"]}],
+                "voice_states":[{"user_id":"1","channel_id":"77"},{"user_id":"2","channel_id":"77"}]}"#,
+        );
+        // 2 has no coloured role, 3 is not in voice.
+        assert_eq!(names.voice_colors(), HashMap::from([(1, (9, 255))]));
+        let (seen, roles) = (names.voice_colors_seen(), names.roles_seen());
+        see(
+            "VOICE_STATE_UPDATE",
+            r#"{"user_id":"3","guild_id":"9","channel_id":"77"}"#,
+        );
+        see(
+            "VOICE_STATE_UPDATE",
+            r#"{"user_id":"1","guild_id":"9","channel_id":null}"#,
+        );
+        assert_eq!(names.voice_colors(), HashMap::from([(3, (9, 255))]));
+        assert_eq!(names.wait_voice_colors(seen, Duration::ZERO), seen + 2);
+        assert_eq!(names.roles_seen(), roles, "no role changed");
+        see(
+            "GUILD_ROLE_UPDATE",
+            r#"{"guild_id":"9","role":{"id":"301","color":7}}"#,
+        );
+        assert_eq!(names.voice_colors(), HashMap::from([(3, (9, 7))]));
+        assert_eq!(names.voice_colors_seen(), seen + 3);
+    }
 
     #[test]
     fn the_coloured_roles_are_told_and_each_change_wakes_who_waits() {

@@ -373,7 +373,7 @@ pub mod restart;
 /// (P.1).
 pub mod role_button;
 pub mod role_dots;
-/// The roles' colours, pushed by the proxy for the member list's role headers on macOS.
+/// The role colours RoleColorEverywhere draws with on macOS, pushed by the proxy.
 #[cfg(all(feature = "dll", any(target_os = "macos", test)))]
 pub mod role_feed;
 /// BetterRoleContext's entries in the client's own role menus.

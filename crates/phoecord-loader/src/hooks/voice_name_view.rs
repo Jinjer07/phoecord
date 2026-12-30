@@ -14,7 +14,12 @@
 //! * **Not coloured:** a highlighted or hovered name, which takes other slots.
 //! * This list keeps its rows, so a role colour learned later may only show once a row is rebuilt.
 //!
-//! The Linux builds from 2.0.101989 on have the same render. Not run on Phoenix yet.
+//! The Linux builds from 2.0.101989 on have the same render, and so has macOS on arm64 (#1657, read
+//! on Stable 2.0.102170 and Canary 2.0.102275), where `out` comes in `x8` and the other three from
+//! `x0` on: a stub hands them over in the order above, and another calls the original. The colours
+//! come from the proxy there ([`super::role_feed`]).
+//!
+//! Not run on Phoenix yet.
 
 use crate::hooks::abi::Memory;
 use phoecord_sigs::locate::voice_name_view::{SERVER_AT, USER_AT};
@@ -31,10 +36,10 @@ pub fn subject(mem: &impl Memory, view: usize) -> (Option<u64>, Option<u64>) {
     (id(USER_AT), id(SERVER_AT))
 }
 
-#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 pub use hook::prepare;
 
-#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 mod hook {
     use super::{ID, subject};
     use crate::hook::{HookError, HookSet};
@@ -68,10 +73,19 @@ mod hook {
         if LENDER.set(lender).is_err() {
             return Err(HookError::Detour("already prepared".into()));
         }
+        let entry = render as RenderFn as *const () as usize;
+        // macOS: the render returns through `x8`, which a plain detour would clobber.
+        #[cfg(target_os = "macos")]
+        let entry = crate::macos::call::sret_entry(entry)
+            .map_err(|e| HookError::Detour(format!("{e:?}")))?;
         // SAFETY: forwarded from the caller's contract; `render` has the ABI of the function it
-        // covers and passes its arguments on as they came.
-        let hook = unsafe { set.add(target as *const (), render as RenderFn as *const ()) }?;
-        ORIGINAL.store(hook.original() as usize, Ordering::Release);
+        // covers (behind the stub on macOS) and passes its arguments on as they came.
+        let hook = unsafe { set.add(target as *const (), entry as *const ()) }?;
+        let original = hook.original() as usize;
+        #[cfg(target_os = "macos")]
+        let original = crate::macos::call::sret_thunk(original)
+            .map_err(|e| HookError::Detour(format!("{e:?}")))?;
+        ORIGINAL.store(original, Ordering::Release);
         Ok(())
     }
 
@@ -191,5 +205,81 @@ mod tests {
         assert_eq!(slot(), OWN, "put back");
         call(&view(user + 1, server));
         assert_eq!(SEEN.load(Ordering::Relaxed), OWN, "an unknown user");
+    }
+
+    /// The real detour over a stand-in that returns through `x8`, as the client's render does.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_lends_the_slot_while_the_render_runs() {
+        use crate::hooks::role_feed::{VOICES, of_voices, read_pushes};
+        use crate::ipc::{encode_line, voice_color_lines};
+        use std::hint::black_box;
+
+        const NAME_AT: usize = 0x1fc;
+        const OWN: u32 = 0xdbde_e1ff;
+
+        /// What the render was given and the colour it read: over sixteen bytes, so by `x8`.
+        #[repr(C)]
+        #[derive(Debug, PartialEq)]
+        struct Drawn {
+            given: [usize; 3],
+            colour: usize,
+        }
+        type Render = extern "C-unwind" fn(usize, usize, usize) -> Drawn;
+
+        #[inline(never)]
+        extern "C-unwind" fn render(view: usize, window: usize, cx: usize) -> Drawn {
+            // SAFETY: the test's own theme and palette.
+            let colour = unsafe {
+                let palette = *((lookup(cx) + 0x18) as *const usize);
+                ((palette + NAME_AT) as *const u32).read_volatile()
+            };
+            Drawn {
+                given: [view, window, cx],
+                colour: black_box(colour as usize),
+            }
+        }
+
+        /// The context is the theme itself.
+        #[inline(never)]
+        extern "C-unwind" fn lookup(cx: usize) -> usize {
+            black_box(cx)
+        }
+
+        let palette = vec![OWN; 0x400];
+        // The tag at +0x10 (the inner palette itself), then the inner pointer.
+        let theme = [0, 0, 0, palette.as_ptr() as usize];
+        let cx = theme.as_ptr() as usize;
+        let push = voice_color_lines(true, &[(USER, (SERVER, 0x00ff00))], &[]);
+        read_pushes(&mut &encode_line(&push[0]).unwrap()[..], &VOICES, of_voices);
+
+        let mut set = crate::hook::HookSet::new();
+        // SAFETY: the stand-ins have the shapes of the client's functions.
+        set.install_new(|set| unsafe {
+            prepare(
+                set,
+                render as Render as usize,
+                lookup as extern "C-unwind" fn(usize) -> usize as usize,
+                NAME_AT,
+                std::sync::Arc::new(|_: &str| {}),
+            )
+        })
+        .unwrap();
+        // Called through a pointer the optimizer does not follow, as the client's code would.
+        let render = black_box(render as Render);
+        let draw = |view: [u64; 0x16]| {
+            let at = view.as_ptr() as usize;
+            let drawn = render(at, 0x20, cx);
+            assert_eq!(drawn.given, [at, 0x20, cx]);
+            // SAFETY: the test's palette.
+            let now = unsafe { palette.as_ptr().add(NAME_AT / 4).read_volatile() };
+            assert_eq!(now, OWN, "put back");
+            drawn.colour as u32
+        };
+        assert_eq!(draw(view(USER, SERVER)), 0x00ff_00ff);
+        assert_eq!(draw(view(USER, 0)), 0x00ff_00ff, "no server in the view");
+        assert_eq!(draw(view(USER, SERVER + 1)), OWN, "another server");
+        assert_eq!(draw(view(USER + 1, SERVER)), OWN, "no colour");
+        set.uninstall_all().unwrap();
     }
 }

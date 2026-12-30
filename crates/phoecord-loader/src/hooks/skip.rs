@@ -31,7 +31,7 @@ pub fn skipped(part: &str) -> bool {
 /// stay out there until a live test, which names them in [`TRY`]; one that passed it leaves this
 /// list.
 #[cfg(any(target_os = "macos", test))]
-const NOT_RUN_ON_MAC: [&str; 32] = [
+const NOT_RUN_ON_MAC: [&str; 33] = [
     "account_toggles",
     "animate_hover",
     "avatar_viewer",
@@ -62,6 +62,7 @@ const NOT_RUN_ON_MAC: [&str; 32] = [
     "text_fields",
     "typing_tweaks",
     "user_voice_show",
+    "voice_colours",
     "voice_download",
     "volume_booster",
 ];
@@ -116,6 +117,8 @@ mod tests {
         assert!(held_back("search_menu", "search_menu").is_none());
         assert!(held_back("member_header", "").is_some());
         assert!(held_back("member_header", "member_header").is_none());
+        assert!(held_back("voice_colours", "").is_some());
+        assert!(held_back("voice_colours", "voice_colours").is_none());
         assert!(held_back("send_limit", "").is_some());
         assert!(held_back("send_limit", "send_limit").is_none());
         assert!(held_back("irc_colors", "").is_some());

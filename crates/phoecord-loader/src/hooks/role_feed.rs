@@ -1,7 +1,8 @@
-//! The roles' colours, for RoleColorEverywhere's role headers in the member list on macOS (#1657):
-//! the plugins run in the proxy there and the loader sees no gateway event, so this keeps a
-//! `roles.sub` connection to the proxy, which pushes the id and colour of every role that has one
-//! (`roles.push`), and nothing else about it.
+//! The role colours RoleColorEverywhere draws with on macOS (#1657): the plugins run in the proxy
+//! there and the loader sees no gateway event, so this keeps a connection to the proxy for each
+//! hooked part, which pushes only what that part looks up: the colour of every role that has one
+//! for the member list's role headers (`roles.sub`), and the colour of who is in voice for the
+//! names in the channel list (`voice.colors.sub`).
 
 use crate::ipc::{self, Msg};
 use std::collections::HashMap;
@@ -10,18 +11,18 @@ use std::io::BufRead;
 use std::sync::LazyLock;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-/// The colour of every role that has one, as `0xRRGGBB` by role id.
+/// The colours of one push, by the id of a role or a user.
 #[derive(Default)]
-pub struct Colours(Mutex<HashMap<u64, u32>>);
+pub struct Colours<V>(Mutex<HashMap<u64, V>>);
 
-impl Colours {
-    fn lock(&self) -> MutexGuard<'_, HashMap<u64, u32>> {
+impl<V: Copy> Colours<V> {
+    fn lock(&self) -> MutexGuard<'_, HashMap<u64, V>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The colour of `role`, if it has one.
-    pub fn of(&self, role: u64) -> Option<u32> {
-        self.lock().get(&role).copied()
+    /// The colour of `id`, if it has one.
+    pub fn of(&self, id: u64) -> Option<V> {
+        self.lock().get(&id).copied()
     }
 
     /// How many are known, for a log line.
@@ -30,45 +31,84 @@ impl Colours {
     }
 }
 
-/// What the proxy said, for the member list's headers.
+/// The `0xRRGGBB` of every role that has a colour, for the member list's headers.
 #[cfg(target_os = "macos")]
-pub static COLOURS: LazyLock<Colours> = LazyLock::new(Colours::default);
+pub static COLOURS: LazyLock<Colours<u32>> = LazyLock::new(Colours::default);
 
-/// Reads `roles.push` lines from `r` into `colours` until the connection ends. Returns why.
-pub fn read_pushes<R: BufRead>(r: &mut R, colours: &Colours) -> String {
+/// The server everyone in voice is on and their `0xRRGGBB` there, for the channel list's names.
+#[cfg(target_os = "macos")]
+pub static VOICES: LazyLock<Colours<(u64, u32)>> = LazyLock::new(Colours::default);
+
+/// What a push line says: whether to forget all first, what to put and what to forget.
+pub type Push<V> = (bool, Vec<(u64, V)>, Vec<u64>);
+
+/// The push in a `roles.push`.
+pub fn of_roles(msg: Msg) -> Option<Push<u32>> {
+    match msg {
+        Msg::RolesPush {
+            reset,
+            colors,
+            remove,
+        } => Some((reset, colors, remove)),
+        _ => None,
+    }
+}
+
+/// The push in a `voice.colors.push`.
+pub fn of_voices(msg: Msg) -> Option<Push<(u64, u32)>> {
+    match msg {
+        Msg::VoiceColorsPush {
+            reset,
+            colors,
+            remove,
+        } => Some((reset, colors, remove)),
+        _ => None,
+    }
+}
+
+/// Reads the pushes `push` knows from `r` into `colours` until the connection ends. Returns why.
+pub fn read_pushes<R: BufRead, V: Copy>(
+    r: &mut R,
+    colours: &Colours<V>,
+    push: fn(Msg) -> Option<Push<V>>,
+) -> String {
     loop {
         match ipc::read_line(r) {
             Err(e) => return format!("read failed: {e}"),
             Ok(Err(e)) => return format!("bad line: {e}"),
             Ok(Ok(ipc::Read1::Eof)) => return "closed".into(),
-            Ok(Ok(ipc::Read1::Line(l))) => match ipc::decode_line(&l) {
-                Ok(Msg::RolesPush {
-                    reset,
-                    colors,
-                    remove,
-                }) => {
+            Ok(Ok(ipc::Read1::Line(l))) => match ipc::decode_line(&l).map(push) {
+                Ok(Some((reset, put, remove))) => {
                     let mut known = colours.lock();
                     if reset {
                         known.clear();
                     }
-                    known.extend(colors);
-                    for role in remove {
-                        known.remove(&role);
+                    known.extend(put);
+                    for id in remove {
+                        known.remove(&id);
                     }
                 }
-                Ok(_) => return "not a roles.push".into(),
+                Ok(None) => return "not a push of colours".into(),
                 Err(e) => return format!("bad line: {e}"),
             },
         }
     }
 }
 
-/// The member list's headers are hooked: subscribes to the proxy. Called once, by the worker. A
-/// lost connection keeps the colours: the next one replaces them whole.
+/// The member list's headers are hooked: subscribes to the roles' colours. Called once, by the
+/// worker. A lost connection keeps the colours: the next one replaces them whole.
 #[cfg(target_os = "macos")]
 pub fn start() {
     super::voice_feed::subscribe("role colours", Msg::RolesSub, |mut r| {
-        read_pushes(&mut r, &COLOURS)
+        read_pushes(&mut r, &COLOURS, of_roles)
+    });
+}
+
+/// [`start`] for the channel list's voice names and the colours of who is in voice.
+#[cfg(target_os = "macos")]
+pub fn start_voices() {
+    super::voice_feed::subscribe("voice colours", Msg::VoiceColorsSub, |mut r| {
+        read_pushes(&mut r, &VOICES, of_voices)
     });
 }
 
@@ -89,7 +129,10 @@ mod tests {
         let mut lines = ipc::role_lines(true, &[(1, 0xff), (2, 0xff00), (3, 7)], &[]);
         lines.extend(ipc::role_lines(false, &[(1, 0xfe)], &[3]));
         lines.extend(ipc::role_lines(false, &[], &[]));
-        assert_eq!(read_pushes(&mut &wire(&lines)[..], &colours), "closed");
+        assert_eq!(
+            read_pushes(&mut &wire(&lines)[..], &colours, of_roles),
+            "closed"
+        );
         assert_eq!(
             [1, 2, 3, 8].map(|role| colours.of(role)),
             [Some(0xfe), Some(0xff00), None, None]
@@ -98,8 +141,22 @@ mod tests {
     }
 
     #[test]
+    fn the_proxys_pushes_say_who_in_voice_has_which_colour_where() {
+        let colours = Colours::default();
+        let mut lines = ipc::voice_color_lines(true, &[(1, (9, 0xff)), (2, (9, 7))], &[]);
+        lines.extend(ipc::voice_color_lines(false, &[(1, (8, 0xfe))], &[2]));
+        let why = read_pushes(&mut &wire(&lines)[..], &colours, of_voices);
+        assert_eq!(why, "closed");
+        assert_eq!([1, 2].map(|user| colours.of(user)), [Some((8, 0xfe)), None]);
+    }
+
+    #[test]
     fn another_message_ends_the_subscription() {
-        let why = read_pushes(&mut &wire(&[Msg::RolesSub])[..], &Colours::default());
-        assert_eq!(why, "not a roles.push");
+        let roles = wire(&ipc::role_lines(true, &[(1, 1)], &[]));
+        let why = read_pushes(&mut &roles[..], &Colours::default(), of_voices);
+        assert_eq!(why, "not a push of colours");
+        let sub = wire(&[Msg::RolesSub]);
+        let why = read_pushes(&mut &sub[..], &Colours::default(), of_roles);
+        assert_eq!(why, "not a push of colours");
     }
 }
