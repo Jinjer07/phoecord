@@ -278,3 +278,5 @@ viewer layout
 plugin panel_height
 table profile_popout_open
 table profile_popout_workspace_type
+mosaic
+plugin mosaic
