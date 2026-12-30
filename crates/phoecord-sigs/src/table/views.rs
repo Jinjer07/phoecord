@@ -1298,25 +1298,41 @@ pub fn row_owners(
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DmName {
     pub site: usize,
-    /// `mov r9, <frame register>`, run in front of the detour.
+    /// `mov r9, <frame register>`, run in front of the detour. Empty on arm64.
     pub island: Vec<u8>,
-    /// The frame offset of the `Option`'s tag (0: none).
+    /// The offset of the `Option`'s tag (0: none), in the frame or in the props of `entries`.
     pub some: usize,
-    /// The frame offset of the user id.
+    /// The offset of the user id, beside `some`.
     pub user: usize,
     /// Where a `Div` keeps its children on this build (`hooks::element::CHILDREN` must agree).
     pub children: usize,
+    /// arm64, where the recipient is read from the row's props.
+    #[serde(default)]
+    pub entries: Option<DmEntries>,
+}
+
+/// The two functions `hooks::dm_name` hooks on arm64, as RVAs. The row's props name the
+/// recipient, and the call at [`DmName::site`] is told from every other of the same function by
+/// where it returns to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DmEntries {
+    /// The row's renderer, with its props in the second argument.
+    pub row: usize,
+    /// `Div::child::<AnyElement>`, the call's target.
+    pub child: usize,
 }
 
 /// [`DmName`] where the DM row hands its frame to an island (Win64): the row's `Div::child` call
-/// takes three arguments, so the fourth register is free for the frame. Other builds miss.
+/// takes three arguments, so the fourth register is free for the frame. On arm64 the recipient
+/// stays in the row's props, and [`DmEntries`] tells what to hook.
 pub fn dm_name(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<DmName> {
     // The detour gets the caller's frame behind the call's own three arguments: the fourth register
     // of the build's convention.
     let handed = match ix.isa {
         Isa::X86_64 { win64: true } => Register::R9,
         Isa::X86_64 { win64: false } => Register::RCX,
-        _ => return Err("the DM name hook is x86-64 only".to_owned()),
+        Isa::Aarch64 => return dm_name_arm64(ix, rva),
+        _ => return Err("the DM name hook is x86-64 and arm64 only".to_owned()),
     };
     let row = locate::rows::dm_row(ix)?;
     let locate::rows::Recipient::Frame(frame) = row.recipient else {
@@ -1327,17 +1343,38 @@ pub fn dm_name(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<DmName> {
             "the DM row's stack pointer moved between the recipient and the call".to_owned(),
         );
     }
-    let children = locate::gpui::gpui(ix)
-        .and_then(|gpui| locate::gpui_layout::gpui_layouts(ix, &gpui))?
-        .div
-        .children;
     Ok(DmName {
         site: rva(row.site),
         island: frame.island(handed),
         some: row.some,
         user: row.user,
-        children,
+        children: div_children(ix)?,
+        entries: None,
     })
+}
+
+fn dm_name_arm64(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<DmName> {
+    let row = locate::rows::dm_row(ix)?;
+    let locate::rows::Recipient::Props { child } = row.recipient else {
+        return Err("the DM row's recipient is not in its props".to_owned());
+    };
+    Ok(DmName {
+        site: rva(row.site),
+        island: Vec::new(),
+        some: row.some,
+        user: row.user,
+        children: div_children(ix)?,
+        entries: Some(DmEntries {
+            row: rva(row.func),
+            child: rva(child),
+        }),
+    })
+}
+
+/// Where a `Div` keeps its children.
+fn div_children(ix: &Index<'_>) -> Found<usize> {
+    let gpui = locate::gpui::gpui(ix)?;
+    Ok(locate::gpui_layout::gpui_layouts(ix, &gpui)?.div.children)
 }
 
 /// Whether the stack pointer at the call at `site` is where it was when the row wrote its

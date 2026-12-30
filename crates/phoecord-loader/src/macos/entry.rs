@@ -652,6 +652,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let pins = prepare_pin_dms(log, &mut set, scan, base);
     let crown = prepare_owner_crown(log, &mut set, scan, base);
     let members = prepare_member_rows(log, &mut set, scan, base, crown.is_some());
+    let dms = prepare_dm_badge(log, &mut set, scan, base);
     let rows = views.contains(&crate::hooks::found::View::MessageRow.signature());
     let colours = prepare_name_colours(log, &mut set, scan, base, rows);
     prepare_profile_server(log, &mut set, scan, base);
@@ -686,6 +687,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && pins.is_none()
         && crown.is_none()
         && !members.any()
+        && dms.is_none()
         && colours.is_none()
         && !gifs
         && quotes.is_none()
@@ -794,8 +796,13 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                     crate::hooks::gif_picker_start::ID
                 ));
             }
-            if members.voice {
+            if members.voice || dms.is_some() {
                 crate::hooks::voice_feed::start();
+            }
+            if let Some(line) = dms {
+                log.log(&line);
+            }
+            if members.voice {
                 log.log(&format!(
                     "{VOICE}: voice badges in the member list, not run on a Mac before"
                 ));
@@ -1125,6 +1132,55 @@ fn prepare_name_colours(
         Err(e) => {
             let _ = set.roll_back(before);
             off(&e)
+        }
+    }
+}
+
+/// Prepares UserVoiceShow's badge after the recipient's name in the DM list (#1657,
+/// `hooks::dm_name`), if the plugin draws in lists. What to log once the detours are installed; who
+/// is in voice then has to be asked for (`hooks::voice_feed`). Out until a live test
+/// (`skip::not_run_on_mac`).
+fn prepare_dm_badge(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{dm_name, name_marks::NameMark, voice_feed::IN_VOICE};
+    if crate::hooks::skip::skipped("patches") {
+        return None;
+    }
+    let (found, builders, icons) = crate::worker::dm_name_parts(scan, base, log)?;
+    let Some(entries) = found.entries else {
+        log.log("dm name: off (the DM row's functions are not known)");
+        return None;
+    };
+    let at = dm_name::Entries {
+        row: base + entries.row,
+        child: base + entries.child,
+        site: base + found.site,
+        some: found.some,
+        user: found.user,
+    };
+    let marks: dm_name::Marks = Box::new(|user| {
+        IN_VOICE
+            .badge_of(user)
+            .map(NameMark::from)
+            .into_iter()
+            .collect()
+    });
+    let hook_log = std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    let before = set.len();
+    // SAFETY: the addresses and offsets are the structural locator's answer for this image, at
+    // `base`, and the builders are the client's own.
+    match unsafe { dm_name::prepare(set, at, builders, marks, hook_log) } {
+        Ok(()) => Some(format!(
+            "dm name: voice badges in the DM list (icons: {icons}), not run on a Mac before"
+        )),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            log.log(&format!("dm name: off ({e})"));
+            None
         }
     }
 }

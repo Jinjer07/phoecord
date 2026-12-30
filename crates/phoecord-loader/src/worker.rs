@@ -8255,63 +8255,9 @@ pub fn pin_headers_on() -> bool {
 /// are found; the `Svg` builders draw the client's icon, else the glyph.
 #[cfg(target_arch = "x86_64")]
 pub fn dm_name_surface(scan: &crate::hooks::found::Scan<'_>, base: usize, log: &Logger) {
-    use crate::hooks::{dm_name, element, name_marks::NameMark};
-    use phoecord_transport::config::{Config, Paths};
-    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
-    if !config.is_enabled("user_voice_show")
-        || !plugin_flag(&config, "user_voice_show", "showInMemberList", true)
-    {
+    use crate::hooks::{dm_name, name_marks::NameMark};
+    let Some((found, builders, icons)) = dm_name_parts(scan, base, log) else {
         return;
-    }
-    if crate::hooks::skip::skipped("dm_name") {
-        return log.log("dm name: off (PHOECORD_SKIP)");
-    }
-    let Some(layouts) = crate::structural::layouts() else {
-        return log.log("dm name: off (no structural layouts)");
-    };
-    let found = match &layouts.dm_name {
-        Ok(found) => found,
-        Err(e) => return log.log(&format!("dm name: off ({e})")),
-    };
-    if found.children != element::CHILDREN {
-        return log.log(&format!(
-            "dm name: off (a Div keeps its children at +{:#x} on this build, not +{:#x})",
-            found.children,
-            element::CHILDREN
-        ));
-    }
-    let builders = scan.element_builders().and_then(|b| {
-        Ok((
-            b,
-            scan.element_text()?,
-            scan.element_styling()?,
-            scan.element_layout()?,
-        ))
-    });
-    let (div, text, styling) = match builders {
-        Ok((div, text, styling, _)) => (div, text, styling),
-        Err(e) => return log.log(&format!("dm name: off ({e})")),
-    };
-    // SAFETY: each address is the unique match of that function's locator in this image, and the
-    // style's layout was located in it.
-    let builders = unsafe {
-        element::Builders::at(
-            base + div.rva as usize,
-            base + div.target.push_child_rva as usize,
-            base + div.target.into_any_rva as usize,
-        )
-        .with_text(base + text.rva as usize)
-        .with_styling(element::Styling::at(
-            base + styling.rva as usize,
-            base + styling.target.interactivity_rva as usize,
-            base + styling.target.default_style_rva as usize,
-            base + styling.target.alloc_rva as usize,
-        ))
-        .with_layout()
-    };
-    let (builders, icons) = match located_icons(base) {
-        Ok(icons) => (builders.with_icons(icons), true),
-        Err(_) => (builders, false),
     };
     let voice = phoecord_plugins::user_voice_show::shared_voice();
     let marks: dm_name::Marks = Box::new(move |user| {
@@ -8343,6 +8289,88 @@ pub fn dm_name_surface(scan: &crate::hooks::found::Scan<'_>, base: usize, log: &
         )),
         Err(e) => log.log(&format!("dm name: off ({e})")),
     }
+}
+
+/// The DM row, the element builders its badge is drawn with and whether they draw the client's
+/// icons, for [`dm_name_surface`] and the same on macOS (`macos::entry`). `None` when UserVoiceShow
+/// draws nothing there, or with a line in the log on what is missing.
+#[cfg(any(target_arch = "x86_64", target_os = "macos"))]
+pub fn dm_name_parts(
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+) -> Option<(
+    &'static phoecord_sigs::table::views::DmName,
+    crate::hooks::element::Builders,
+    bool,
+)> {
+    use crate::hooks::{dm_name, element};
+    use phoecord_transport::config::{Config, Paths};
+    let off = |why: &str| {
+        log.log(&format!("dm name: off ({why})"));
+        None
+    };
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    if !config.is_enabled("user_voice_show")
+        || !plugin_flag(&config, "user_voice_show", "showInMemberList", true)
+    {
+        return None;
+    }
+    if crate::hooks::skip::skipped(dm_name::SKIP) {
+        return off("PHOECORD_SKIP");
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(why) = crate::hooks::skip::not_run_on_mac(dm_name::SKIP) {
+        return off(&why);
+    }
+    let Some(layouts) = crate::structural::layouts() else {
+        return off("no structural layouts");
+    };
+    let found = match &layouts.dm_name {
+        Ok(found) => found,
+        Err(e) => return off(e),
+    };
+    if found.children != element::CHILDREN {
+        return off(&format!(
+            "a Div keeps its children at +{:#x} on this build, not +{:#x}",
+            found.children,
+            element::CHILDREN
+        ));
+    }
+    let builders = scan.element_builders().and_then(|b| {
+        Ok((
+            b,
+            scan.element_text()?,
+            scan.element_styling()?,
+            scan.element_layout()?,
+        ))
+    });
+    let (div, text, styling) = match builders {
+        Ok((div, text, styling, _)) => (div, text, styling),
+        Err(e) => return off(&e.to_string()),
+    };
+    // SAFETY: each address is the unique match of that function's locator in this image, and the
+    // style's layout was located in it.
+    let builders = unsafe {
+        element::Builders::at(
+            base + div.rva as usize,
+            base + div.target.push_child_rva as usize,
+            base + div.target.into_any_rva as usize,
+        )
+        .with_text(base + text.rva as usize)
+        .with_styling(element::Styling::at(
+            base + styling.rva as usize,
+            base + styling.target.interactivity_rva as usize,
+            base + styling.target.default_style_rva as usize,
+            base + styling.target.alloc_rva as usize,
+        ))
+        .with_layout()
+    };
+    let (builders, icons) = match located_icons(base) {
+        Ok(icons) => (builders.with_icons(icons), true),
+        Err(_) => (builders, false),
+    };
+    Some((found, builders, icons))
 }
 
 /// ImageZoom on the client's media viewer (2.3.18): registered on `Viewer`'s render only when
