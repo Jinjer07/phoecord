@@ -23,6 +23,11 @@
 //! indicator which server is on screen (`hooks::typing::shown_guild`). Until a channel was drawn
 //! every emoji stays.
 //!
+//! macOS arm64 (#1657) has the same step (read on Stable 2.0.102170 and Canary 2.0.102275). The
+//! plugin runs in the proxy there, so for `currentServer` the server list says which server is
+//! open and the proxy which emoji it has (`hooks::emoji_feed`). Only NoServerEmojis uses the hook
+//! there so far. Not run on a Mac yet.
+//!
 //! FavoriteEmojiFirst ([`raise_favorites`]) moves the matches that are favourites
 //! (`crate::favorites_fetch`) to the front, each group in the client's order. A custom emoji is
 //! told by its id, a Unicode one by its name in the match. Only what the search found is sorted.
@@ -55,6 +60,19 @@ pub struct Offsets {
     /// The match's `id` tag, a byte whose low bit is set when the match has an id; the id itself
     /// is the word after it.
     pub id: usize,
+}
+
+impl From<&phoecord_sigs::locate::autocomplete::Autocomplete> for Offsets {
+    fn from(found: &phoecord_sigs::locate::autocomplete::Autocomplete) -> Offsets {
+        Offsets {
+            ptr: found.ptr,
+            end: found.end,
+            item_size: found.item_size,
+            kind: found.kind,
+            emoji: found.emoji,
+            id: found.id,
+        }
+    }
 }
 
 /// The id of the custom emoji the match at `item` is; `None` for any other match.
@@ -242,29 +260,63 @@ pub unsafe fn drop_custom_emoji(iter: *mut u8, at: Offsets, keep: impl Fn(u64) -
     len - kept
 }
 
+/// Whether NoServerEmojis leaves the custom emoji with this id in the list.
+pub type Keep = Box<dyn Fn(u64) -> bool + Send + Sync>;
+
+/// What NoServerEmojis is set to keep; `None` when it is switched off.
+#[cfg(feature = "dll")]
+pub fn wanted(cfg: &phoecord_transport::config::Config) -> Option<Shown> {
+    let table = cfg.plugins.get(ID);
+    let value = table.and_then(|table| {
+        table
+            .iter()
+            .find(|(key, _)| phoecord_transport::config::same_setting(key, SHOWN))
+            .and_then(|(_, value)| value.as_str())
+    });
+    cfg.is_enabled(ID).then(|| Shown::parse(value))
+}
+
+/// The custom emoji `shown` keeps, by what this process saw: the plugin's model and the typing
+/// indicator on screen. On macOS neither is here, see `hooks::emoji_feed`.
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub fn keep(shown: Shown) -> Keep {
+    let emojis = phoecord_plugins::no_server_emojis::shared_emojis();
+    match shown {
+        Shown::OnlyUnicode => Box::new(|_| false),
+        Shown::CurrentServer => Box::new(move |emoji| {
+            super::typing::shown_guild().is_none_or(|server| emojis.kept(emoji, server))
+        }),
+        Shown::All => Box::new(|_| true),
+    }
+}
+
 /// Which of the two plugins the hook runs for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Wanted {
     /// NoServerEmojis, with what it keeps.
-    pub hide: Option<Shown>,
+    pub hide: Option<Keep>,
     /// FavoriteEmojiFirst.
     pub favorites: bool,
 }
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(native_hooks, target_os = "macos")
+))]
 pub use install::prepare;
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(native_hooks, target_os = "macos")
+))]
 mod install {
-    use super::{Offsets, Shown, Wanted};
+    use super::{Offsets, Wanted};
     use crate::hook::{HookError, HookSet};
-    use crate::hooks::typing::shown_guild;
     use crate::log::Logger;
-    use phoecord_plugins::no_server_emojis::{Emojis, shared_emojis};
+    use std::sync::OnceLock;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, OnceLock};
 
-    /// The collect step: the output slot, then the matches' `vec::IntoIter`.
+    /// The collect step: the output slot, then the matches' `vec::IntoIter`. arm64 takes the slot
+    /// in `x8` and the iterator first: the stubs of `macos::call` give and take this shape.
     type CollectFn = unsafe extern "C" fn(*mut u8, *mut u8) -> *mut u8;
 
     static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
@@ -273,19 +325,6 @@ mod install {
     struct Work {
         at: Offsets,
         wanted: Wanted,
-        emojis: Arc<Emojis>,
-    }
-
-    impl Work {
-        fn keeps(&self, shown: Shown, emoji: u64) -> bool {
-            match shown {
-                Shown::OnlyUnicode => false,
-                Shown::CurrentServer => {
-                    shown_guild().is_none_or(|server| self.emojis.kept(emoji, server))
-                }
-                Shown::All => true,
-            }
-        }
     }
 
     /// How many lists had a line in the log.
@@ -314,9 +353,9 @@ mod install {
             let Some(work) = WORK.get() else {
                 return;
             };
-            if let Some(shown) = work.wanted.hide {
+            if let Some(keep) = &work.wanted.hide {
                 // SAFETY: Phoenix just handed the step its iterator, not yet read.
-                unsafe { super::drop_custom_emoji(iter, work.at, |id| work.keeps(shown, id)) };
+                unsafe { super::drop_custom_emoji(iter, work.at, keep) };
             }
             if work.wanted.favorites {
                 // SAFETY: as above; the filter left a whole iterator.
@@ -342,12 +381,17 @@ mod install {
         at: Offsets,
         wanted: Wanted,
     ) -> Result<(), HookError> {
-        let emojis = shared_emojis();
-        let _ = WORK.set(Work { at, wanted, emojis });
+        let _ = WORK.set(Work { at, wanted });
+        let entry = collect as CollectFn as *const () as usize;
+        #[cfg(target_os = "macos")]
+        let entry = crate::macos::call::sret_entry(entry).map_err(HookError::from)?;
         // SAFETY: forwarded from the caller's contract; `collect` takes and passes on both
-        // arguments the step reads.
-        let hook = unsafe { set.add(target as *const (), collect as CollectFn as *const ()) }?;
-        ORIGINAL.store(hook.original() as usize, Ordering::Release);
+        // arguments the step reads, behind the stub on macOS.
+        let hook = unsafe { set.add(target as *const (), entry as *const ()) }?;
+        let original = hook.original() as usize;
+        #[cfg(target_os = "macos")]
+        let original = crate::macos::call::sret_thunk(original).map_err(HookError::from)?;
+        ORIGINAL.store(original, Ordering::Release);
         Ok(())
     }
 }
@@ -570,5 +614,68 @@ mod tests {
         let has = |name: &str| Favorites::new(&[name.to_string()]).has(&Own, &item, at);
         assert!(has("fire"));
         assert!(!has("fir"));
+    }
+
+    /// The real detour over a stand-in that returns through `x8` and takes the iterator first, as
+    /// the client's collect step does.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_takes_the_emoji_out_before_the_step_reads_them() {
+        use std::hint::black_box;
+
+        /// The step's `Vec`: over sixteen bytes, so by `x8`.
+        #[repr(C)]
+        struct Collected {
+            marks: [u64; 4],
+        }
+        type Collect = extern "C" fn(*mut u8) -> Collected;
+
+        /// Reads the marks of what the iterator has left, 0 past them.
+        #[inline(never)]
+        extern "C" fn step(iter: *mut u8) -> Collected {
+            let mut marks = [0; 4];
+            // SAFETY: the test's own iterator over whole matches.
+            unsafe {
+                let mut at = iter.add(AT.ptr).cast::<*const u8>().read_volatile();
+                let end = iter.add(AT.end).cast::<*const u8>().read_volatile();
+                for mark in &mut marks {
+                    if at < end {
+                        *mark = u64::from(at.add(5).read_volatile());
+                        at = at.add(SIZE);
+                    }
+                }
+            }
+            Collected {
+                marks: black_box(marks),
+            }
+        }
+
+        let mut set = crate::hook::HookSet::new();
+        let wanted = Wanted {
+            hide: Some(Box::new(|id| id == 104)),
+            favorites: false,
+        };
+        // SAFETY: the stand-in has the shape of the client's step, and `AT` its layout.
+        set.install_new(|set| unsafe { prepare(set, step as Collect as usize, AT, wanted) })
+            .unwrap();
+        // Called through a pointer the optimizer does not follow, as the client's code would.
+        let step = black_box(step as Collect);
+        let collected = |items: &[[u8; SIZE]]| {
+            let mut buffer = items.concat();
+            let base = buffer.as_mut_ptr() as usize;
+            let mut iter = [base, base, items.len(), base + buffer.len()];
+            step(iter.as_mut_ptr().cast()).marks
+        };
+        let items = [
+            item(true, AT.emoji, 1),
+            item(false, AT.emoji, 2),
+            item(true, USER, 3),
+            item(true, AT.emoji, 4),
+        ];
+        assert_eq!(collected(&items), [2, 3, 4, 0]);
+        assert_eq!(collected(&items[..1]), [0; 4]);
+        assert_eq!(collected(&[]), [0; 4]);
+        set.uninstall_all().unwrap();
+        assert_eq!(collected(&items), [1, 2, 3, 4]);
     }
 }

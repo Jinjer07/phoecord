@@ -9,7 +9,7 @@
 //! key and values are Vencord's, so `phoecord import-vencord` maps them.
 //!
 //! Phoenix's autocomplete is native code: the loader does the work
-//! (`phoecord_loader::hooks::no_server_emojis`, Windows x64), taking the custom emoji out of the
+//! (`phoecord_loader::hooks::no_server_emojis`, Windows x64 and macOS arm64), taking the custom emoji out of the
 //! emoji search's matches just before the chat autocomplete collects them into suggestions.
 //! The emoji picker, reactions and typed `:name:` text are left as they are, as in Vencord. A
 //! change of the setting needs a client restart.
@@ -147,6 +147,13 @@ impl Emojis {
             Some(own) => own.contains(&emoji),
             None => !known.values().any(|other| other.contains(&emoji)),
         }
+    }
+
+    /// The emoji of `server`; `None` while its list is not known.
+    #[must_use]
+    pub fn of(&self, server: u64) -> Option<Vec<u64>> {
+        let known = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        known.get(&server).map(|own| own.iter().copied().collect())
     }
 
     /// Everything known, a server a piece.

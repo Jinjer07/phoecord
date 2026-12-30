@@ -652,6 +652,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let search = prepare_search_menu(log, &mut set, scan, base);
     let viewer = prepare_avatar_viewer(log, &mut set, base);
     let reply_ping = prepare_reply_ping(log, &mut set, base);
+    let emojis = prepare_no_server_emojis(log, &mut set, base);
     let headers = prepare_role_headers(log, &mut set, scan, base);
     let voices = prepare_voice_colours(log, &mut set, scan, base);
     let edit_last = prepare_edit_last(log, &mut set, base);
@@ -677,6 +678,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && search.is_none()
         && viewer.is_none()
         && !reply_ping
+        && emojis.is_none()
         && headers.is_none()
         && voices.is_none()
         && edit_last.is_none()
@@ -751,8 +753,8 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                 crate::hooks::role_feed::start_voices();
             }
             for on in [
-                quotes, split, search, viewer, headers, voices, edit_last, trust, jump, format,
-                organized,
+                quotes, split, search, viewer, emojis, headers, voices, edit_last, trust, jump,
+                format, organized,
             ]
             .into_iter()
             .flatten()
@@ -1488,6 +1490,91 @@ fn prepare_avatar_viewer(
         Err(e) => {
             let _ = set.roll_back(before);
             off(&e.to_string())
+        }
+    }
+}
+
+/// NoServerEmojis, if the user switched it on (#1657): server emoji are left out of the `:`
+/// autocomplete. What to log once the detours are installed. Out until a live test
+/// (`skip::not_run_on_mac`).
+fn prepare_no_server_emojis(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::no_server_emojis::{self as hook, Keep, Shown};
+    use crate::hooks::{emoji_feed, open_server, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let id = hook::ID;
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") {
+        return None;
+    }
+    let shown = hook::wanted(&config)?;
+    let off = |why: &str| {
+        log.log(&format!("{id}: off ({why})"));
+        None
+    };
+    if shown == Shown::All {
+        return off("shownEmojis = all keeps every emoji");
+    }
+    if let Some(why) = skip::not_run_on_mac(id) {
+        return off(&why);
+    }
+    let Some(targets) = crate::structural::current().map(|s| &s.targets) else {
+        return off("no structural locators on this build");
+    };
+    let found = match &targets.autocomplete {
+        Ok(found) => found,
+        Err(e) => return off(e),
+    };
+    let before = set.len();
+    let mut prepare = || -> Result<(), String> {
+        let hide: Keep = if shown == Shown::CurrentServer {
+            // ForceOwnerCrown or IrcColors may read the server list already.
+            if !open_server::reading() {
+                if skip::skipped("open_server") {
+                    return Err("the open server is not read, open_server is skipped".into());
+                }
+                let open = targets.open_server.as_ref().map_err(Clone::clone)?;
+                open_server::configure(
+                    open.field,
+                    std::sync::Arc::new(|line: &str| Logger::from_env().log(line)),
+                );
+                // SAFETY: the structural locator's answer for this image, at `base`.
+                unsafe { open_server::prepare(set, base + open.item) }?;
+            }
+            emoji_feed::keep(
+                || open_server::at_home().map(|_| open_server::current()),
+                |ask| crate::pipe::request(&crate::pipe::current_pipe_name().ok()?, ask).ok(),
+            )
+            .map_err(|e| format!("no thread to ask the proxy: {e}"))?
+        } else {
+            Box::new(|_| false)
+        };
+        let wanted = hook::Wanted {
+            hide: Some(hide),
+            favorites: false,
+        };
+        // SAFETY: the target is the unique match of its locator in the image at `base`, the `:`
+        // collect step under the autocomplete builder, and the offsets come from its own loop and
+        // the emoji id helper its converter calls.
+        unsafe { hook::prepare(set, base + found.collect, found.into(), wanted) }
+            .map_err(|e| e.to_string())
+    };
+    match prepare() {
+        Ok(()) => {
+            let kept = match shown {
+                Shown::CurrentServer => " but the current server's",
+                _ => "",
+            };
+            Some(format!(
+                "{id}: server emoji{kept} are left out of the emoji autocomplete"
+            ))
+        }
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e)
         }
     }
 }

@@ -6,6 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- macOS: NoServerEmojis can be tried with `PHOECORD_MAC_TRY=no_server_emojis`: server emoji are left out of the list after `:` (#1657). `shownEmojis` works with all its values; for "Unicode emoji and the current server's emoji" the proxy tells which emoji the open server has. Without the variable it stays off on a Mac, as before. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 - macOS: ActiveAccountNotifications can read the account on screen off the account panel, to try with `PHOECORD_MAC_TRY=shown_account` (#1657). Without the variable it goes by Discord's saved choice and requests, as before. Not tried live.
 - macOS: AccountPanelServerProfile can be tried with `PHOECORD_MAC_TRY=account_profile`: a right click on your avatar and name opens your profile for the open server (#1657). Without the variable the panel stays as Discord made it. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 - macOS: PhoeCord's locator now finds the user panel's height (`panel_height`) in the files of Stable 2.0.102170 and Canary 2.0.102275: the shared height, the room above the card and the zoom, as on Windows and Linux. Nothing uses it on a Mac yet, so nothing changes there.

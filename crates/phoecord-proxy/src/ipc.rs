@@ -420,6 +420,12 @@ pub fn serve_connection<R: BufRead, W: Write>(
                     break format!("write failed: {e}");
                 }
             }
+            Msg::ServerEmojisGet { id, guild } => {
+                let emojis = server_emojis(guild);
+                if let Err(e) = reply_to(&mut writer, &Msg::ServerEmojisValue { id, emojis }) {
+                    break format!("write failed: {e}");
+                }
+            }
             Msg::FavoritesGet { id } => {
                 let account = UI.get().and_then(|ui| ui.account_id()).unwrap_or(0);
                 let emojis = phoecord_plugins::favorite_emoji_first::shared_favorites().of(account);
@@ -713,6 +719,7 @@ pub fn serve_connection<R: BufRead, W: Write>(
             | Msg::MembersValue { .. }
             | Msg::MemberValue { .. }
             | Msg::TypingValue { .. }
+            | Msg::ServerEmojisValue { .. }
             | Msg::FavoritesValue { .. }
             | Msg::CallValue { .. }
             | Msg::ModalOp { .. }
@@ -1304,6 +1311,14 @@ fn typing_line(guild: Option<u64>, users: &[u64], plain: bool) -> Option<Vec<ipc
         Part::Text(text) => ipc::WireTyping::Text(text),
     });
     Some(wire.collect())
+}
+
+/// The ids of `guild`'s emoji as NoServerEmojis read them. `None` while they are not known, or are
+/// too many for a line: a cut list would hide the server's own.
+fn server_emojis(guild: u64) -> Option<Vec<u64>> {
+    phoecord_plugins::no_server_emojis::shared_emojis()
+        .of(guild)
+        .filter(|all| all.len() <= ipc::MOST_SERVER_EMOJIS)
 }
 
 /// `track` on the wire: of its cover's link only the hash goes.
@@ -2214,6 +2229,16 @@ mod tests {
         assert_eq!(ask(&[ANN], true), line(None, None));
         // Someone nobody has seen: the client's own line stays.
         assert_eq!(ask(&[ANN, ANN + 1], false), None);
+    }
+
+    #[test]
+    fn a_mac_loader_gets_a_servers_emoji() {
+        const G: u64 = 1_324_239_354_154_975_301;
+        assert_eq!(super::server_emojis(G), None, "not read yet");
+        let guild = serde_json::json!({ "id": G.to_string(), "emojis": [{ "id": "11" }] });
+        phoecord_plugins::no_server_emojis::shared_emojis()
+            .observe("GUILD_CREATE", &phoecord_core::Val::from_json(guild));
+        assert_eq!(super::server_emojis(G), Some(vec![11]));
     }
 
     #[test]

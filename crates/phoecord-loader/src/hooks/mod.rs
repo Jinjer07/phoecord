@@ -238,6 +238,9 @@ pub mod dm_name;
 pub mod element_ids;
 #[cfg(native_hooks)]
 pub mod element_rules;
+/// The open server's emoji asked of the proxy, for NoServerEmojis on macOS.
+#[cfg(all(feature = "dll", any(target_os = "macos", test)))]
+pub mod emoji_feed;
 /// EmojiSet: standard emoji drawn from a ZIP the user picked (`locate::emoji_art`).
 pub mod emoji_set;
 /// The media engine's library in this process: waiting for it, and its sections.

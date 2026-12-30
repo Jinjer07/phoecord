@@ -50,6 +50,8 @@
 //! | `members.value` | proxy → loader | `id`, `guild`, `members?`, `online?` (MemberCount's counts of a server) |
 //! | `typing.get` | loader → proxy | `id`, `guild?`, `users`, `plain` (TypingTweaks' line for these typers, or NoTypingAnimation's plain one) |
 //! | `typing.value` | proxy → loader | `id`, `parts?` ([`WireTyping`]; absent when a typer is not known) |
+//! | `server.emojis.get` | loader → proxy | `id`, `guild` |
+//! | `server.emojis.value` | proxy → loader | `id`, `emojis?` (the ids of a server's emoji, for NoServerEmojis on macOS; absent while they are not known) |
 //! | `favorites.get` | loader → proxy | `id` |
 //! | `favorites.value` | proxy → loader | `id`, `emojis?` (the account's favourite emoji, for FavoriteEmojiFirst) |
 //! | `member.get` | loader → proxy | `id`, `guild` (0 while no server is known), `user` |
@@ -84,6 +86,9 @@ pub const PROTOCOL_VERSION: u32 = 1;
 
 /// The longest line (without the newline) either side accepts or sends.
 pub const MAX_LINE: usize = 64 * 1024;
+
+/// The most emoji one `server.emojis.value` line carries; Discord lets a server have far fewer.
+pub const MOST_SERVER_EMOJIS: usize = 3_000;
 
 /// A message without its version; [`Envelope`] adds `v`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -336,6 +341,17 @@ pub enum Msg {
         id: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parts: Option<Vec<WireTyping>>,
+    },
+    /// Ask which emoji a server has (NoServerEmojis' `currentServer`) on macOS, where the plugin
+    /// that knows runs in the proxy.
+    #[serde(rename = "server.emojis.get")]
+    ServerEmojisGet { id: u64, guild: u64 },
+    /// The proxy's answer to `server.emojis.get`; absent while the server's list was not read.
+    #[serde(rename = "server.emojis.value")]
+    ServerEmojisValue {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        emojis: Option<Vec<u64>>,
     },
     /// Ask for the account's favourite emoji (FavoriteEmojiFirst): the proxy reads its settings.
     #[serde(rename = "favorites.get")]
@@ -2304,6 +2320,22 @@ mod tests {
             },
         ] {
             let wire = super::encode_line(&msg).unwrap();
+            assert_eq!(super::decode_line(&wire).unwrap(), msg);
+        }
+    }
+
+    #[test]
+    fn a_servers_emoji_cross_the_pipe_and_unknown_ones_are_left_out() {
+        use super::Msg;
+        let value = |emojis| Msg::ServerEmojisValue { id: 1, emojis };
+        for msg in [
+            Msg::ServerEmojisGet { id: 1, guild: 42 },
+            // The longest list the proxy sends still fits one line.
+            value(Some(vec![u64::MAX; super::MOST_SERVER_EMOJIS])),
+            value(None),
+        ] {
+            let wire = super::encode_line(&msg).unwrap();
+            assert!(!String::from_utf8_lossy(&wire).contains("null"));
             assert_eq!(super::decode_line(&wire).unwrap(), msg);
         }
     }

@@ -2220,18 +2220,12 @@ fn install_no_server_emojis(log: &Logger) -> bool {
     {
         use crate::hooks::no_server_emojis::{self as hook, Shown, Wanted};
         use phoecord_plugins::favorite_emoji_first::PLUGIN_ID as FAVORITES;
-        use phoecord_transport::config::{Config, Paths, same_setting};
+        use phoecord_transport::config::{Config, Paths};
         let id = hook::ID;
         let Ok(cfg) = Config::load(&Paths::resolve().config) else {
             return false;
         };
-        let shown = Shown::parse(cfg.plugins.get(id).and_then(|table| {
-            table
-                .iter()
-                .find(|(key, _)| same_setting(key, hook::SHOWN))
-                .and_then(|(_, value)| value.as_str())
-        }));
-        let mut hide = cfg.is_enabled(id).then_some(shown);
+        let mut hide = hook::wanted(&cfg);
         if hide == Some(Shown::All) {
             log.log(&format!("{id}: off (shownEmojis = all keeps every emoji)"));
             hide = None;
@@ -2254,15 +2248,11 @@ fn install_no_server_emojis(log: &Logger) -> bool {
                 return false;
             }
         };
-        let at = hook::Offsets {
-            ptr: found.ptr,
-            end: found.end,
-            item_size: found.item_size,
-            kind: found.kind,
-            emoji: found.emoji,
-            id: found.id,
+        let at = hook::Offsets::from(&found);
+        let wanted = Wanted {
+            hide: hide.map(hook::keep),
+            favorites,
         };
-        let wanted = Wanted { hide, favorites };
         // SAFETY: a null module name returns the host exe's base, mapped for the life of the
         // process.
         let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
