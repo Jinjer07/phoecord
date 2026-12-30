@@ -1,5 +1,5 @@
 //! The user panel's height as the client keeps it, for the room the channel list and the server
-//! list leave under them (x86-64).
+//! list leave under them (x86-64 and arm64).
 //!
 //! The panel stack (`user-panels-host`, [`crate::locate::user_panel`]) floats over the foot of
 //! the sidebar. The sidebar's `#channels` box is padded by a height kept in an
@@ -32,6 +32,25 @@
 //! That is the Windows code, its locals behind `rbp`. The Linux builds (2.0.101989 to 2.0.102198)
 //! have the same refill with the locals behind `rsp`, the key in `rdi`, and the state's pointer
 //! come in a register, which the render keeps in a local ([`given`]).
+//!
+//! The macOS arm64 builds (Stable 2.0.102170, Canary 2.0.102275) have it too, with the locals
+//! behind `sp` and the state's value written by `stur`s ([`arm64`]):
+//!
+//! ```text
+//! ldr  x24, [sp, #args]           ; the render's first argument, kept
+//! ldr  x8, [x24, #78h]!           ; the shared height's Rc
+//! ldr  x9, [x8]; adds; str x9, [x8]
+//! str  x8, [sp, #t]
+//! adrp x0, KEY; add x0, x0, #k; bl SCALE
+//! ldr  s1, [sp, #..]; fdiv s0, s1, s0
+//! ldr  x9, [sp, #t]; str x9, [sp, #h]
+//! str  s0, [sp, #e]
+//! ldr  x8, [sp, #state]; ldr x23, [x8]
+//! ldr  x8, [x23, #10h]; cbnz x8   ; borrow_mut
+//! mov  x8, #-1; str x8, [x23, #10h]
+//! add  x0, x23, #18h; bl DROP
+//! ...; ldr x8, [sp, #e]; stur x8, [x23, #extra]
+//! ```
 
 use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
 
@@ -71,8 +90,10 @@ const SCALE_SIZE: usize = 0x40;
 
 /// [`PanelHeight`] in the panel render at `render` (`user_panel::UserPanel::render`).
 pub fn panel_height(ix: &Index<'_>, render: usize) -> Found<PanelHeight> {
-    let Isa::X86_64 { win64 } = ix.isa else {
-        return Err("read on x86-64 only".to_owned());
+    let win64 = match ix.isa {
+        Isa::X86_64 { win64 } => win64,
+        Isa::Aarch64 => return arm64::panel_height(ix, render),
+        Isa::Thumb2 => return Err("read on x86-64 and arm64 only".to_owned()),
     };
     let func = ix.func(render)?;
     let code = decode(ix, func.start, func.end);
@@ -501,6 +522,565 @@ fn read_as_float(code: &[Instruction], args: (Register, i64), field: i64) -> boo
     })
 }
 
+/// The same refill in an arm64 render (macOS). Everything is read from the words themselves: an
+/// instruction the decoder does not name is taken to write its destination register.
+mod arm64 {
+    use super::{BORROW, HEIGHT, PanelHeight, SCALE_SIZE, VALUE};
+    use crate::{
+        Found,
+        arm64::{Insn, decode},
+        index::Index,
+    };
+
+    /// `sp` as a base, `xzr` as a value.
+    const SP: u8 = 31;
+    /// How many instructions before the borrow the refill's values are made in, and after it the
+    /// state is written in.
+    const BEFORE: usize = 60;
+    const AFTER: usize = 30;
+    /// The opening's length at most: saved pairs, then `sub sp` a page at a time.
+    const OPENING: usize = 40;
+    /// `ldr s0, [x0]`: what the scale's getter returns.
+    const LDR_S0_X0: u32 = 0xBD40_0000;
+
+    /// One instruction: its word, and what the decoder made of it.
+    #[derive(Clone, Copy, Debug)]
+    pub(super) struct Step {
+        pub word: u32,
+        pub insn: Insn,
+    }
+
+    /// The instructions of `code`, the first at `start`.
+    pub(super) fn steps(code: &[u8], start: usize) -> Vec<Step> {
+        code.as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+            .map(|(i, &w)| {
+                let word = u32::from_le_bytes(w);
+                let at = start + 4 * i;
+                Step {
+                    word,
+                    insn: decode(word, at),
+                }
+            })
+            .collect()
+    }
+
+    fn read(ix: &Index<'_>, start: usize, end: usize) -> Vec<Step> {
+        ix.image
+            .read(start, end.saturating_sub(start))
+            .map(|code| steps(code, start))
+            .unwrap_or_default()
+    }
+
+    /// [`PanelHeight`] in the arm64 panel render at `render`.
+    pub fn panel_height(ix: &Index<'_>, render: usize) -> Found<PanelHeight> {
+        let func = ix.func(render)?;
+        let found = refill(&read(ix, func.start, func.end))?;
+        let getter = read(ix, found.scale, found.scale + SCALE_SIZE);
+        let ret = getter
+            .iter()
+            .position(|s| s.insn == Insn::Ret)
+            .ok_or("the scale's getter does not return")?;
+        if !getter[..ret].iter().any(|s| s.word == LDR_S0_X0) {
+            return Err("the scale's getter returns no float".to_owned());
+        }
+        Ok(found)
+    }
+
+    fn rd(word: u32) -> u8 {
+        (word & 31) as u8
+    }
+
+    fn rn(word: u32) -> u8 {
+        ((word >> 5) & 31) as u8
+    }
+
+    /// Whether `s` moves the stack pointer: `sub sp, sp, #n`, `add sp, sp, #n`, or a load or store
+    /// that writes its `sp` base back.
+    fn moves_sp(s: &Step) -> bool {
+        let pair_back = s.word & 0x3A00_0000 == 0x2800_0000 && matches!((s.word >> 23) & 3, 1 | 3);
+        s.word & 0xFF80_03FF == 0xD100_03FF
+            || matches!(s.insn, Insn::AddImm { rd: SP, rn: SP, .. })
+            || matches!(s.insn, Insn::Writeback { rn: SP, .. })
+            || pair_back && rn(s.word) == SP
+    }
+
+    /// Whether `s` belongs to an opening: registers saved in pairs, the frame pointer set, the
+    /// stack pointer moved down and each new page touched (`ldr xzr, [sp]`).
+    fn opens(s: &Step) -> bool {
+        let pair_store = s.word & 0x3A00_0000 == 0x2800_0000 && (s.word >> 22) & 1 == 0;
+        pair_store && rn(s.word) == SP
+            || s.word & 0xFF80_03FF == 0xD100_03FF
+            || matches!(s.insn, Insn::AddImm { rd: 29, rn: SP, .. })
+            || matches!(
+                s.insn,
+                Insn::Load {
+                    rt: SP,
+                    rn: SP,
+                    offset: 0,
+                    ..
+                }
+            )
+    }
+
+    /// Whether an instruction the decoder left as a word may write the integer register `reg`.
+    fn other_writes(word: u32, reg: u8) -> bool {
+        // Loads and stores.
+        if word & 0x0A00_0000 == 0x0800_0000 {
+            let pair = (word >> 27) & 7 == 0b101;
+            let exclusive = (word >> 27) & 7 == 0b001;
+            let simd = (word >> 26) & 1 == 1;
+            let back = pair && matches!((word >> 23) & 3, 1 | 3);
+            if back && rn(word) == reg {
+                return true;
+            }
+            if exclusive {
+                return rd(word) == reg || ((word >> 16) & 31) as u8 == reg;
+            }
+            let load = if pair {
+                (word >> 22) & 1 == 1
+            } else {
+                (word >> 22) & 3 != 0
+            };
+            return load && !simd && (rd(word) == reg || pair && ((word >> 10) & 31) as u8 == reg);
+        }
+        // Branches and system instructions: only `mrs` writes a register.
+        if word & 0x1C00_0000 == 0x1400_0000 {
+            return word & 0xFFF0_0000 == 0xD530_0000 && rd(word) == reg;
+        }
+        // Floating point and SIMD: only a move or conversion to a general register writes one.
+        if word & 0x0E00_0000 == 0x0E00_0000 {
+            return word & 0x5F20_FC00 == 0x1E20_0000 && rd(word) == reg;
+        }
+        rd(word) == reg
+    }
+
+    /// Whether `s` may write the integer register `reg` (a call: every register it may change).
+    fn writes(s: &Step, reg: u8) -> bool {
+        match s.insn {
+            Insn::Adrp { rd, .. }
+            | Insn::Adr { rd, .. }
+            | Insn::AddImm { rd, .. }
+            | Insn::MovZ { rd, .. }
+            | Insn::MovK { rd, .. }
+            | Insn::MovN { rd, .. }
+            | Insn::Bic { rd, .. }
+            | Insn::MovReg { rd, .. }
+            | Insn::Cset { rd, .. }
+            | Insn::Csinc { rd, .. } => rd == reg,
+            Insn::Load { rt, .. } | Insn::LoadReg { rt, .. } | Insn::LdAdd { rt, .. } => rt == reg,
+            Insn::Writeback { rt, rn, load, .. } => {
+                rn == reg || load && (s.word >> 26) & 1 == 0 && rt == reg
+            }
+            Insn::Bl { .. } | Insn::Blr { .. } => reg <= 18 || reg == 30,
+            Insn::Other(word) => other_writes(word, reg),
+            _ => false,
+        }
+    }
+
+    /// Whether `s` may write the float register `reg` (`s`/`d`/`q` of that number).
+    fn writes_float(s: &Step, reg: u8) -> bool {
+        let w = s.word;
+        let simd_load = w & 0x0A00_0000 == 0x0800_0000
+            && (w >> 26) & 1 == 1
+            && (w >> 22) & 1 == 1
+            && (rd(w) == reg || (w >> 27) & 7 == 0b101 && ((w >> 10) & 31) as u8 == reg);
+        let data = w & 0x0E00_0000 == 0x0E00_0000
+            && w & 0x1C00_0000 != 0x1400_0000
+            && w & 0x0A00_0000 != 0x0800_0000
+            && rd(w) == reg;
+        let call = matches!(s.insn, Insn::Bl { .. } | Insn::Blr { .. }) && (reg <= 7 || reg >= 16);
+        simd_load || data || call
+    }
+
+    fn last_write(code: &[Step], reg: u8) -> Option<usize> {
+        code.iter().rposition(|s| writes(s, reg))
+    }
+
+    /// `(base, from, length)` of the memory `s` stores to, for every integer and SIMD store form.
+    fn stored(s: &Step) -> Option<(u8, isize, usize)> {
+        if let Insn::Store {
+            rn, offset, size, ..
+        } = s.insn
+        {
+            return Some((rn, offset as isize, size));
+        }
+        let w = s.word;
+        let simd = (w >> 26) & 1 == 1;
+        let scale = w >> 30;
+        // stur and the SIMD str (unsigned offset): a store when bit 22 is clear.
+        if w & 0x3B20_0C00 == 0x3800_0000 && (w >> 22) & 1 == 0 {
+            let size = if simd && (w >> 23) & 1 == 1 {
+                16
+            } else {
+                1 << scale
+            };
+            let imm = ((((w >> 12) & 0x1FF) << 23).cast_signed() >> 23) as isize;
+            return Some((rn(w), imm, size));
+        }
+        if w & 0x3B00_0000 == 0x3900_0000 && simd && (w >> 22) & 1 == 0 {
+            let size = if (w >> 23) & 1 == 1 { 16 } else { 1 << scale };
+            return Some((rn(w), (((w >> 10) & 0xFFF) as usize * size) as isize, size));
+        }
+        // stp, `[rn, #imm]`, pre- and post-indexed.
+        if w & 0x3A00_0000 == 0x2800_0000 && (w >> 22) & 1 == 0 && (w >> 23) & 3 != 0 {
+            let size = if simd {
+                4 << scale
+            } else if scale == 2 {
+                8
+            } else {
+                4
+            };
+            let imm = ((((w >> 15) & 0x7F) << 25).cast_signed() >> 25) as isize * size as isize;
+            let from = if (w >> 23) & 3 == 1 { 0 } else { imm };
+            return Some((rn(w), from, 2 * size));
+        }
+        None
+    }
+
+    /// Which argument register (`x0` to `x7`) is in the local at `[sp + slot]` while the render
+    /// runs: after the opening the local is written once, from a register set once from that
+    /// argument before anything changes it.
+    fn given(code: &[Step], opening: usize, slot: usize) -> Option<u8> {
+        let mut writes_to = code.iter().enumerate().skip(opening + 1).filter(|(_, s)| {
+            stored(s).is_some_and(|(base, from, len)| {
+                base == SP && from < slot as isize + 8 && (slot as isize) < from + len as isize
+            })
+        });
+        let (at, write) = writes_to.next()?;
+        if writes_to.next().is_some() {
+            return None;
+        }
+        let Insn::Store {
+            rt,
+            offset,
+            size: 8,
+            ..
+        } = write.insn
+        else {
+            return None;
+        };
+        if offset != slot {
+            return None;
+        }
+        let from = last_write(&code[..at], rt)?;
+        let Insn::MovReg { rm, wide: true, .. } = code[from].insn else {
+            return None;
+        };
+        let untouched = rm < 8 && last_write(&code[..from], rm).is_none();
+        untouched.then_some(rm)
+    }
+
+    /// The `sp` local `s` loads `reg` from.
+    fn local_load(s: &Step, reg: u8) -> Option<usize> {
+        match s.insn {
+            Insn::Load {
+                rt,
+                rn: SP,
+                offset,
+                size: 8,
+            } if rt == reg => Some(offset),
+            _ => None,
+        }
+    }
+
+    /// The single-precision `fdiv`: `(rd, rn, rm)`.
+    fn fdiv(word: u32) -> Option<(u8, u8, u8)> {
+        (word & 0xFFE0_FC00 == 0x1E20_1800).then(|| (rd(word), rn(word), ((word >> 16) & 31) as u8))
+    }
+
+    /// `str s<reg>, [sp, #n]`: `n`.
+    fn float_local(word: u32, reg: u8) -> Option<usize> {
+        (word & 0xFFC0_0000 == 0xBD00_0000 && rd(word) == reg && rn(word) == SP)
+            .then(|| ((word >> 10) & 0xFFF) as usize * 4)
+    }
+
+    /// The refill in the render's `code`, as the module docs show it.
+    pub(super) fn refill(code: &[Step]) -> Found<PanelHeight> {
+        let opening = code
+            .iter()
+            .take(OPENING)
+            .take_while(|s| opens(s))
+            .collect::<Vec<_>>()
+            .iter()
+            .rposition(|s| moves_sp(s))
+            .ok_or("the render's frame is not read")?;
+        // `borrow_mut`: the flag set to -1, tested just before.
+        let borrows: Vec<(usize, u8)> = code
+            .windows(2)
+            .enumerate()
+            .filter_map(|(i, w)| match (w[0].insn, w[1].insn) {
+                (
+                    Insn::MovN {
+                        rd,
+                        imm: 0,
+                        wide: true,
+                    },
+                    Insn::Store {
+                        rt,
+                        rn,
+                        offset,
+                        size: 8,
+                    },
+                ) if rt == rd && offset == BORROW => Some((i + 1, rn)),
+                _ => None,
+            })
+            .collect();
+        let [(at, state)] = borrows[..] else {
+            return Err(format!("{} borrows in the render, not 1", borrows.len()));
+        };
+        let tested = code[at.saturating_sub(5)..at].iter().any(|s| {
+            matches!(s.insn, Insn::Load { rn, offset, size: 8, .. } if rn == state && offset == BORROW)
+        });
+        if !tested {
+            return Err("the borrow's flag is not tested".to_owned());
+        }
+        let end = code.len().min(at + AFTER);
+        if at <= opening || code[opening + 1..end].iter().any(moves_sp) {
+            return Err("the render moves its stack pointer past its opening".to_owned());
+        }
+        let before = &code[at.saturating_sub(BEFORE).max(opening + 1)..at];
+        let after = &code[at..end];
+
+        // The state: `ldr h, [sp, #state]; ldr s, [h]`, the local holding an argument.
+        let deref = last_write(before, state).ok_or("the borrowed state is not loaded")?;
+        let Insn::Load {
+            rn: holder,
+            offset: 0,
+            size: 8,
+            ..
+        } = before[deref].insn
+        else {
+            return Err("the borrowed state is not what the argument points at".to_owned());
+        };
+        let kept = last_write(&before[..deref], holder)
+            .and_then(|i| local_load(&before[i], holder))
+            .ok_or("the state's pointer is not on the stack")?;
+        let state_arg = given(code, opening, kept)
+            .filter(|&reg| reg != 0)
+            .map(|reg| usize::from(reg) + 1)
+            .ok_or_else(|| format!("the state is not an argument ({kept:#x})"))?;
+        if !after
+            .iter()
+            .any(|s| matches!(s.insn, Insn::AddImm { rn, imm, .. } if rn == state && imm == VALUE))
+        {
+            return Err("the state's value is not taken after the borrow".to_owned());
+        }
+
+        // The one float of it: a length over the scale, kept in a local.
+        let mut floats = Vec::new();
+        for (div, s) in before.iter().enumerate() {
+            let Some((d, _, 0)) = fdiv(s.word) else {
+                continue;
+            };
+            let Some(call) = before[..div]
+                .iter()
+                .rposition(|s| matches!(s.insn, Insn::Bl { .. } | Insn::Blr { .. }))
+            else {
+                continue;
+            };
+            if before[call + 1..div].iter().any(|s| writes_float(s, 0)) {
+                continue;
+            }
+            let Some(put) = before[div + 1..]
+                .iter()
+                .position(|s| float_local(s.word, d).is_some() || writes_float(s, d))
+            else {
+                continue;
+            };
+            if let Some(local) = float_local(before[div + 1 + put].word, d) {
+                floats.push((call, local));
+            }
+        }
+        let [(call, local)] = floats[..] else {
+            return Err(format!("{} floats over the scale, not 1", floats.len()));
+        };
+        let Insn::Bl { target: scale } = before[call].insn else {
+            return Err("the scale is not from a call".to_owned());
+        };
+        let key = last_write(&before[..call], 0)
+            .filter(|&i| i > 0)
+            .and_then(|i| match (before[i - 1].insn, before[i].insn) {
+                (Insn::Adrp { rd: 0, page }, Insn::AddImm { rd: 0, rn: 0, imm }) => {
+                    Some(page + imm)
+                }
+                _ => None,
+            })
+            .ok_or("the scale's key is not read")?;
+        // Where that local goes in the state.
+        let extra = after
+            .iter()
+            .enumerate()
+            .find_map(|(i, s)| {
+                let t = match s.insn {
+                    Insn::Load { rt, .. } if local_load(s, rt) == Some(local) => rt,
+                    _ => return None,
+                };
+                let put = after[i + 1..]
+                    .iter()
+                    .position(|s| stored(s).is_some_and(|(b, _, _)| b == state) || writes(s, t))?;
+                let s = &after[i + 1 + put];
+                let (_, offset, 8) = stored(s)? else {
+                    return None;
+                };
+                let from = match s.insn {
+                    Insn::Store { rt, .. } => rt,
+                    Insn::Other(w) if w & 0xFFE0_0C00 == 0xF800_0000 => rd(w),
+                    _ => return None,
+                };
+                (from == t).then_some(offset)
+            })
+            .and_then(|offset| usize::try_from(offset).ok())
+            .filter(|&e| e >= VALUE)
+            .ok_or("the float is not written into the state")?;
+        // The state's value is a copy of the locals below that one.
+        let base = local
+            .checked_sub(extra - VALUE)
+            .ok_or("the state's locals are not read")?;
+
+        // The shared height: a counted clone of an `Rc` in the first argument's struct, read
+        // elsewhere as a float.
+        let mut heights = Vec::new();
+        for (i, s) in before.iter().enumerate() {
+            let Insn::Writeback {
+                rt: rc,
+                rn: args,
+                imm,
+                load: true,
+            } = s.insn
+            else {
+                continue;
+            };
+            if (s.word >> 26) & 1 == 1 || imm <= 0 {
+                continue;
+            }
+            let shared = imm.unsigned_abs();
+            let Some(held) = last_write(&before[..i], args)
+                .and_then(|l| local_load(&before[l], args))
+                .filter(|&slot| given(code, opening, slot) == Some(0))
+            else {
+                continue;
+            };
+            let next = &before[i + 1..before.len().min(i + 5)];
+            let counted = next
+                .iter()
+                .any(|s| matches!(s.insn, Insn::Load { rn, offset: 0, .. } if rn == rc))
+                && next
+                    .iter()
+                    .any(|s| matches!(s.insn, Insn::Store { rn, offset: 0, .. } if rn == rc));
+            if !counted || !read_as_float(code, held, shared) {
+                continue;
+            }
+            for h in moved_locals(&before[i + 1..], rc) {
+                // In the copied locals, below the float.
+                if (base..local).contains(&h) && (h - base).is_multiple_of(8) {
+                    heights.push((h, shared));
+                }
+            }
+        }
+        heights.dedup();
+        let [(height_local, shared)] = heights[..] else {
+            return Err(format!(
+                "{} shared heights in the state, not 1",
+                heights.len()
+            ));
+        };
+        let height = VALUE + (height_local - base);
+        let covered = after.iter().any(|s| {
+            stored(s).is_some_and(|(b, from, len)| {
+                b == state && from <= height as isize && height as isize + 8 <= from + len as isize
+            })
+        });
+        if !covered {
+            return Err("the shared height is not written into the state".to_owned());
+        }
+        Ok(PanelHeight {
+            state_arg,
+            extra,
+            height,
+            shared,
+            scale,
+            scale_key: key,
+        })
+    }
+
+    /// The locals `rc` ends up in through `code`: stored there, or loaded back from such a local
+    /// and stored again, while the register still holds it.
+    fn moved_locals(code: &[Step], rc: u8) -> Vec<usize> {
+        let mut locals: Vec<usize> = Vec::new();
+        let mut holding = vec![rc];
+        for s in code {
+            if let Insn::Store {
+                rt,
+                rn: SP,
+                offset,
+                size: 8,
+            } = s.insn
+                && holding.contains(&rt)
+            {
+                locals.push(offset);
+                continue;
+            }
+            if let Insn::Load { rt, .. } = s.insn
+                && local_load(s, rt).is_some_and(|l| locals.contains(&l))
+            {
+                holding.retain(|&r| r != rt);
+                holding.push(rt);
+                continue;
+            }
+            holding.retain(|&r| !writes(s, r));
+        }
+        locals
+    }
+
+    /// Whether the render reads the `Rc` at `shared` in the struct the local `[sp + held]` points
+    /// at as an `Rc<Cell<f32>>`: `ldr a, [sp, #held]; ldr r, [a, #shared]!` (or without the
+    /// write back), then `ldr r, [a]` where it was moved, and `ldr s, [r, #10h]`.
+    fn read_as_float(code: &[Step], held: usize, shared: usize) -> bool {
+        code.iter().enumerate().any(|(at, s)| {
+            let w = s.word;
+            // ldr s<n>, [r, #10h]
+            if w & 0xFFFF_FC00 != 0xBD40_0000 | ((HEIGHT as u32 / 4) << 10) {
+                return false;
+            }
+            let rc = rn(w);
+            let Some(loaded) = last_write(&code[..at], rc) else {
+                return false;
+            };
+            let (from, d) = match code[loaded].insn {
+                Insn::Load {
+                    rn,
+                    offset,
+                    size: 8,
+                    ..
+                } => (rn, offset),
+                _ => return false,
+            };
+            let Some(moved) = last_write(&code[..loaded], from) else {
+                return false;
+            };
+            // The field's address may have been taken by a write back, to be used again.
+            let (holder, field) = match code[moved].insn {
+                Insn::Writeback {
+                    rn,
+                    imm,
+                    load: true,
+                    ..
+                } if rn == from && d == 0 && imm > 0 => (rn, imm.unsigned_abs()),
+                _ => (from, d),
+            };
+            let at_holder = if holder == from && field != d {
+                last_write(&code[..moved], holder)
+            } else {
+                Some(moved)
+            };
+            field == shared && at_holder.is_some_and(|l| local_load(&code[l], holder) == Some(held))
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -685,6 +1265,187 @@ mod tests {
         moved.extend([0x48, 0x81, 0xEC, 0x00, 0x08, 0x00, 0x00]);
         assert!(
             found_on(&moved, false)
+                .unwrap_err()
+                .contains("stack pointer")
+        );
+    }
+
+    /// arm64 words for the tests, written by hand.
+    mod a64 {
+        pub fn ldr(rt: u32, rn: u32, off: u32) -> u32 {
+            0xF940_0000 | (off / 8) << 10 | rn << 5 | rt
+        }
+        pub fn str(rt: u32, rn: u32, off: u32) -> u32 {
+            0xF900_0000 | (off / 8) << 10 | rn << 5 | rt
+        }
+        pub fn ldr_pre(rt: u32, rn: u32, imm: u32) -> u32 {
+            0xF840_0C00 | (imm & 0x1FF) << 12 | rn << 5 | rt
+        }
+        pub fn stur(rt: u32, rn: u32, imm: u32) -> u32 {
+            0xF800_0000 | (imm & 0x1FF) << 12 | rn << 5 | rt
+        }
+        pub fn adds(rd: u32, rn: u32, imm: u32) -> u32 {
+            0xB100_0000 | imm << 10 | rn << 5 | rd
+        }
+        pub fn add(rd: u32, rn: u32, imm: u32) -> u32 {
+            0x9100_0000 | imm << 10 | rn << 5 | rd
+        }
+        pub fn mov(rd: u32, rm: u32) -> u32 {
+            0xAA00_03E0 | rm << 16 | rd
+        }
+        pub fn minus_one(rd: u32) -> u32 {
+            0x9280_0000 | rd
+        }
+        pub fn ldr_s(rt: u32, rn: u32, off: u32) -> u32 {
+            0xBD40_0000 | (off / 4) << 10 | rn << 5 | rt
+        }
+        pub fn str_s(rt: u32, rn: u32, off: u32) -> u32 {
+            0xBD00_0000 | (off / 4) << 10 | rn << 5 | rt
+        }
+        pub fn fdiv(rd: u32, rn: u32, rm: u32) -> u32 {
+            0x1E20_1800 | rm << 16 | rn << 5 | rd
+        }
+        pub fn sub_sp(imm: u32) -> u32 {
+            0xD100_03FF | imm << 10
+        }
+        pub fn add_sp(imm: u32) -> u32 {
+            0x9100_03FF | imm << 10
+        }
+        pub const SAVE: u32 = 0xA9BF_7BFD; // stp x29, x30, [sp, #-0x10]!
+        pub const RESTORE: u32 = 0xA8C1_7BFD; // ldp x29, x30, [sp], #0x10
+        pub const NOP: u32 = 0xD503_201F;
+        pub const RET: u32 = 0xD65F_03C0;
+    }
+
+    /// Where the arm64 render below starts, its scale getter and the key's page.
+    const A64: usize = 0x1_0000;
+    const A64_SCALE: usize = 0x3_0000;
+    const A64_PAGE: usize = 0x9_0000;
+
+    /// A render in the shape of the macOS builds, written for this test: `[(word or a call)]`.
+    fn arm64_render() -> Vec<u32> {
+        use a64::*;
+        let mut code = vec![
+            SAVE,
+            sub_sp(0x800),
+            mov(20, 3), // the state's holder: the fourth argument
+            mov(13, 0), // the render's first argument
+            str(13, 31, 0x78),
+            str(20, 31, 0x20),
+            0, // bl: something else
+            ldr(24, 31, 0x78),
+            ldr_pre(8, 24, 0x78), // the shared height's Rc
+            ldr(9, 8, 0),
+            adds(9, 9, 1),
+            str(9, 8, 0),
+            str(8, 31, 0x330),
+            1, // adrp x0, page
+            add(0, 0, 0x9e0),
+            2, // bl scale
+            ldr_s(1, 31, 0x18),
+            fdiv(0, 1, 0),
+            ldr(9, 31, 0x330),
+            str(9, 31, 0x5a8),
+            str_s(0, 31, 0x5b0),
+            ldr(8, 31, 0x20),
+            ldr(23, 8, 0),
+            ldr(8, 23, 0x10),
+            0xB500_0000 | (0x40 << 5) | 8, // cbnz x8
+            minus_one(8),
+            str(8, 23, 0x10),
+            add(0, 23, 0x18),
+            0, // bl drop
+            ldr(9, 31, 0x5a8),
+            stur(9, 23, 0x60),
+            ldr(8, 31, 0x5b0),
+            stur(8, 23, 0x68),
+            ldr(8, 24, 0), // the height read as a float
+            ldr_s(8, 8, 0x10),
+        ];
+        code.extend([NOP; 30]);
+        code.extend([add_sp(0x800), RESTORE, RET]);
+        code
+    }
+
+    fn arm64_steps(code: &[u32]) -> Vec<arm64::Step> {
+        let bytes: Vec<u8> = code
+            .iter()
+            .enumerate()
+            .flat_map(|(i, &w)| {
+                let at = A64 + 4 * i;
+                let w = match w {
+                    0 => 0x9400_0000 | (((0x2_0000 - at) / 4) as u32 & 0x3FF_FFFF),
+                    1 => crate::arm64::adrp(at, A64_PAGE, 0).unwrap(),
+                    2 => 0x9400_0000 | (((A64_SCALE - at) / 4) as u32 & 0x3FF_FFFF),
+                    w => w,
+                };
+                w.to_le_bytes()
+            })
+            .collect();
+        arm64::steps(&bytes, A64)
+    }
+
+    fn arm64_with(from: u32, to: u32) -> Vec<arm64::Step> {
+        let mut code = arm64_render();
+        let at: Vec<usize> = (0..code.len()).filter(|&i| code[i] == from).collect();
+        assert_eq!(at.len(), 1);
+        code[at[0]] = to;
+        arm64_steps(&code)
+    }
+
+    #[test]
+    fn the_refill_is_read_on_arm64_too() {
+        let height = arm64::refill(&arm64_steps(&arm64_render())).unwrap();
+        assert_eq!(
+            (height.state_arg, height.extra, height.height, height.shared),
+            (4, 0x68, 0x60, 0x78)
+        );
+        assert_eq!(
+            (height.scale, height.scale_key),
+            (A64_SCALE, A64_PAGE + 0x9e0)
+        );
+    }
+
+    #[test]
+    fn an_arm64_render_that_is_not_the_refill_is_refused() {
+        use a64::*;
+        // The state's holder from a register no argument is in.
+        let other = arm64_with(mov(20, 3), mov(20, 9));
+        assert!(
+            arm64::refill(&other)
+                .unwrap_err()
+                .contains("not an argument")
+        );
+        // The float multiplied, not divided by the scale.
+        let other = arm64_with(fdiv(0, 1, 0), 0x1E20_0800 | 1 << 5);
+        assert!(arm64::refill(&other).unwrap_err().contains("0 floats"));
+        // The Rc never read as a float.
+        let other = arm64_with(ldr_s(8, 8, 0x10), ldr_s(8, 8, 0x20));
+        assert!(
+            arm64::refill(&other)
+                .unwrap_err()
+                .contains("0 shared heights")
+        );
+        // The clone kept outside the state's locals.
+        let other = arm64_with(str(9, 31, 0x5a8), str(9, 31, 0x400));
+        assert!(
+            arm64::refill(&other)
+                .unwrap_err()
+                .contains("0 shared heights")
+        );
+        // A second write of the state's local.
+        let mut code = arm64_render();
+        code.insert(21, str(9, 31, 0x20));
+        assert!(
+            arm64::refill(&arm64_steps(&code))
+                .unwrap_err()
+                .contains("not an argument")
+        );
+        // The stack pointer moved on before the refill.
+        let mut code = arm64_render();
+        code.insert(7, sub_sp(0x10));
+        assert!(
+            arm64::refill(&arm64_steps(&code))
                 .unwrap_err()
                 .contains("stack pointer")
         );
