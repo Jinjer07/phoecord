@@ -18,7 +18,8 @@ use phoecord_core::Val;
 use phoecord_core::route::is_preload;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
 
 /// The most users kept.
 pub const USERS: usize = 20_000;
@@ -593,7 +594,22 @@ struct Options {
 pub struct Names {
     state: Mutex<State>,
     options: Mutex<Options>,
+    /// How many dispatches that can change a role were read, for [`Names::wait_roles`].
+    roles_read: Mutex<u64>,
+    roles_changed: Condvar,
 }
+
+/// The dispatches after which a role can be new, gone or of another colour.
+const ROLE_EVENTS: &[&str] = &[
+    "READY",
+    "READY_SUPPLEMENTAL",
+    "GUILD_CREATE",
+    "GUILD_UPDATE",
+    "GUILD_DELETE",
+    "GUILD_ROLE_CREATE",
+    "GUILD_ROLE_UPDATE",
+    "GUILD_ROLE_DELETE",
+];
 
 impl Names {
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -618,6 +634,40 @@ impl Names {
         if is_one_of(name, EVENTS) {
             self.lock().observe(name, dispatch_data(payload));
         }
+        if is_one_of(name, ROLE_EVENTS) {
+            *self.roles_read() += 1;
+            self.roles_changed.notify_all();
+        }
+    }
+
+    fn roles_read(&self) -> MutexGuard<'_, u64> {
+        self.roles_read
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The number of dispatches so far that can change a role.
+    pub fn roles_seen(&self) -> u64 {
+        *self.roles_read()
+    }
+
+    /// Waits up to `limit` for such a dispatch after the first `seen`; returns their number then.
+    pub fn wait_roles(&self, seen: u64, limit: Duration) -> u64 {
+        *self
+            .roles_changed
+            .wait_timeout_while(self.roles_read(), limit, |read| *read == seen)
+            .unwrap_or_else(PoisonError::into_inner)
+            .0
+    }
+
+    /// Every role that has a colour, on any server, as id and `0xRRGGBB`.
+    pub fn colored_roles(&self) -> HashMap<u64, u32> {
+        let state = self.lock();
+        let roles = state.servers.values().flat_map(|server| &server.roles);
+        roles
+            .filter(|(_, role)| role.color != 0)
+            .map(|(&id, role)| (id, role.color))
+            .collect()
     }
 
     /// Everything known of accounts, servers, members and users, for another process's model
@@ -1016,6 +1066,29 @@ pub fn shared_names() -> Arc<Names> {
 mod tests {
     use super::*;
     use crate::testutil::j;
+
+    #[test]
+    fn the_coloured_roles_are_told_and_each_change_wakes_who_waits() {
+        let names = Names::default();
+        let start = names.roles_seen();
+        let see = |name: &str, d: &str| names.observe(name, &crate::testutil::j(d));
+        see(
+            "GUILD_CREATE",
+            r#"{"id":"9","roles":[{"id":"301","color":255},{"id":"302","color":0}]}"#,
+        );
+        assert_eq!(names.colored_roles(), HashMap::from([(301, 255)]));
+        let seen = names.wait_roles(start, Duration::ZERO);
+        assert_eq!(seen, start + 1);
+        see("TYPING_START", r#"{"user_id":"1"}"#);
+        assert_eq!(names.wait_roles(seen, Duration::ZERO), seen);
+        see(
+            "GUILD_ROLE_UPDATE",
+            r#"{"guild_id":"9","role":{"id":"302","color":7}}"#,
+        );
+        see("GUILD_ROLE_DELETE", r#"{"guild_id":"9","role_id":"301"}"#);
+        assert_eq!(names.colored_roles(), HashMap::from([(302, 7)]));
+        assert_eq!(names.roles_seen(), seen + 2);
+    }
 
     #[test]
     fn a_roles_facts_are_its_colour_its_picture_and_whether_you_may_edit_it() {

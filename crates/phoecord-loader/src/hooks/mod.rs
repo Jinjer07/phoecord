@@ -373,6 +373,9 @@ pub mod restart;
 /// (P.1).
 pub mod role_button;
 pub mod role_dots;
+/// The roles' colours, pushed by the proxy for the member list's role headers on macOS.
+#[cfg(all(feature = "dll", any(target_os = "macos", test)))]
+pub mod role_feed;
 /// BetterRoleContext's entries in the client's own role menus.
 pub mod role_menu;
 /// The tooltip and the click of UserVoiceShow's badge in the member list (2.0.x).

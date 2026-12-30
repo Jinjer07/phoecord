@@ -643,6 +643,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     prepare_counter_limit(log, &mut set, base);
     let search = prepare_search_menu(log, &mut set, scan, base);
     let viewer = prepare_avatar_viewer(log, &mut set, base);
+    let headers = prepare_role_headers(log, &mut set, scan, base);
     let format = prepare_format_bar(log, &mut set, scan, base);
     let organized = prepare_settings_menu(log, &mut set, base);
     let mentions = prepare_mention_avatars(log, &mut set, scan, base);
@@ -662,6 +663,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && split.is_none()
         && search.is_none()
         && viewer.is_none()
+        && headers.is_none()
         && format.is_none()
         && organized.is_none()
         && mentions.is_none()
@@ -724,7 +726,10 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                     crate::hooks::mention_avatars::ID
                 ));
             }
-            for on in [quotes, split, search, viewer, format, organized]
+            if headers.is_some() {
+                crate::hooks::role_feed::start();
+            }
+            for on in [quotes, split, search, viewer, headers, format, organized]
                 .into_iter()
                 .flatten()
             {
@@ -1438,6 +1443,65 @@ fn prepare_counter_limit(log: &Logger, set: &mut crate::hook::HookSet, base: usi
         log.log(&format!(
             "character counter: nothing is shown, the limit is not known ({e})"
         ));
+    }
+}
+
+/// RoleColorEverywhere's role headers in the member list, if the user switched the plugin on with
+/// `memberList` (#1657). What to log once the detour is installed; the proxy is asked for the
+/// roles' colours then. Out until a live test (`skip::not_run_on_mac`).
+fn prepare_role_headers(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{member_header, skip};
+    use phoecord_transport::config::{Config, Paths};
+    const PLUGIN: &str = "role_color_everywhere";
+    const PART: &str = "member_header";
+    let id = member_header::ID;
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches")
+        || skip::skipped(PART)
+        || !config.is_enabled(PLUGIN)
+        || !crate::worker::plugin_flag(&config, PLUGIN, "memberList", true)
+    {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{id}: off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac(PART) {
+        return off(&why);
+    }
+    let found = match scan.structural.map(|s| &s.targets.member_header) {
+        Some(Ok(found)) => *found,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural locators on this build"),
+    };
+    let say = std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    let before = set.len();
+    // SAFETY: the header builder and its theme lookup are the matches of their locator in the image
+    // at `base`, with the arguments it counted.
+    let prepared = unsafe {
+        member_header::prepare(
+            set,
+            base + found.builder,
+            base + found.theme,
+            found.args,
+            say,
+        )
+    };
+    match prepared {
+        Ok(()) => Some(format!(
+            "{id}: role headers take their role's colour (header builder rva {:#x})",
+            found.builder
+        )),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e.to_string())
+        }
     }
 }
 

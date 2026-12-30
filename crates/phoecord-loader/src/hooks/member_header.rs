@@ -33,6 +33,10 @@
 //! two and the context last (`phoecord_sigs::locate::member_header` counts them on each build), and
 //! `extern "C"` is System V's convention.
 //!
+//! macOS on arm64 (#1657) too: the same twelve words, eight in registers and four on the stack, and
+//! one word returned, so the detour is the same function. The names model is empty in this process
+//! there: the roles' colours come from the proxy ([`super::role_feed`]).
+//!
 //! Not run on Phoenix yet: the live check needs a server with coloured roles and its member list
 //! scrolled to a role group.
 
@@ -175,17 +179,15 @@ pub fn begin<'a, M: MemoryWrite>(
     Scoped::set(mem, palette, index, pack(rgb), |old| old & 0xff == 0xff)
 }
 
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 pub use install::prepare;
 
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 mod install {
     use super::{ID, begin, palette as palette_of, role_of};
     use crate::hook::{HookError, HookSet};
     use crate::hooks::ProcessMemory;
     use crate::hooks::guard::{Breaker, LogFn};
-    use phoecord_plugins::names::shared_names;
-    use phoecord_plugins::role_color_everywhere::{header_color_of_role, shared_options};
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -205,6 +207,50 @@ mod install {
         usize,
         usize,
     ) -> usize;
+
+    /// What is known of the roles: the names model of this process.
+    #[cfg(not(target_os = "macos"))]
+    mod roles {
+        use phoecord_plugins::names::shared_names;
+        use phoecord_plugins::role_color_everywhere::{
+            Surface, header_color_of_role, shared_options,
+        };
+
+        /// Whether `memberList` is on.
+        pub fn on() -> bool {
+            shared_options().options().on(Surface::MemberListHeader)
+        }
+
+        pub fn colour(role: u64) -> Option<u32> {
+            header_color_of_role(&shared_names(), shared_options().options(), role)
+        }
+
+        /// What the model knows of `role`, for the log.
+        pub fn state(role: u64) -> String {
+            shared_names().role_state(role)
+        }
+    }
+
+    /// What is known of the roles: what the proxy pushed, which is nothing with `memberList` off.
+    #[cfg(target_os = "macos")]
+    mod roles {
+        use crate::hooks::role_feed::COLOURS;
+
+        pub fn on() -> bool {
+            true
+        }
+
+        pub fn colour(role: u64) -> Option<u32> {
+            COLOURS.of(role)
+        }
+
+        pub fn state(role: u64) -> String {
+            match COLOURS.of(role) {
+                Some(_) => "colour".to_owned(),
+                None => format!("none among {} role colours", COLOURS.known()),
+            }
+        }
+    }
 
     /// The words a header builder is passed at most (see [`HeaderFn`]); the last is the context
     /// it asks the theme lookup with.
@@ -282,14 +328,10 @@ mod install {
                 &state.log,
                 || None,
                 || {
-                    let names = shared_names();
-                    let options = shared_options().options();
-                    let colour = |role: u64| header_color_of_role(&names, options, role);
+                    let on = roles::on();
                     let role = role_of(&ProcessMemory, a1, a2);
                     // The builder asks the theme lookup with its last argument; so does this.
-                    let palette = (options
-                        .on(phoecord_plugins::role_color_everywhere::Surface::MemberListHeader)
-                        && a12 != 0)
+                    let palette = (on && a12 != 0)
                         .then(|| {
                             // SAFETY: the theme lookup the locator found as the builder's first
                             // call, called with the builder's own last argument, from inside the
@@ -301,21 +343,19 @@ mod install {
                             palette_of(&ProcessMemory, theme)
                         })
                         .flatten();
-                    let scope = begin(&ProcessMemory, palette, role, colour);
+                    let scope = begin(&ProcessMemory, palette, role, roles::colour);
                     let seen = state.logged.fetch_add(1, Ordering::Relaxed);
                     if seen < LOGGED {
                         let verdict = if scope.is_some() {
                             "a role with a colour"
-                        } else if !options
-                            .on(phoecord_plugins::role_color_everywhere::Surface::MemberListHeader)
-                        {
+                        } else if !on {
                             "off"
                         } else if palette.is_none() {
                             "no palette"
                         } else {
                             "no role colour"
                         };
-                        let model = role.map_or(String::new(), |r| names.role_state(r));
+                        let model = role.map_or(String::new(), roles::state);
                         (state.log)(&format!(
                             "{ID}: header role {role:?}: {verdict} (model: {model})"
                         ));
@@ -516,5 +556,113 @@ mod tests {
             None,
             "nothing at the lookup's result"
         );
+    }
+
+    /// The detour over a stand-in with the builder's twelve words: eight in registers, four on the
+    /// stack, the context last.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_lends_the_slot_while_the_header_is_built() {
+        use crate::hooks::role_feed::{COLOURS, read_pushes};
+        use crate::ipc::{encode_line, role_lines};
+        use std::hint::black_box;
+
+        type Header = extern "C-unwind" fn(
+            usize,
+            usize,
+            usize,
+            u32,
+            usize,
+            usize,
+            u8,
+            usize,
+            usize,
+            usize,
+            usize,
+            usize,
+        ) -> usize;
+
+        /// What the builder was given and the colour it read, left where its fifth word says.
+        #[inline(never)]
+        #[allow(clippy::too_many_arguments)]
+        extern "C-unwind" fn build(
+            key: usize,
+            len: usize,
+            a3: usize,
+            count: u32,
+            seen: usize,
+            a6: usize,
+            a7: u8,
+            a8: usize,
+            a9: usize,
+            a10: usize,
+            a11: usize,
+            cx: usize,
+        ) -> usize {
+            let given = [
+                key,
+                len,
+                a3,
+                count as usize,
+                a6,
+                a7 as usize,
+                a8,
+                a9,
+                a10,
+                a11,
+                cx,
+            ];
+            // SAFETY: the test's own theme and buffer.
+            unsafe {
+                let palette = *((lookup(cx) + INNER_AT) as *const usize);
+                let colour = *((palette + 0x1fc) as *const u32);
+                (seen as *mut ([usize; 11], u32)).write((given, colour));
+            }
+            black_box(0x77)
+        }
+
+        /// The context is the theme itself.
+        #[inline(never)]
+        extern "C-unwind" fn lookup(cx: usize) -> usize {
+            black_box(cx)
+        }
+
+        let palette = vec![OWN; tokens::TOKEN_COUNT];
+        let theme = [0, 0, 0, palette.as_ptr() as usize];
+        let cx = theme.as_ptr() as usize;
+        let role = 990_000_000_000_000_301_u64;
+        let push = encode_line(&role_lines(true, &[(role, 0x00ff00)], &[])[0]).unwrap();
+        read_pushes(&mut &push[..], &COLOURS);
+
+        let mut set = crate::hook::HookSet::new();
+        let log: crate::hooks::guard::LogFn = std::sync::Arc::new(|_: &str| {});
+        // SAFETY: the stand-ins have the shapes of the client's functions.
+        set.install_new(|set| unsafe {
+            prepare(
+                set,
+                build as Header as usize,
+                lookup as extern "C-unwind" fn(usize) -> usize as usize,
+                12,
+                log,
+            )
+        })
+        .unwrap();
+        // Called through a pointer the optimizer does not follow, as the client's code would.
+        let build = black_box(build as Header);
+        let draw = |key: &str| {
+            let mut seen = ([0; 11], 0);
+            let (at, len) = (key.as_ptr() as usize, key.len());
+            let out = (&raw mut seen) as usize;
+            assert_eq!(build(at, len, 3, 4, out, 6, 7, 8, 9, 10, 11, cx), 0x77);
+            assert_eq!(seen.0, [at, len, 3, 4, 6, 7, 8, 9, 10, 11, cx]);
+            // SAFETY: the test's palette.
+            let now = unsafe { palette.as_ptr().add(index()).read_volatile() };
+            assert_eq!(now, OWN, "put back");
+            seen.1
+        };
+        assert_eq!(draw(&role.to_string()), 0x00ff_00ff);
+        assert_eq!(draw(&(role + 1).to_string()), OWN, "a role with no colour");
+        assert_eq!(draw("online"), OWN);
+        set.uninstall_all().unwrap();
     }
 }

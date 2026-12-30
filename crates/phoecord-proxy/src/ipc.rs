@@ -663,6 +663,7 @@ pub fn serve_connection<R: BufRead, W: Write>(
                 );
             }
             Msg::VoiceSub => break serve_voice(&mut writer, GATE_TICK),
+            Msg::RolesSub => break serve_roles(&mut writer, GATE_TICK),
             Msg::SpotifySub => {
                 #[cfg(windows)]
                 crate::media::watch();
@@ -714,6 +715,7 @@ pub fn serve_connection<R: BufRead, W: Write>(
             | Msg::TranslatePush { .. }
             | Msg::FakeNitroPush { .. }
             | Msg::VoicePush { .. }
+            | Msg::RolesPush { .. }
             | Msg::SpotifyPush { .. }
             | Msg::MicPush { .. }
             | Msg::ReplayPush { .. }
@@ -1386,6 +1388,56 @@ fn serve_voice<W: Write>(writer: &mut W, tick: Duration) -> String {
             return format!("voice push: write failed: {e}");
         }
         if wait_changed(seen, tick) != seen {
+            std::thread::sleep(GATE_DEBOUNCE);
+        }
+    }
+}
+
+/// The lines that bring a loader's copy of the roles' colours from `sent` (`None`: it has none) to
+/// `now`. Empty when nothing changed.
+fn role_changes(sent: Option<&HashMap<u64, u32>>, now: &HashMap<u64, u32>) -> Vec<Msg> {
+    let mut put: Vec<(u64, u32)> = now
+        .iter()
+        .filter(|&(role, color)| sent.and_then(|sent| sent.get(role)) != Some(color))
+        .map(|(&role, &color)| (role, color))
+        .collect();
+    put.sort_unstable();
+    let mut gone: Vec<u64> = sent
+        .into_iter()
+        .flat_map(HashMap::keys)
+        .copied()
+        .filter(|role| !now.contains_key(role))
+        .collect();
+    gone.sort_unstable();
+    if sent.is_some() && put.is_empty() && gone.is_empty() {
+        return Vec::new();
+    }
+    ipc::role_lines(sent.is_none(), &put, &gone)
+}
+
+/// Pushes the colours of the servers' roles to the loader on `writer`: all at once, then what
+/// changed, until a write fails; none while RoleColorEverywhere's `memberList` is off. Returns why
+/// it ended, for the log.
+fn serve_roles<W: Write>(writer: &mut W, tick: Duration) -> String {
+    use phoecord_plugins::role_color_everywhere::{Surface, shared_options};
+    let names = phoecord_plugins::names::shared_names();
+    let mut sent = None;
+    loop {
+        let seen = names.roles_seen();
+        let now = if shared_options().options().on(Surface::MemberListHeader) {
+            names.colored_roles()
+        } else {
+            HashMap::new()
+        };
+        let mut lines = role_changes(sent.as_ref(), &now);
+        sent = Some(now);
+        if lines.is_empty() {
+            lines = ipc::role_lines(false, &[], &[]);
+        }
+        if let Err(e) = lines.iter().try_for_each(|m| reply_to(writer, m)) {
+            return format!("roles push: write failed: {e}");
+        }
+        if names.wait_roles(seen, tick) != seen {
             std::thread::sleep(GATE_DEBOUNCE);
         }
     }
@@ -2085,6 +2137,29 @@ mod tests {
             voice_changes(None, &InVoice::new()),
             [push(true, &[], &[], &[], &[])]
         );
+    }
+
+    #[test]
+    fn the_roles_push_sends_every_colour_first_then_only_the_difference() {
+        let push = |reset, colors: &[(u64, u32)], remove: &[u64]| Msg::RolesPush {
+            reset,
+            colors: colors.to_vec(),
+            remove: remove.to_vec(),
+        };
+        let first = HashMap::from([(1, 0xff), (2, 0xff00), (3, 7)]);
+        assert_eq!(
+            role_changes(None, &first),
+            [push(true, &[(1, 0xff), (2, 0xff00), (3, 7)], &[])]
+        );
+        assert!(role_changes(Some(&first), &first).is_empty());
+        // 1 has another colour, 3 none any more.
+        let next = HashMap::from([(1, 0xfe), (2, 0xff00)]);
+        assert_eq!(
+            role_changes(Some(&first), &next),
+            [push(false, &[(1, 0xfe)], &[]), push(false, &[], &[3])]
+        );
+        // No colour at all still empties a new loader's copy.
+        assert_eq!(role_changes(None, &HashMap::new()), [push(true, &[], &[])]);
     }
 
     #[test]

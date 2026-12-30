@@ -6,6 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- macOS: RoleColorEverywhere's role headers in the member list can be tried with `PHOECORD_MAC_TRY=member_header`: each takes its role's colour (`memberList`, #1657). Without the variable they stay as Discord made them. Names in voice channels, mentions and message text are not coloured on a Mac yet. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 - macOS: the account panel's quick toggles (`[plugins.quick_toggles]`) can be tried with `PHOECORD_MAC_TRY=account_toggles`: the switches for the listed plugins in a card above the account panel (#1657). A click does what the same switch on PhoeCord's settings page does: it writes `config.toml`, which the proxy reloads. Without the variable they stay off on a Mac, as before. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 - macOS: AlwaysAnimate can play the banner in a DM's profile panel without the pointer on it, to try with `PHOECORD_MAC_TRY=animate_hover` (#1657). Without the variable that banner moves only on hover, as before. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 - Website: the banner gallery at phoecord.dev/banners shows every picture of #banner-gallery with its number; a press opens its post in Discord. The footer links to it.

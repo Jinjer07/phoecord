@@ -62,6 +62,8 @@
 //! | `voice.outcome` | loader → proxy | `works` (whether the voice server answered, for the bypass ladder) |
 //! | `voice.sub` | loader → proxy | who is in voice (UserVoiceShow's badges in a macOS member list); the proxy keeps this connection and pushes `voice.push` lines on it |
 //! | `voice.push` | proxy → loader | `reset?`, `open`, `muted`, `deafened` (user ids now in voice, by how they are silenced), `remove` (user ids that left); see [`voice_lines`] |
+//! | `roles.sub` | loader → proxy | the roles' colours (RoleColorEverywhere's role headers in a macOS member list); the proxy keeps this connection and pushes `roles.push` lines on it |
+//! | `roles.push` | proxy → loader | `reset?`, `colors` (pairs of role id and `0xRRGGBB`, put), `remove` (role ids that no longer have one); see [`role_lines`] |
 //! | `fonts.sub` | loader → proxy | subscribe to FontLoader's active cached font packs; the proxy keeps this connection and pushes `fonts.push` lines on it |
 //! | `fonts.push` | proxy → loader | `generation`, `main?`, `mono?` ([`WireFontPack`]: family, slug, files; no font bytes) |
 //!
@@ -602,6 +604,23 @@ pub enum Msg {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         remove: Vec<u64>,
     },
+    /// Subscribe to the colours of the servers' roles: the loader draws RoleColorEverywhere's role
+    /// headers and sees no gateway itself (macOS). An older proxy drops the connection, and the
+    /// headers keep the client's colour.
+    #[serde(rename = "roles.sub")]
+    RolesSub,
+    /// A change to the roles' colours (pushed on `roles.sub`): `reset` first empties the loader's
+    /// copy; `colors` are put, `remove` are forgotten. No server, name or member is named. A line
+    /// with nothing in it is a keep-alive.
+    #[serde(rename = "roles.push")]
+    RolesPush {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reset: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        colors: Vec<(u64, u32)>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remove: Vec<u64>,
+    },
     /// Subscribe to the track SpotifyControls asked Spotify for while your status is Invisible or
     /// the track is paused (no gateway event names it then): the loader's card shows it. An older proxy drops the
     /// connection.
@@ -975,6 +994,31 @@ pub fn voice_lines(reset: bool, users: &[(u64, Option<WireQuiet>)], remove: &[u6
         remove,
     }));
     if let Some(Msg::VoicePush { reset: first, .. }) = lines.first_mut() {
+        *first = reset;
+    }
+    lines
+}
+
+/// The most `(role id, colour)` pairs one `roles.push` line carries (32 bytes each at most).
+const ROLE_CHUNK: usize = 1_500;
+
+/// The `roles.push` lines that put `colors` and forget `remove`, `reset` on the first. Always at
+/// least one line.
+pub fn role_lines(reset: bool, colors: &[(u64, u32)], remove: &[u64]) -> Vec<Msg> {
+    let line = |colors: &[(u64, u32)], remove: &[u64]| Msg::RolesPush {
+        reset: false,
+        colors: colors.to_vec(),
+        remove: remove.to_vec(),
+    };
+    let mut lines: Vec<Msg> = colors
+        .chunks(ROLE_CHUNK)
+        .map(|chunk| line(chunk, &[]))
+        .chain(remove.chunks(GATE_CHUNK).map(|chunk| line(&[], chunk)))
+        .collect();
+    if lines.is_empty() {
+        lines.push(line(&[], &[]));
+    }
+    if let Some(Msg::RolesPush { reset: first, .. }) = lines.first_mut() {
         *first = reset;
     }
     lines
@@ -2247,6 +2291,27 @@ mod tests {
         let wire = super::encode_line(&super::Msg::VoiceSub).unwrap();
         assert_eq!(super::decode_line(&wire).unwrap(), super::Msg::VoiceSub);
         assert_eq!(super::voice_lines(false, &[], &[]).len(), 1);
+    }
+
+    #[test]
+    fn a_full_roles_push_fits_its_lines() {
+        let colors: Vec<_> = (0..super::ROLE_CHUNK as u64 + 1)
+            .map(|i| (u64::MAX - i, 0xff_ffff))
+            .collect();
+        let gone: Vec<u64> = (0..super::GATE_CHUNK as u64 + 1)
+            .map(|i| u64::MAX - i)
+            .collect();
+        let lines = super::role_lines(true, &colors, &gone);
+        assert_eq!(lines.len(), 4);
+        for (i, msg) in lines.iter().enumerate() {
+            let wire = super::encode_line(msg).unwrap();
+            assert!(wire.len() <= super::MAX_LINE, "{}", wire.len());
+            assert_eq!(super::decode_line(&wire).unwrap(), *msg);
+            assert!(matches!(msg, super::Msg::RolesPush { reset, .. } if *reset == (i == 0)));
+        }
+        let wire = super::encode_line(&super::Msg::RolesSub).unwrap();
+        assert_eq!(super::decode_line(&wire).unwrap(), super::Msg::RolesSub);
+        assert_eq!(super::role_lines(false, &[], &[]).len(), 1);
     }
 
     #[test]

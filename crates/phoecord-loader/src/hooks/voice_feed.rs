@@ -69,51 +69,63 @@ pub fn read_pushes<R: BufRead>(r: &mut R, voice: &InVoice) -> String {
     }
 }
 
+/// Keeps a connection to the proxy open for the life of the process: asks with `sub`, lets `read`
+/// take the pushes until the connection ends (it returns why), and connects again. `what` names
+/// the feed in the log.
 #[cfg(target_os = "macos")]
-fn subscribe_forever() {
+pub fn subscribe(
+    what: &'static str,
+    sub: Msg,
+    read: impl Fn(&mut dyn BufRead) -> String + Send + 'static,
+) {
     use std::io::{BufReader, Write};
     use std::time::{Duration, Instant};
     const RECONNECT: Duration = Duration::from_secs(2);
     const RECONNECT_MAX: Duration = Duration::from_secs(30);
-    let mut pause = RECONNECT;
-    let mut said = false;
-    loop {
-        let began = Instant::now();
-        let Ok(name) = crate::pipe::current_pipe_name() else {
-            return;
-        };
-        if let Ok(mut f) = crate::pipe::connect_waiting(&name)
-            && let Ok(line) = ipc::encode_line(&Msg::VoiceSub)
-            && f.write_all(&line).and_then(|()| f.flush()).is_ok()
-        {
-            let why = read_pushes(&mut BufReader::new(f), &IN_VOICE);
-            // Nobody says any more who leaves.
-            IN_VOICE.lock().clear();
-            if !said || began.elapsed() > RECONNECT_MAX {
-                crate::log::Logger::from_env()
-                    .log(&format!("voice badges: proxy subscription ended ({why})"));
-                said = true;
+    let forever = move || {
+        let mut pause = RECONNECT;
+        let mut said = false;
+        loop {
+            let began = Instant::now();
+            let Ok(name) = crate::pipe::current_pipe_name() else {
+                return;
+            };
+            if let Ok(mut f) = crate::pipe::connect_waiting(&name)
+                && let Ok(line) = ipc::encode_line(&sub)
+                && f.write_all(&line).and_then(|()| f.flush()).is_ok()
+            {
+                let why = read(&mut BufReader::new(f));
+                if !said || began.elapsed() > RECONNECT_MAX {
+                    crate::log::Logger::from_env()
+                        .log(&format!("{what}: proxy subscription ended ({why})"));
+                    said = true;
+                }
+                if began.elapsed() > RECONNECT_MAX {
+                    pause = RECONNECT;
+                }
             }
-            if began.elapsed() > RECONNECT_MAX {
-                pause = RECONNECT;
-            }
+            std::thread::sleep(pause);
+            pause = (pause * 2).min(RECONNECT_MAX);
         }
-        std::thread::sleep(pause);
-        pause = (pause * 2).min(RECONNECT_MAX);
+    };
+    if let Err(e) = std::thread::Builder::new()
+        .name(format!("phoecord {what}"))
+        .spawn(forever)
+    {
+        crate::log::Logger::from_env()
+            .log(&format!("{what}: proxy subscription not started ({e})"));
     }
 }
 
 /// The member list's rows are hooked: subscribes to the proxy. Called once, by the worker.
 #[cfg(target_os = "macos")]
 pub fn start() {
-    if let Err(e) = std::thread::Builder::new()
-        .name("phoecord-voice-sub".into())
-        .spawn(subscribe_forever)
-    {
-        crate::log::Logger::from_env().log(&format!(
-            "voice badges: proxy subscription not started ({e})"
-        ));
-    }
+    subscribe("voice badges", Msg::VoiceSub, |mut r| {
+        let why = read_pushes(&mut r, &IN_VOICE);
+        // Nobody says any more who leaves.
+        IN_VOICE.lock().clear();
+        why
+    });
 }
 
 #[cfg(test)]

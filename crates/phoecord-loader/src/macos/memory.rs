@@ -35,6 +35,31 @@ impl ProcessMemory {
         kr == mach::KERN_SUCCESS && done == buf.len() as u64
     }
 
+    /// Writes `bytes` at `addr`; `false` when any byte of the range is not writable (the pages
+    /// keep their protection, as with `WriteProcessMemory` on writable memory).
+    pub fn write(self, addr: usize, bytes: &[u8]) -> bool {
+        if bytes.is_empty() {
+            return true;
+        }
+        if addr == 0 {
+            return false;
+        }
+        let mut done: mach::mach_vm_size_t = 0;
+        // SAFETY: the source is `bytes`, valid for reads for the whole call; the destination is
+        // checked by the kernel against our own map, which refuses an unmapped or read-only one
+        // instead of faulting.
+        let kr = unsafe {
+            mach::mach_vm_read_overwrite(
+                mach::task(),
+                bytes.as_ptr() as u64,
+                bytes.len() as u64,
+                addr as u64,
+                &mut done,
+            )
+        };
+        kr == mach::KERN_SUCCESS && done == bytes.len() as u64
+    }
+
     /// One little-endian word at `addr`.
     pub fn word(self, addr: usize) -> Option<usize> {
         let mut b = [0u8; 8];
@@ -47,6 +72,13 @@ impl ProcessMemory {
 impl crate::hooks::abi::Memory for ProcessMemory {
     fn read(&self, addr: usize, buf: &mut [u8]) -> bool {
         ProcessMemory::read(*self, addr, buf)
+    }
+}
+
+#[cfg(feature = "dll")]
+impl crate::hooks::theme::MemoryWrite for ProcessMemory {
+    fn write_u32(&self, addr: usize, value: u32) -> bool {
+        self.write(addr, &value.to_le_bytes())
     }
 }
 
@@ -87,6 +119,21 @@ pub unsafe fn write_data(addr: usize, bytes: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_writes_reach_writable_memory_and_are_refused_elsewhere() {
+        static CONSTANT: u32 = 7;
+        let mut value = 1u32;
+        let mem = ProcessMemory;
+        assert!(mem.write(std::ptr::from_mut(&mut value) as usize, &5u32.to_le_bytes()));
+        assert_eq!(std::hint::black_box(value), 5);
+        assert!(!mem.write(0, &[1]), "null");
+        assert!(!mem.write(0x1000, &[1]), "never mapped");
+        // A constant is in a read-only page.
+        let at = std::ptr::from_ref(&CONSTANT) as usize;
+        assert!(!mem.write(at, &9u32.to_le_bytes()));
+        assert_eq!(std::hint::black_box(CONSTANT), 7);
+    }
 
     #[test]
     fn reads_its_own_memory_and_refuses_unmapped_addresses() {
