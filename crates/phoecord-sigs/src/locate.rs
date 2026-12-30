@@ -3681,8 +3681,26 @@ pub fn entry_moved(image: &Image<'_>, func: usize) -> Found<usize> {
 /// Detours forward this many, as builds add arguments silently.
 #[must_use]
 pub fn stack_arity(ix: &Index<'_>, func: &Func<'_>) -> Option<usize> {
+    stack_arity_of(ix, &framed_steps(func))
+}
+
+/// [`stack_arity`] without what stands behind the last return on arm64: the cleanup after a panic,
+/// which finds the frame still there, while the walk takes `sp` for what it was at the return and
+/// the frame's own slots for arguments.
+#[cfg(desktop_locators)]
+pub(crate) fn stack_arity_to_return(ix: &Index<'_>, func: &Func<'_>) -> Option<usize> {
+    let mut steps = framed_steps(func);
+    if ix.isa == crate::index::Isa::Aarch64
+        && let Some(last) = steps.iter().rposition(|step| step.op == Op::Ret)
+    {
+        steps.truncate(last + 1);
+    }
+    stack_arity_of(ix, &steps)
+}
+
+fn stack_arity_of(ix: &Index<'_>, steps: &[crate::index::Step]) -> Option<usize> {
     let mut highest = None::<usize>;
-    crate::index::flow::walk(ix.isa, &framed_steps(func), |_, step, vals| {
+    crate::index::flow::walk(ix.isa, steps, |_, step, vals| {
         let (base, first, last) = match step.op {
             Op::Load { base, offset, .. } => (base, offset, offset),
             Op::LoadPair {

@@ -18,7 +18,7 @@ use crate::{
         entry_hookable, framed_steps,
         image::reads_before_writing,
         rail::{folders as folder_drawer, item, through_thunk, until_written},
-        selectable, stack_arg, stack_arity, views,
+        selectable, stack_arg, stack_arity, stack_arity_to_return, views,
     },
     one,
 };
@@ -409,7 +409,7 @@ pub fn nodes(ix: &Index<'_>) -> Found<RailNodes> {
         let reads = |reg| reads_before_writing(ix.isa, Some(ix.image), &steps, reg);
         found.callers().len() == 1
             && captures_area(ix, &steps, arg)
-            && stack_arity(ix, &found).is_none()
+            && stack_arity_to_return(ix, &found).is_none()
             && reads(node)
             && !(2..8).filter_map(|i| ix.isa.arg(i)).any(reads)
     })?;
@@ -1740,6 +1740,28 @@ mod tests {
         };
         assert!(matches(0xBD40_0149)); // ldr s9, [x10]
         assert!(!matches(0xBD40_0549)); // ldr s9, [x10, #4]
+    }
+
+    #[test]
+    fn arm64_counts_no_arguments_in_the_cleanup_after_the_return() {
+        let arity = |loaded| {
+            let words = [
+                0xD101_03FF, // sub sp, sp, #0x40
+                loaded,
+                0x9101_03FF, // add sp, sp, #0x40
+                0xD65F_03C0, // ret
+                0xF940_07E0, // the cleanup: ldr x0, [sp, #0x8]
+                0xD420_0020, // brk
+            ];
+            crate::index::test_image::arm64(&words, |ix| {
+                let func = ix.func(BASE).unwrap();
+                (stack_arity(ix, &func), stack_arity_to_return(ix, &func))
+            })
+        };
+        // ldr x9, [sp, #0x20]: its own frame
+        assert_eq!(arity(0xF940_13E9), (Some(10), None));
+        // ldr x9, [sp, #0x40]: the ninth argument
+        assert_eq!(arity(0xF940_23E9), (Some(10), Some(9)));
     }
 
     #[test]

@@ -6,6 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- macOS: the search finds the server list's render and an open folder's area where they are nodes (Canary 2.0.102275), so `server_row` and `server_row_nodes` are found there. HorizontalServerList itself has no hooks on a Mac yet.
 - macOS: a video (MP4, MOV, M4V) or a moving GIF behind Discord can be tried with `PHOECORD_MAC_TRY=backdrop`: a theme's GIF moves, and a video is set in `config.toml` (`[background_effect] effect="video" video="..."`). The effects and the Themes page's picker stay Windows only. Without the variable the picture stays still, as before. Not tried on a Mac. On Linux nothing changes.
 - GrammarCheck (new, off by default): check spelling and grammar with LanguageTool. A chat bar button checks the message you are writing (on Windows; elsewhere you type it into a window), and "Check Grammar" in a message's menu checks that message. Only you see the answer. The text goes to LanguageTool only when you click.
 - macOS: MessageLogger's part of the Up arrow can be tried with `PHOECORD_MAC_TRY=edit_last`: it edits your last message that is still there, not one MessageLogger keeps after its deletion. Read in the client's files on Stable 2.0.102170 and Canary 2.0.102275. Not tried live.

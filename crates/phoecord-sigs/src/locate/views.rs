@@ -382,7 +382,8 @@ pub(super) fn wrapped_render(
 }
 
 /// [`wrapped_render`] of a view whose render gives a UI node back (Canary 2.0.102272): the node, a
-/// pointer in the return register, goes on as the next call's second argument, past its slot.
+/// pointer in the return register, goes on as the next call's second argument, past its slot. On
+/// arm64, whose slot has a register of its own, it is there already.
 /// The render and that next call, the node's `into_any_element`.
 fn wrapped_node_render(ix: &Index<'_>, wrapper: &Func<'_>) -> Option<(usize, usize)> {
     let node = ix.isa.slot_arg(0)?;
@@ -399,11 +400,14 @@ fn wrapped_node_render(ix: &Index<'_>, wrapper: &Func<'_>) -> Option<(usize, usi
         let ((at, render), (next_at, next)) = (pair[0], pair[1]);
         let last = steps[at + 1..next_at]
             .iter()
-            .rfind(|step| step.writes & (1 << node) != 0)?;
-        (callee_size(ix, render) > RENDER_MIN
-            && callee_size(ix, next) <= INTO_ANY_MAX
-            && matches!(last.op, Op::Move { dst, src } if dst == node && src == ix.isa.ret()))
-        .then_some((render, next))
+            .rfind(|step| step.writes & (1 << node) != 0);
+        let handed_on = last.map_or(
+            node == ix.isa.ret(),
+            |last| matches!(last.op, Op::Move { dst, src } if dst == node && src == ix.isa.ret()),
+        );
+        (callee_size(ix, render) > RENDER_MIN && callee_size(ix, next) <= INTO_ANY_MAX && handed_on)
+            // Past the lone jump macOS reaches a far function by.
+            .then(|| (render, wrapper.through_outlined(next).unwrap_or(next)))
     })
 }
 
@@ -933,9 +937,11 @@ pub const VIEW_TYPES: &[(&str, &str)] = &[
 
 #[cfg(test)]
 mod tests {
+    use std::borrow::Cow;
+
     use super::*;
     use crate::{
-        image::Format,
+        image::{Format, FunctionStarts, Segment},
         index::{
             Isa, op,
             test_image::{BASE, image},
@@ -1018,5 +1024,41 @@ mod tests {
         for (name, _) in DRAWN {
             assert!(VIEW_TYPES.iter().any(|(_, view)| view == name), "{name}");
         }
+    }
+
+    #[test]
+    fn arm64_leaves_the_node_where_the_next_call_takes_it() {
+        const RENDER: usize = 0x20;
+        const INTO: usize = RENDER + RENDER_MIN + 4;
+        let read = |between: u32| {
+            let mut words = vec![
+                0xB400_0020, // cbz x0, the next one
+                0x9400_0007, // bl render
+                between,
+                0x9400_0026, // bl into_any
+                0xD65F_03C0, // ret
+            ];
+            words.resize(RENDER / 4, 0xD503_201F);
+            words.push(0xB400_0020); // render: no outlined code, by its branch
+            words.resize(INTO / 4 - 1, 0xD503_201F);
+            words.push(0xD65F_03C0);
+            words.push(0xB400_0020); // into_any
+            words.push(0xD65F_03C0);
+            let bytes = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+            let mut img = image(Format::MachO, bytes);
+            img.function_starts = Some(FunctionStarts::new(BASE + 0x400, 4, BASE - 1));
+            img.segments.push(Segment {
+                addr: BASE + 0x400,
+                bytes: Cow::Owned(vec![1, RENDER as u8, 0x84, 1]),
+                executable: false,
+                writable: false,
+            });
+            let ix = Index::new(&img, Isa::Aarch64);
+            wrapped_node_render(&ix, &ix.func(BASE).unwrap())
+        };
+        // add x8, sp, #0x8: the slot of the element
+        assert_eq!(read(0x9100_23E8), Some((BASE + RENDER, BASE + INTO)));
+        // mov x0, x19: the next call takes something else
+        assert_eq!(read(0xAA13_03E0), None);
     }
 }
