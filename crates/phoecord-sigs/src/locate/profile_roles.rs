@@ -64,6 +64,10 @@ pub struct RolesMember {
 /// constructor fills with the same argument as the copy at `+0x800`, which read as the viewed
 /// user in every profile probed live. Read on 2.0.x only, where the toggle is split off: on
 /// 0.1.0.x the member comes from the offsets read live there.
+///
+/// macOS arm64 tests the whole tag word (`ldr x8, [view + guild]; cbz x8`) and takes `out` in `x8`,
+/// so the view is its first argument: the user at `+0x2630` on Stable 2.0.102170, `+0x2b10` on
+/// Canary 2.0.102275.
 pub fn roles_member(ix: &Index<'_>) -> Found<RolesMember> {
     let toggle = ix.literal(b"Collapse Roles").one("profile roles")?;
     if toggle.size() >= SPLIT_TOGGLE {
@@ -74,8 +78,10 @@ pub fn roles_member(ix: &Index<'_>) -> Found<RolesMember> {
 
 /// [`roles_member`] in the `steps` of the builder.
 fn member_read(isa: Isa, steps: &[Step]) -> Found<RolesMember> {
-    let args = [1, 2].map(|arg| isa.arg(arg));
-    let [Some(view), Some(third)] = args else {
+    // The view follows `out`, which arm64 passes in `x8`, past the arguments.
+    let view_arg = usize::from(isa != Isa::Aarch64);
+    let args = [view_arg, 1, 2].map(|arg| isa.arg(arg));
+    let [Some(view), Some(second), Some(third)] = args else {
         return Err("no argument registers".into());
     };
     // The view's field each register was loaded from, the last server tag compared with 1, and
@@ -106,13 +112,19 @@ fn member_read(isa: Isa, steps: &[Step]) -> Found<RolesMember> {
                 value: 1,
             } if holds(base) => tag = Some(offset),
             Op::Jump(_) | Op::Ret => tag = None,
-            _ => {}
+            _ => {
+                if let Native::Arm64(Insn::Cbz { rt, .. }) = step.native
+                    && let Some(offset) = fields.get(usize::from(rt)).copied().flatten()
+                {
+                    tag = Some(offset);
+                }
+            }
         }
         let call = flow::calls(step);
         if let (true, Some(tag), Some(guild), Some(user)) = (
             call,
             tag,
-            fields[usize::from(view)],
+            fields[usize::from(second)],
             fields[usize::from(third)],
         ) && guild == tag + 8
             && user != guild
@@ -832,6 +844,49 @@ mod member_tests {
             VIEW, SERVER, USER, PASS, CALL, OTHER, PASS, CALL, USER, OTHER,
         ];
         assert!(read(&both).is_err());
+    }
+
+    /// As macOS 2.0.102170's builder: the view in `x0`, `tag` tested whole, the server in `x1` and
+    /// the user in `x2`.
+    fn mac(tag: u32, server: u32, again: u32) -> Vec<u32> {
+        vec![
+            0xAA00_03F5,                // mov x21, x0
+            0x9400_000B,                // bl
+            0xF940_02A8 | tag << 10,    // ldr x8, [x21, #tag * 8]
+            0xB400_00C8,                // cbz x8, #0x18
+            0xF940_02B3 | server << 10, // ldr x19, [x21, #server * 8]
+            0x9400_0008,                // bl
+            0xF953_1AA2,                // ldr x2, [x21, #0x2630]
+            0xAA13_03E1,                // mov x1, x19
+            0x9400_0005,                // bl
+            0xF940_02B4 | again << 10,  // ldr x20, [x21, #again * 8]
+            0xD65F_03C0,                // ret
+            0xD503_201F,                // nop
+            0xD65F_03C0,                // ret, the callee
+        ]
+    }
+
+    fn read_mac(words: &[u32]) -> Found<RolesMember> {
+        use test_image::{BASE, arm64_functions};
+        arm64_functions(words, &[0, 12], |ix| {
+            member_read(ix.isa, &ix.func(BASE)?.steps())
+        })
+    }
+
+    #[test]
+    fn arm64_names_the_member_after_the_whole_tag_word() {
+        const USER: u32 = 0x2630 / 8;
+        assert_eq!(
+            read_mac(&mac(0, 1, USER)),
+            Ok(RolesMember {
+                guild: 0,
+                user: 0x2630
+            })
+        );
+        // Another word than the one after the tag, or the user read only once.
+        assert!(read_mac(&mac(0, 2, USER)).is_err());
+        assert!(read_mac(&mac(3, 1, USER)).is_err());
+        assert!(read_mac(&mac(0, 1, 7)).is_err());
     }
 }
 

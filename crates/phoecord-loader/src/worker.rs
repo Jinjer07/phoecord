@@ -960,9 +960,20 @@ pub fn prepare_macos_views(
             }
         }
     }
-    // The roles section's builder on arm64 reads eight register arguments and six stack words
-    // (the window the last, the app before it), so it goes through the wide stubs.
-    view_wrap::set_args(crate::found::View::ProfileRoles, 14, 13);
+    // The roles section's builder on arm64 reads eight register arguments and stack words after
+    // them, so it goes through the wide stubs: six on 2.0.101321 (the window the last, the app
+    // before it), four on 2.0.102170 and Canary 2.0.102275 (the window, then the app).
+    let (roles_window, roles_app) = if scan.build.starts_with("2.0.101321") {
+        (14, 13)
+    } else {
+        (11, 12)
+    };
+    view_wrap::set_args(crate::found::View::ProfileRoles, roles_window, roles_app);
+    // Before the dots, as on Windows.
+    match crate::hooks::skip::not_run_on_mac("role_button") {
+        Some(why) => log.log(&format!("role pills button: off ({why})")),
+        None => role_button_surface(&mut hooks, scan, base, log),
+    }
     // The profile's user id sits at the same place in the view on every ISA (a Rust struct's
     // layout does not depend on it); 2.0.101321's is read live on Windows.
     let version = scan.build.split('+').next().unwrap_or(scan.build);
