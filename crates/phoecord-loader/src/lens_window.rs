@@ -14,6 +14,8 @@
 //! later press elsewhere in the client shows nothing. Its timer runs only while it shows: hiding
 //! stops it and the next [`show`] starts it again. Where capture cannot be excluded the lens
 //! would show itself, so it is not shown at all (one log line).
+//!
+//! On macOS the panel and the pictures are `macos::lens`'s.
 
 use std::sync::Mutex;
 
@@ -84,6 +86,21 @@ pub fn show(spec: Spec) {
         win::start_once();
         win::wake();
     }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    crate::macos::lens::wake();
+}
+
+/// macOS: whether the lens can show in this process.
+#[cfg(target_os = "macos")]
+pub fn ready() -> bool {
+    #[cfg(target_arch = "aarch64")]
+    {
+        crate::macos::lens::ready()
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        false
+    }
 }
 
 /// Hides the lens and forgets the press.
@@ -93,8 +110,12 @@ pub fn hide() {
 
 /// What the lens shows at a tick, with the left button `down` or not. Letting go forgets the
 /// press here, under the same lock, so a press armed after this look is never forgotten by it.
-#[cfg(any(test, all(windows, target_arch = "x86_64")))]
-fn at_tick(down: bool) -> Option<Spec> {
+#[cfg(any(
+    test,
+    all(windows, target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+pub(crate) fn at_tick(down: bool) -> Option<Spec> {
     let mut armed = ARMED.lock().unwrap_or_else(|e| e.into_inner());
     if !down {
         *armed = None;
@@ -136,13 +157,22 @@ fn clicking_button(swapped: bool) -> u16 {
 }
 
 /// Whether the left button is held down in a window of the calling thread that has the focus
-/// (the client's, when called from its render): that window and its DPI.
+/// (the client's, when called from its render): that window and its DPI. On macOS a lens counts in
+/// points, which are the logical px already: 96. There a press is held only where the lens can
+/// show, and the lens keeps the window itself (`macos::lens`).
 pub fn left_held_here() -> Option<Held> {
     #[cfg(all(windows, target_arch = "x86_64"))]
     {
         win::left_held_here()
     }
-    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        crate::macos::lens::held().then_some(Held { window: 0, dpi: 96 })
+    }
+    #[cfg(not(any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    )))]
     {
         None
     }

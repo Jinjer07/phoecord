@@ -24,7 +24,8 @@
 //! The **wheel** comes from a message hook on the client's window thread
 //! (`hooks::image_zoom`): while the viewer renders, a `WM_MOUSEWHEEL` goes to [`WheelInbox`]
 //! instead of the client (whose own wheel would pan a zoomed picture, and Ctrl+wheel zoom up to
-//! 2.5), and the next render zooms by it.
+//! 2.5), and the next render zooms by it. On macOS an event monitor of the client's own AppKit
+//! does the same (`macos::wheel`).
 //!
 //! **Holding the left button** in the viewer shows the **lens**: the hook reads the button on
 //! the render's thread, and `lens_window` draws the [`Lens`] asked for in a window of PhoeCord's
@@ -188,19 +189,28 @@ impl WheelInbox {
     /// A wheel message at `now`, `raw` as `WM_MOUSEWHEEL` gives it: whether it is the viewer's
     /// (and so kept from the client).
     pub fn offer(&mut self, now: u64, raw: i16, button_held: bool) -> bool {
-        if raw == 0 || button_held {
-            return false;
-        }
-        if !self
-            .last_render
-            .is_some_and(|t| now.saturating_sub(t) <= VIEWER_WINDOW_MS)
+        // Up (positive) is a negative `deltaY`.
+        !button_held && self.offer_delta(now, -f32::from(raw) / WIN_NOTCH * NOTCH)
+    }
+
+    /// [`WheelInbox::offer`] of a turn that is a browser's `deltaY` already (macOS).
+    pub fn offer_delta(&mut self, now: u64, delta_y: f32) -> bool {
+        if delta_y == 0.0
+            || !self
+                .last_render
+                .is_some_and(|t| now.saturating_sub(t) <= VIEWER_WINDOW_MS)
         {
             return false;
         }
-        // Up (positive) is a negative `deltaY`.
-        self.delta_y -= f32::from(raw) / WIN_NOTCH * NOTCH;
+        self.delta_y += delta_y;
         self.taken_at = Some(now);
         true
+    }
+
+    /// Whether a turn waits for the viewer's next render, one [`WheelInbox::take`] would not drop.
+    pub fn waits(&self, now: u64) -> bool {
+        self.taken_at
+            .is_some_and(|at| now.saturating_sub(at) <= VIEWER_WINDOW_MS)
     }
 
     /// The turns taken since the last call, unless they are older than the viewer's window
@@ -404,6 +414,23 @@ mod inbox_tests {
         // Two notches up in all: a `deltaY` of -200.
         assert_eq!(inbox.take(40), Some(Wheel { delta_y: -200.0 }));
         assert_eq!(inbox.take(50), None, "taken once");
+    }
+
+    #[test]
+    fn a_macos_turn_is_taken_as_it_is_and_waits_until_it_is_too_old() {
+        let mut inbox = WheelInbox::new();
+        assert!(!inbox.offer_delta(0, -40.0), "no viewer seen yet");
+        inbox.rendered(0);
+        assert!(!inbox.offer_delta(5, 0.0));
+        assert!(!inbox.waits(5));
+        assert!(inbox.offer_delta(10, -40.0) && inbox.offer_delta(20, 12.5));
+        assert!(inbox.waits(20));
+        assert!(
+            !inbox.waits(20 + VIEWER_WINDOW_MS + 1),
+            "the viewer is gone"
+        );
+        assert_eq!(inbox.take(30), Some(Wheel { delta_y: -27.5 }));
+        assert!(!inbox.waits(30));
     }
 
     #[test]

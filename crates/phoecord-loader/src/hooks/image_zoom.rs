@@ -25,17 +25,24 @@
 //! the client's queue is read by `GetMessage`/`PeekMessage` (so the hook sees it) and whether a
 //! mouse move makes the viewer render are the two things to confirm.
 //!
+//! On macOS an AppKit event monitor stands in for the message hook (`macos::wheel`). A scroll event
+//! it keeps draws nothing by itself, so [`redraw_by_wheel`] has the viewer rendered again after the
+//! frame; where the client's frames are not watched the wheel stays the client's. With the
+//! left button held it sizes the lens where there is one, else it stays the client's. Not run live.
+//!
 //! The lens: while the left button is held in the client's focused window (`GetAsyncKeyState`
 //! on the render's thread, [`crate::lens_window::left_held_here`]), the render passes
 //! `held: true`; the wheel then sizes the lens (the message hook takes it with only the left
 //! button down), and the lens the session asks for is armed in [`crate::lens_window`], a window
-//! of PhoeCord's own that follows the cursor until the button is let go. Not run live yet.
+//! of PhoeCord's own that follows the cursor until the button is let go (on macOS only where
+//! Screen Recording is allowed for Discord).
 //!
 //! The lens's picture: while the button is held, the link of the entry on screen is read
 //! ([`ViewerLayout::entries`], decoded per build: `Viewer` keeps its entries in a `Vec` and the
 //! shown one's index beside it; each entry's links are its strings that start with `https://`)
 //! and handed to [`crate::lens_source`], which fetches the original once, so the lens enlarges
-//! it rather than the screen. Not run live yet.
+//! it rather than the screen. On macOS the entries are not read, and the lens enlarges the
+//! screen. Not run live yet.
 
 use crate::hooks::guard::LogFn;
 use crate::hooks::input_handler::{Slot, entity_slot, type_id_of};
@@ -43,7 +50,7 @@ use crate::hooks::theme::MemoryWrite;
 use crate::hooks::view_wrap::{RenderCall, ViewHook};
 use crate::ui::image_zoom::{Decision, Point, Seen, Session, Settings, WheelInbox};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// Where one build keeps what the callback reads and writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,6 +155,33 @@ pub fn wanted(layout: &ViewerLayout) -> bool {
 
 /// The wheel turns the message hook took, for the viewer's next render.
 pub static WHEEL: Mutex<WheelInbox> = Mutex::new(WheelInbox::new());
+
+/// The viewer's entity id at its latest render (0: none yet), for [`redraw_by_wheel`].
+static VIEWER: AtomicU64 = AtomicU64::new(0);
+
+/// macOS: offers the viewer a turn, a browser's `deltaY`; whether it is kept from the client.
+/// `held` is the left button.
+#[cfg(target_os = "macos")]
+fn offer_turn(delta_y: f32, held: bool) -> bool {
+    (!held || crate::lens_window::left_held_here().is_some())
+        && VIEWER.load(Ordering::Acquire) != 0
+        && crate::hooks::frames::watching(crate::hooks::frames::now_ms())
+        && WHEEL
+            .try_lock()
+            .is_ok_and(|mut inbox| inbox.offer_delta(now_ms(), delta_y))
+}
+
+/// macOS: after each frame, has the viewer rendered again while a turn waits for it.
+#[cfg(target_os = "macos")]
+pub fn redraw_by_wheel() {
+    crate::hooks::frames::add_task(|app, _window| {
+        if WHEEL.try_lock().is_ok_and(|inbox| inbox.waits(now_ms())) {
+            // SAFETY: the watch chain runs on the UI thread with the client's own app, outside a
+            // draw; the id is one the client gave the viewer's render.
+            unsafe { crate::hooks::frames::notify(app, VIEWER.load(Ordering::Acquire)) };
+        }
+    });
+}
 
 /// Milliseconds on one process-wide clock, for [`WheelInbox`].
 pub fn now_ms() -> u64 {
@@ -335,6 +369,8 @@ impl<M: MemoryWrite + Send + Sync + 'static> ViewHook for ViewerZoom<M> {
     fn before(&self, call: &RenderCall) {
         if self.hook_messages {
             message_hook::install_once(&self.log);
+            let entity = crate::hooks::frames::entity_of(&self.mem, call.cx);
+            VIEWER.store(entity.unwrap_or(0), Ordering::Release);
         }
         let Some(mut seen) = self.read(call) else {
             return;
@@ -348,6 +384,12 @@ impl<M: MemoryWrite + Send + Sync + 'static> ViewHook for ViewerZoom<M> {
         crate::lens_source::rendered(call.window);
         let held = crate::lens_window::left_held_here();
         seen.held = held.is_some();
+        // The window's mouse is not read on macOS. The lens finds the cursor itself: here a point
+        // only says that there is one.
+        #[cfg(target_os = "macos")]
+        if seen.held && seen.mouse.is_none() {
+            seen.mouse = Some(Point { x: 0.0, y: 0.0 });
+        }
         let decision = self.session.lock().unwrap_or_else(|e| e.into_inner()).step(
             &self.settings,
             call.state,
@@ -382,7 +424,8 @@ impl<M: MemoryWrite> ViewerZoom<M> {
     }
 }
 
-/// The `WH_GETMESSAGE` hook that hands the viewer its wheel turns (Windows only).
+/// The `WH_GETMESSAGE` hook that hands the viewer its wheel turns on Windows, the event monitor
+/// that does on macOS.
 pub mod message_hook {
     use crate::hooks::guard::LogFn;
 
@@ -418,9 +461,14 @@ pub mod message_hook {
         Ok(())
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     fn install() -> Result<(), String> {
-        Err("not Windows".into())
+        crate::macos::wheel::watch(super::offer_turn)
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    fn install() -> Result<(), String> {
+        Err("not Windows or macOS".into())
     }
 
     /// Offers each removed `WM_MOUSEWHEEL` to [`super::WHEEL`]; a taken one becomes a mouse

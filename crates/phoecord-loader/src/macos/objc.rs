@@ -1,6 +1,6 @@
-//! Calling the client's own AppKit on macOS (#1657): `macos::keys` and `macos::video`. No framework
-//! is linked: classes are looked up in the process, and one without them (the proxy, a test) gets
-//! `None`.
+//! Calling the client's own AppKit on macOS (#1657): `macos::keys`, `macos::video`,
+//! `macos::wheel` and `macos::lens`. No framework is linked: classes are looked up in the process,
+//! and one without them (the proxy, a test) gets `None`.
 
 use std::ffi::{CStr, c_char, c_void};
 use std::time::Duration;

@@ -1052,7 +1052,7 @@ pub fn prepare_macos_views(
     quest_card_surface(&mut hooks, scan, base, log);
     media_buttons_surface(&mut hooks, scan, base, log);
     mac_typing_surface(&mut hooks, scan, base, log);
-    // ImageZoom's kept zoom in the client's viewer, out until a live test.
+    // ImageZoom's zoom and lens in the client's viewer, out until a live test.
     let tried = crate::hooks::skip::not_run_on_mac("image_zoom").map_or(Ok(()), Err);
     image_zoom_surface(&mut hooks, Some(scan.build), tried, log);
     // PinDMs' pin or categories' headers, with the order `macos::entry` prepares (#1657). Only
@@ -8445,8 +8445,8 @@ pub fn dm_name_parts(
 /// `image_zoom` is on at start, the build is `checked` and its viewer layout has something the
 /// callback may do (`hooks::image_zoom::wanted`: the zoom write, confirmed on 0.1.0.2498 by probe
 /// v7). The message menu's zoom window stays the plugin's other way in, on every build. The wheel's
-/// zoom and the lens are Win32's: on Linux and macOS only the kept zoom (`saveZoomValues`) is
-/// written.
+/// zoom and the lens are the system's own (Win32, AppKit): on Linux only the kept zoom
+/// (`saveZoomValues`) is written.
 #[cfg(any(target_arch = "x86_64", target_os = "macos"))]
 pub fn image_zoom_surface(
     hooks: &mut crate::hooks::view_wrap::ViewHooks,
@@ -8481,9 +8481,14 @@ pub fn image_zoom_surface(
         crate::found::View::MediaViewer,
         image_zoom::ViewerZoom::new(crate::hooks::ProcessMemory, layout, settings, out),
     );
-    // The plugin list says that the wheel and the lens are missing, as on Linux.
     #[cfg(target_os = "macos")]
-    phoecord_transport::parts::mark_off(phoecord_transport::parts::IMAGE_VIEWER);
+    {
+        image_zoom::redraw_by_wheel();
+        // The plugin list says that something is missing where the lens cannot show.
+        if !crate::lens_window::ready() {
+            phoecord_transport::parts::mark_off(phoecord_transport::parts::IMAGE_VIEWER);
+        }
+    }
     // The lens maps the cursor onto the original picture from where the viewer paints it.
     #[cfg(windows)]
     {

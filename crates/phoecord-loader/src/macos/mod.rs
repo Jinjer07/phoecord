@@ -29,11 +29,14 @@ pub mod entry;
 /// Key presses and the pasteboard inside the client (#1657).
 #[cfg(target_os = "macos")]
 pub mod keys;
+/// ImageZoom's lens over the client's viewer (#1657).
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "dll"))]
+pub mod lens;
 #[cfg(target_os = "macos")]
 pub mod mach;
 #[cfg(target_os = "macos")]
 pub mod memory;
-/// The Objective-C runtime, for `keys` and `video`.
+/// The Objective-C runtime, for `keys`, `video`, `wheel` and `lens`.
 #[cfg(target_os = "macos")]
 mod objc;
 /// Holding the other threads while code is patched.
@@ -45,3 +48,6 @@ pub mod video;
 /// VolumeBooster: the 200 % ceilings of the client and of its media engine (#1657).
 #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "dll"))]
 pub mod volume;
+/// The wheel before the client sees it, for ImageZoom (#1657).
+#[cfg(target_os = "macos")]
+pub mod wheel;

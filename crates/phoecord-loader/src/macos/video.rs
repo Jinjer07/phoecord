@@ -23,22 +23,22 @@ unsafe extern "C" {
 /// `...NonactivatingPanel`.
 const STYLE: usize = 1 | 1 << 1 | 1 << 3 | 1 << 4 | 1 << 7;
 /// `NSBackingStoreBuffered`.
-const BUFFERED: usize = 2;
+pub(super) const BUFFERED: usize = 2;
 /// `NSFloatingWindowLevel`.
 const FLOATING: isize = 3;
 /// `NSWindowCollectionBehaviorCanJoinAllSpaces`, `...FullScreenAuxiliary`.
-const EVERY_SPACE: usize = 1 | 1 << 8;
+pub(super) const EVERY_SPACE: usize = 1 | 1 << 8;
 /// Space between the window and the screen's corner.
 const MARGIN: f64 = 24.0;
 
 /// `NSRect`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Rect {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
+pub(super) struct Rect {
+    pub(super) x: f64,
+    pub(super) y: f64,
+    pub(super) width: f64,
+    pub(super) height: f64,
 }
 
 /// `NSSize`.
