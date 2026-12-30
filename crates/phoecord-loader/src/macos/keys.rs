@@ -3,35 +3,12 @@
 //! first item).
 //!
 //! The presses are `NSEvent`s posted to the client's own queue, so they reach its key window as
-//! typed ones do and need no accessibility permission, which `CGEventPost` would. AppKit is not
-//! linked: its classes are looked up in the process, and in one without them (the proxy, a test)
-//! nothing happens.
+//! typed ones do and need no accessibility permission, which `CGEventPost` would. In a process
+//! without AppKit (the proxy, a test) nothing happens (`objc`).
 
-use std::ffi::{CStr, c_char, c_void};
+use super::objc::{Id, Pool, after, application, class, send, string};
+use std::ffi::{CStr, c_void};
 use std::time::Duration;
-
-type Id = *mut c_void;
-type Sel = *const c_void;
-
-#[link(name = "objc", kind = "dylib")]
-unsafe extern "C" {
-    fn objc_getClass(name: *const c_char) -> Id;
-    fn sel_registerName(name: *const c_char) -> Sel;
-    fn objc_msgSend();
-    fn objc_autoreleasePoolPush() -> *mut c_void;
-    fn objc_autoreleasePoolPop(pool: *mut c_void);
-}
-
-unsafe extern "C" {
-    static _dispatch_main_q: c_void;
-    fn dispatch_time(when: u64, delta: i64) -> u64;
-    fn dispatch_after_f(
-        when: u64,
-        queue: *const c_void,
-        context: *mut c_void,
-        work: extern "C" fn(*mut c_void),
-    );
-}
 
 /// `NSEventModifierFlagShift`, `...Command`, `...NumericPad`, `...Function`.
 const SHIFT: usize = 1 << 17;
@@ -70,60 +47,6 @@ pub static DOWN_RETURN: [Key; 2] = [
         flags: 0,
     },
 ];
-
-/// Drains what a block of calls autoreleased, off the main thread too.
-struct Pool(*mut c_void);
-
-impl Pool {
-    fn new() -> Pool {
-        // SAFETY: a pool may be pushed on any thread; `drop` pops it on the same one.
-        Pool(unsafe { objc_autoreleasePoolPush() })
-    }
-}
-
-impl Drop for Pool {
-    fn drop(&mut self) {
-        // SAFETY: the pool `new` pushed; pools are dropped in the reverse order.
-        unsafe { objc_autoreleasePoolPop(self.0) }
-    }
-}
-
-fn class(name: &CStr) -> Option<Id> {
-    // SAFETY: a lookup by a NUL-terminated name.
-    Some(unsafe { objc_getClass(name.as_ptr()) }).filter(|class| !class.is_null())
-}
-
-fn sel(name: &CStr) -> Sel {
-    // SAFETY: as above.
-    unsafe { sel_registerName(name.as_ptr()) }
-}
-
-/// Sends `name` to `to` with the arguments given, as the method's own C signature.
-macro_rules! send {
-    ($to:expr, $name:literal $(, $arg:expr => $kind:ty)* ; $ret:ty) => {{
-        type Method = unsafe extern "C" fn(Id, Sel $(, $kind)*) -> $ret;
-        let method = std::mem::transmute::<unsafe extern "C" fn(), Method>(objc_msgSend);
-        method($to, sel($name) $(, $arg)*)
-    }};
-}
-
-/// An autoreleased `NSString`.
-///
-/// # Safety
-/// Under a [`Pool`].
-unsafe fn string(text: &CStr) -> Option<Id> {
-    let made = class(c"NSString")?;
-    // SAFETY: `+stringWithUTF8String:` copies a NUL-terminated string.
-    let made = unsafe { send!(made, c"stringWithUTF8String:", text.as_ptr() => *const c_char; Id) };
-    Some(made).filter(|made| !made.is_null())
-}
-
-/// The application object of a process that has one.
-fn application() -> Option<Id> {
-    let class = class(c"NSApplication")?;
-    // SAFETY: `+sharedApplication` takes nothing; in the client it exists already.
-    Some(unsafe { send!(class, c"sharedApplication"; Id) }).filter(|app| !app.is_null())
-}
 
 /// Whether Shift is held now.
 pub fn shift_held() -> bool {
@@ -173,11 +96,8 @@ pub fn press_later(keys: &'static [Key], wait: Duration) -> bool {
     }
     // The queue takes one pointer: the slice goes in a box that `press` takes back.
     let context = Box::into_raw(Box::new(keys)).cast();
-    // SAFETY: the main queue lives as long as the process, and `press` runs once with `context`.
-    unsafe {
-        let when = dispatch_time(0, i64::try_from(wait.as_nanos()).unwrap_or(0));
-        dispatch_after_f(when, &raw const _dispatch_main_q, context, press);
-    }
+    // SAFETY: `press` runs once with `context`.
+    unsafe { after(wait, context, press) };
     true
 }
 
@@ -233,16 +153,8 @@ pub fn copy(text: &CStr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Loads AppKit into the test, which does not link it.
-    fn appkit() {
-        unsafe extern "C" {
-            fn dlopen(path: *const c_char, mode: i32) -> *mut c_void;
-        }
-        let path = c"/System/Library/Frameworks/AppKit.framework/AppKit";
-        // SAFETY: a system framework.
-        assert!(!unsafe { dlopen(path.as_ptr(), 1) }.is_null());
-    }
+    use crate::macos::objc::{Sel, appkit, objc_msgSend, sel};
+    use std::ffi::c_char;
 
     #[test]
     fn an_event_says_the_key_the_flags_and_the_window() {

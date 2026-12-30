@@ -33,9 +33,15 @@ pub mod keys;
 pub mod mach;
 #[cfg(target_os = "macos")]
 pub mod memory;
+/// The Objective-C runtime, for `keys` and `video`.
+#[cfg(target_os = "macos")]
+mod objc;
 /// Holding the other threads while code is patched.
 #[cfg(target_os = "macos")]
 pub mod suspend;
+/// PictureInPicture's window (#1657).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub mod video;
 /// VolumeBooster: the 200 % ceilings of the client and of its media engine (#1657).
 #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "dll"))]
 pub mod volume;

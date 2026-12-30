@@ -7,6 +7,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 ### Added
 
 - macOS (Apple Silicon) Stable 2.0.102170 and Canary 2.0.102275: `element paints` is found again (#1657), so a theme's `::text`, `::image` and `::box` rules and `backdrop-filter` go in there again, as they did on 2.0.101652. Not tried live on these builds. Canary names the atlas message in a cold function of its own; `paint_glyph` picks its sprite kind on two paths and moves the origin with a lane insert; the bounds of `paint_image` are told from its corners by the zero tests of their size. `paint_svg` takes nine arguments there and is left out: icons keep their colour.
+- macOS: PictureInPicture's button on a video can be tried with `PHOECORD_MAC_TRY=picture_in_picture` (#1657): the video plays in a small window over the others, in the system's own player. A WebM opens in the browser instead. Not tried in Discord.
 
 ## [1.6.25] - 2026-12-30
 

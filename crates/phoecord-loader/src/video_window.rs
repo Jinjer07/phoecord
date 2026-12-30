@@ -27,6 +27,9 @@
 //! plugins in the proxy (`phoecord-cli`'s `main.rs`, the `player` feature). In the second the
 //! client's copy of the runtime DLL is not loaded, so the registry or the folder finds it.
 //!
+//! On macOS the client's process plays the video in AVKit's player instead (`macos::video`); the
+//! proxy opens no window there.
+//!
 //! **Not run on Phoenix** (2.5.1).
 
 use phoecord_plugins::outside::Video;
@@ -111,7 +114,7 @@ pub fn page(url: &str, looping: bool) -> String {
 }
 
 /// Opens `video` in the window (closing an open one); `false` when it is not allowed, the
-/// runtime is not found, or this is not Windows. The window itself is made on its own thread;
+/// runtime is not found, or the platform has no window. The window itself is made on its own thread;
 /// a failure there is logged and closes it.
 pub fn open(video: &Video) -> bool {
     if !allowed(&video.url) {
@@ -121,7 +124,15 @@ pub fn open(video: &Video) -> bool {
     {
         win::open(video)
     }
-    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        let size = window_size(video.size);
+        crate::macos::video::open(&video.url, size, video.looping, &video.title)
+    }
+    #[cfg(not(any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    )))]
     {
         false
     }

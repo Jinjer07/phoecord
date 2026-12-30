@@ -2333,15 +2333,21 @@ pub fn media_buttons_surface(
     let kinds = [Kind::Voice, Kind::Video]
         .into_iter()
         .filter(|k| config.is_enabled(k.plugin()))
-        // PictureInPicture's window is not there on macOS (`video_window`).
-        .filter(|k| cfg!(not(target_os = "macos")) || *k == Kind::Voice)
         .collect::<Vec<_>>();
+    #[cfg(target_os = "macos")]
+    let kinds = {
+        let mut kinds = kinds;
+        kinds.retain(|k| match crate::hooks::skip::not_run_on_mac(k.plugin()) {
+            None => true,
+            Some(why) => {
+                log.log(&format!("media buttons: {} off ({why})", k.plugin()));
+                false
+            }
+        });
+        kinds
+    };
     if kinds.is_empty() {
         return;
-    }
-    #[cfg(target_os = "macos")]
-    if let Some(why) = crate::hooks::skip::not_run_on_mac("voice_download") {
-        return log.log(&format!("media buttons: off ({why})"));
     }
     let found = (|| {
         let builders = scan.element_builders().map_err(|e| e.to_string())?;
@@ -2390,12 +2396,20 @@ pub fn media_buttons_surface(
                 std::thread::spawn(move || crate::shell::open_url(&url));
                 true
             }
-            Kind::Video => crate::video_window::open(&phoecord_plugins::outside::Video {
-                url,
-                size: None,
-                looping,
-                title: "Picture in Picture".into(),
-            }),
+            Kind::Video => {
+                let video = phoecord_plugins::outside::Video {
+                    url,
+                    size: None,
+                    looping,
+                    title: "Picture in Picture".into(),
+                };
+                let shown = crate::video_window::open(&video);
+                // macOS's player does not take every file (WebM): the browser does.
+                if cfg!(target_os = "macos") && !shown {
+                    std::thread::spawn(move || crate::shell::open_url(&video.url));
+                }
+                shown || cfg!(target_os = "macos")
+            }
         };
         if !done {
             Logger::from_env().log(&format!("media buttons: {} click not run", kind.plugin()));
