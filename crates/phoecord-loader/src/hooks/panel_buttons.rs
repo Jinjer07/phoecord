@@ -654,7 +654,8 @@ impl<T: Toggles> PanelButtons<T> {
                 let node = match b.kind {
                     Kind::Switch(_) => (shown && self.toggles.enabled(b.plugin)).then(|| {
                         let on = self.state(i);
-                        let since = self.since_click(i);
+                        // No frame chain on macOS to run the slash with: it is there at once.
+                        let since = self.since_click(i).filter(|_| !cfg!(target_os = "macos"));
                         if since.is_some_and(|t| t < STRIKE.duration) {
                             #[cfg(native_hooks)]
                             crate::hooks::element_rules::refresh::want_frame();

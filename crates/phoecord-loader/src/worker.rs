@@ -879,7 +879,8 @@ fn mac_typing_surface(
 }
 
 /// macOS: the panel stack hooks go into the set [`prepare_macos_views`] fills, which its caller
-/// installs. Only when something drawn there is switched on: the call time or the Spotify card.
+/// installs. Only when something drawn there is switched on: the call time, the Spotify card or
+/// the plugins' buttons.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn prepare_mac_panel_stack(
     set: &mut crate::hook::HookSet,
@@ -898,6 +899,10 @@ fn prepare_mac_panel_stack(
         (
             crate::hooks::spotify_player::PART,
             crate::ui::spotify_player::wanted(&config),
+        ),
+        (
+            "panel_buttons",
+            !crate::hooks::panel_buttons::wanted(&config).is_empty(),
         ),
     ];
     let wanted: Vec<&str> = drawn
@@ -1042,6 +1047,7 @@ pub fn prepare_macos_views(
     #[cfg(windows)]
     voice_ping_surface(&mut hooks, scan, base, log);
     spotify_player_surface(&mut hooks, scan, base, log);
+    panel_buttons_surface(&mut hooks, scan, base, log);
     radial_status_surface(&mut hooks, Some(&mut *set), scan, base, log);
     quest_card_surface(&mut hooks, scan, base, log);
     media_buttons_surface(&mut hooks, scan, base, log);
@@ -7023,7 +7029,10 @@ fn panel_room(log: &Logger) {
 /// panel stack from its wrapper hook ([`crate::hooks::panel_buttons`]). Registered when a button
 /// is wanted (`showButton` is not `false`) and the element, style, click and stack functions are
 /// found; otherwise `loader.log` says why and the quick toggles stay the way to flip the plugin.
-#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+#[cfg(any(
+    all(any(windows, target_os = "linux"), target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 pub fn panel_buttons_surface(
     hooks: &mut crate::hooks::view_wrap::ViewHooks,
     scan: &crate::hooks::found::Scan<'_>,
@@ -7037,6 +7046,10 @@ pub fn panel_buttons_surface(
     crate::hooks::voice_replay::hotkey(Paths::resolve().config);
     if crate::hooks::skip::skipped("panel_buttons") {
         return log.log("panel buttons: off (PHOECORD_SKIP)");
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(why) = crate::hooks::skip::not_run_on_mac("panel_buttons") {
+        return log.log(&format!("panel buttons: off ({why})"));
     }
     // Set up even with every button switched off (`showButton`), so the settings page's switch
     // brings one back at once.
@@ -7119,9 +7132,11 @@ pub fn panel_buttons_surface(
     log.log(&format!("panel buttons: on ({})", names.join(", ")));
 }
 
-/// Everywhere else there is no panel stack hook for the buttons (the structural hooks are
-/// x86-64's, Windows and Linux): they stay off.
-#[cfg(not(all(any(windows, target_os = "linux"), target_arch = "x86_64")))]
+/// Everywhere else there is no panel stack hook for the buttons: they stay off.
+#[cfg(not(any(
+    all(any(windows, target_os = "linux"), target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+)))]
 pub fn panel_buttons_surface(
     _hooks: &mut crate::hooks::view_wrap::ViewHooks,
     _scan: &crate::hooks::found::Scan<'_>,
