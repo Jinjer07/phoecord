@@ -295,3 +295,5 @@ voice menu channel
 voice list row
 plugin window_refresh
 attach button
+settings visibility
+element paints
