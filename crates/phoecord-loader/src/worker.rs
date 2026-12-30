@@ -1000,6 +1000,10 @@ pub fn prepare_macos_views(
     #[cfg(target_arch = "aarch64")]
     prepare_mac_panel_stack(set, scan, base, log);
     title_bar_surface(&mut hooks, scan, base, log);
+    match crate::hooks::skip::not_run_on_mac("toolbox") {
+        Some(why) => log.log(&format!("toolbox surface: off ({why})")),
+        None => toolbox_surface(&mut hooks, scan, structural_settings_page(), base, log),
+    }
     // The quick toggles are the settings page's switch rows: their state and clicks go through
     // the page's host, which asks the proxy for the plugins and writes `config.toml` for it.
     account_surface(&mut hooks, scan, structural_settings_page(), base, log);
@@ -9181,7 +9185,12 @@ pub fn toolbox_surface(
             out,
         )
     };
-    hooks.add(crate::found::View::WindowChrome, surface);
+    // On macOS over the root view's content, at the same place (`title_bar_surface`).
+    if cfg!(target_os = "macos") {
+        hooks.add(crate::found::View::App, OnRootContent(surface));
+    } else {
+        hooks.add(crate::found::View::WindowChrome, surface);
+    }
 }
 
 /// Serves and draws `theme`'s `[background]` picture, or stops drawing one (3.1.4). Does nothing

@@ -22,6 +22,9 @@
 //! function the first switch and the row beside it stay as they were. The menu below the title
 //! bar is **not run on Phoenix** (2.5.1): the title bar is one row high, and whether a card
 //! pinned over the window's root shows below it is only known on a running client.
+//!
+//! On macOS it is pinned over the root view's content, as the title bar's buttons are, and stays
+//! out until a live test (`skip::not_run_on_mac`).
 
 use crate::hooks::abi::Memory;
 use crate::hooks::account::Source;
@@ -260,9 +263,30 @@ impl<M: Memory + Send + Sync + 'static, S: ToolboxSource> ToolboxHook<M, S> {
         // SAFETY: forwarded; the children are used in the column, never again.
         let built = unsafe { self.builders.block(&column) }?;
         // SAFETY: forwarded.
+        unsafe { self.pin(call, built.element, at) }
+    }
+
+    /// Pins `child` over the output of `call`. On macOS that is the root view's content, the
+    /// flexible child of a column, as for the title bar's buttons.
+    ///
+    /// # Safety
+    /// As [`ToolboxHook::pin_button`]; `child` is used here, never again.
+    unsafe fn pin(
+        &self,
+        call: &RenderCall,
+        child: crate::hooks::element::Child,
+        at: Placement,
+    ) -> Result<bool, crate::hooks::element::ElementError> {
+        let children = [child];
+        // SAFETY: forwarded.
         unsafe {
-            self.builders
-                .overlay_named(&self.memory, call.out, &[built.element], at, ID)
+            if cfg!(target_os = "macos") {
+                self.builders
+                    .overlay_column_named(&self.memory, call.out, &children, at, ID)
+            } else {
+                self.builders
+                    .overlay_named(&self.memory, call.out, &children, at, ID)
+            }
         }
     }
 
@@ -302,10 +326,7 @@ impl<M: Memory + Send + Sync + 'static, S: ToolboxSource> ToolboxHook<M, S> {
             };
             match self.builders.block(&row) {
                 // The children are used in the block: never again.
-                Ok(built) => {
-                    self.builders
-                        .overlay_named(&self.memory, call.out, &[built.element], at, ID)
-                }
+                Ok(built) => self.pin(call, built.element, at),
                 Err(e) => Err(e),
             }
         }
