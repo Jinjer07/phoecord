@@ -495,17 +495,19 @@ pub enum BurstPicker {
 /// The [`BurstToggle`] of the reaction picker.
 ///
 /// Its model is the one function loading [`TOGGLE`]. It takes the picker as
-/// its second argument and copies the picker's toggle byte into the result.
+/// its first argument after the result's place, which arm64 passes in `x8`
+/// beside the arguments, and copies the picker's toggle byte into the result.
 /// Older builds copy the Nitro byte right after it and the picker's id into
 /// the same result. Since 2.0.101989 neither is copied: Nitro decides the
 /// result's upsell tag, and a new picker is told by its constructor.
 pub fn burst_toggle(ix: &Index<'_>) -> Found<BurstToggle> {
     let func = ix.literal(TOGGLE).one("super reaction toggle")?;
+    let arm64 = ix.isa == Isa::Aarch64;
     let picker = ix
         .isa
-        .arg(1)
-        .ok_or("no second argument register on this ISA")?;
-    let fields = toggle_fields(&through_future(ix, func.flat_steps(), picker))?;
+        .arg(usize::from(!arm64))
+        .ok_or("no argument register for the picker on this ISA")?;
+    let fields = toggle_fields(&through_future(ix, func.flat_steps(), picker), arm64)?;
     crate::locate::entry_hookable(ix, func.start)?;
     let offset = |at: isize| usize::try_from(at).map_err(|_| "a negative offset".to_owned());
     if let Ok((on, shown, id)) = fields.legacy() {
@@ -561,8 +563,13 @@ struct ToggleFields {
 }
 
 /// The ops of the toggle's model with the picker as [`FUTURE`], read once.
-fn toggle_fields(ops: &[Op]) -> Found<ToggleFields> {
+///
+/// arm64 loads the picker's tag before it puts the constant for Nitro over it in the same
+/// register, and uses the registers the picker's bytes were in for constants later.
+fn toggle_fields(ops: &[Op], arm64: bool) -> Found<ToggleFields> {
     let mut held = HashMap::<Reg, Held>::new();
+    // On arm64, the picker `u32` a register took before a constant.
+    let mut under = HashMap::<Reg, isize>::new();
     // The last constant each register took, kept past later loads: the model
     // joins its Nitro and non-Nitro paths in one register before the store.
     let mut constant = HashMap::<Reg, u64>::new();
@@ -580,24 +587,33 @@ fn toggle_fields(ops: &[Op]) -> Found<ToggleFields> {
                 base,
                 offset,
                 size,
-            } => match (size, base == FUTURE) {
-                (1, from_picker) => {
-                    if from_picker {
-                        bytes.push((reg, offset));
+            } => {
+                under.remove(&reg);
+                match (size, base == FUTURE) {
+                    (1, from_picker) => {
+                        if from_picker {
+                            bytes.push((reg, offset));
+                        }
+                        held.insert(reg, Held::Byte);
                     }
-                    held.insert(reg, Held::Byte);
+                    (8, true) => {
+                        held.insert(reg, Held::Word(offset));
+                    }
+                    (4, true) => {
+                        held.insert(reg, Held::Dword(offset));
+                        if arm64 {
+                            under.insert(reg, offset);
+                        }
+                    }
+                    _ => {
+                        held.remove(&reg);
+                    }
                 }
-                (8, true) => {
-                    held.insert(reg, Held::Word(offset));
-                }
-                (4, true) => {
-                    held.insert(reg, Held::Dword(offset));
-                }
-                _ => {
-                    held.remove(&reg);
-                }
-            },
+            }
             Op::Imm { reg, value } => {
+                if arm64 {
+                    bytes.retain(|&(byte, _)| byte != reg);
+                }
                 held.insert(reg, Held::Constant);
                 constant.insert(reg, value);
             }
@@ -632,8 +648,12 @@ fn toggle_fields(ops: &[Op]) -> Found<ToggleFields> {
                 size,
             } if base != FUTURE => match (size, held.get(&value).copied()) {
                 (8, Some(Held::Word(id))) => fields.words.push((base, id)),
-                (4, Some(Held::Dword(from))) => {
-                    if let Some(&tag) = constant.get(&value) {
+                (4, Some(from @ (Held::Dword(_) | Held::Constant))) => {
+                    let from = match from {
+                        Held::Dword(from) => Some(from),
+                        _ => under.get(&value).copied(),
+                    };
+                    if let (Some(from), Some(&tag)) = (from, constant.get(&value)) {
                         fields.tags.push((base, offset, tag, from));
                     }
                 }
@@ -720,6 +740,9 @@ impl ToggleFields {
 /// toggle's model that ends by copying a whole picker into its result, a block
 /// copy just past the toggle byte (the picker's last fields). Linux calls libc's `memcpy` for
 /// it, through a GOT slot the file leaves empty, where Windows calls its linked copy.
+///
+/// macOS shares only widely called helpers between the two, so there the constructor is looked for
+/// among the functions of the picker's source file ([`picker_new_arm64`]).
 fn picker_new(ix: &Index<'_>, model: &Func<'_>, on: isize) -> Found<usize> {
     /// A callee with more callers is a shared helper, not the picker's.
     const CALLERS_MOST: usize = 300;
@@ -728,6 +751,9 @@ fn picker_new(ix: &Index<'_>, model: &Func<'_>, on: isize) -> Found<usize> {
         .arg(2)
         .ok_or("no third argument register on this ISA")?;
     let on = usize::try_from(on).map_err(|_| "a negative offset".to_owned())?;
+    if ix.isa == Isa::Aarch64 {
+        return picker_new_arm64(ix, on);
+    }
     let mut callees = model.calls();
     callees.sort_unstable();
     callees.dedup();
@@ -766,6 +792,32 @@ fn picker_new(ix: &Index<'_>, model: &Func<'_>, on: isize) -> Found<usize> {
     }
     news.sort_unstable();
     news.dedup();
+    crate::one("reaction picker constructor", &news)
+}
+
+/// [`picker_new`] on macOS arm64: the one function of the picker's source file that hands an import
+/// (`memcpy`, through its stub) the size of a whole picker in `x2`.
+fn picker_new_arm64(ix: &Index<'_>, on: usize) -> Found<usize> {
+    const SOURCE: &str = "expression-picker-view/src/legacy_emoji.rs";
+    const SIZE: Reg = 2;
+    let news = ix
+        .source(SOURCE)
+        .iter()
+        .filter(|func| {
+            let mut length = None;
+            func.steps().iter().any(|step| match step.op {
+                Op::Imm { reg: SIZE, value } => {
+                    length = usize::try_from(value).ok();
+                    false
+                }
+                Op::Call(target) => length.take().is_some_and(|n| {
+                    on < n && n <= on + 0x10 && super::gif_picker_start::imported(ix, target)
+                }),
+                _ => false,
+            })
+        })
+        .map(|func| func.start)
+        .collect::<Vec<_>>();
     crate::one("reaction picker constructor", &news)
 }
 
@@ -976,6 +1028,62 @@ mod picker_new_tests {
         assert!(found(0x1508, 0).is_err());
         assert!(found(0x1600, 0).is_err());
         assert!(found(0x15A8, HELPER).is_err());
+    }
+}
+
+#[cfg(test)]
+mod toggle_tests {
+    use super::*;
+
+    const fn load(reg: Reg, base: Reg, offset: isize, size: u8) -> Op {
+        Op::Load {
+            reg,
+            base,
+            offset,
+            size,
+        }
+    }
+
+    const fn store(reg: Reg, offset: isize, size: u8) -> Op {
+        Op::Store {
+            value: Value::Reg(reg),
+            base: 19,
+            offset,
+            size,
+        }
+    }
+
+    /// The end of the toggle's model on macOS arm64, Stable 2.0.102170: `x19` is the result,
+    /// `x20` the window.
+    fn model() -> Vec<Op> {
+        vec![
+            load(8, FUTURE, 0x15A5, 1),
+            load(22, FUTURE, 0x15A2, 1),
+            Op::Imm { reg: 8, value: 0 },
+            load(9, FUTURE, 0x1550, 4),
+            load(10, 20, 0xB8, 1),
+            Op::Imm { reg: 9, value: 2 },
+            store(9, 0, 4),
+            store(22, 0x3C, 1),
+            store(10, 0x3D, 1),
+            store(22, 0x70, 1),
+            store(8, 0x71, 1),
+        ]
+    }
+
+    #[test]
+    fn the_arm64_model_gives_its_toggle_and_its_tag() {
+        let fields = toggle_fields(&model(), true).unwrap();
+        assert!(fields.legacy().is_err());
+        assert_eq!(fields.tagged(), Ok((0x15A2, 0x3C, Some(0x70), 0, 2)));
+    }
+
+    #[test]
+    fn a_tag_the_picker_never_had_is_not_the_upsells() {
+        let mut ops = model();
+        ops.remove(3);
+        let fields = toggle_fields(&ops, true).unwrap();
+        assert!(fields.tagged().is_err());
     }
 }
 
