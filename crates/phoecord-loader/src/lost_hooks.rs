@@ -259,6 +259,7 @@ const SURFACES: &[(&str, &[&str])] = &[
     ("server grid", &["better_folders"]),
     ("server row", &["horizontal_server_list"]),
     ("shortcuts", &["quick_reply", "voice_time_machine"]),
+    ("sidebar widths", &["better_folders", "collapsible_ui"]),
     ("sounds", &["custom_sounds"]),
     ("spotify player", &["spotify_controls"]),
     ("stream codecs", &["stream_codec_selector"]),

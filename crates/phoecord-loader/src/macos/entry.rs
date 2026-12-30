@@ -680,6 +680,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let format = prepare_format_bar(log, &mut set, scan, base);
     let organized = prepare_settings_menu(log, &mut set, base);
     let mentions = prepare_mention_avatars(log, &mut set, scan, base);
+    let widths = prepare_sidebar_widths(log, &mut set, base);
     if views.is_empty()
         && settings.is_none()
         && theme.is_none()
@@ -714,6 +715,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && format.is_none()
         && organized.is_none()
         && mentions.is_none()
+        && widths.is_none()
     {
         log.log("UI hooks: none went in; the client runs untouched");
         return false;
@@ -783,6 +785,9 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                     crate::hooks::mention_avatars::ID
                 ));
             }
+            if widths.is_some() {
+                crate::hooks::sidebar_widths::installed();
+            }
             if headers.is_some() {
                 crate::hooks::role_feed::start();
             }
@@ -794,7 +799,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
             }
             for on in [
                 quotes, split, search, viewer, emojis, gif_paste, upload, codecs, column, headers,
-                voices, friends, edit_last, badges, trust, jump, format, organized,
+                voices, friends, edit_last, badges, trust, jump, format, organized, widths,
             ]
             .into_iter()
             .flatten()
@@ -1464,6 +1469,32 @@ fn prepare_loading_quotes(
     }
     // SAFETY: the structural locators ran on the client's image, which is at `base`.
     unsafe { loading_tip::prepare_configured(log, set, base, &config) }
+}
+
+/// What sizes the server and channel lists, if CollapsibleUI or BetterFolders is on (#1657): the
+/// detours that let CollapsibleUI hide the two lists. BetterFolders gets no second column here.
+/// What to log once they are installed. Out until a live test (`skip::not_run_on_mac`).
+fn prepare_sidebar_widths(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{sidebar_widths, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    let wanted = [
+        phoecord_plugins::collapsible_ui::PLUGIN_ID,
+        phoecord_plugins::better_folders::PLUGIN_ID,
+    ];
+    if !wanted.iter().any(|id| config.is_enabled(id)) {
+        return None;
+    }
+    if let Some(why) = skip::not_run_on_mac("sidebar_widths") {
+        log.log(&format!("sidebar widths: off ({why})"));
+        return None;
+    }
+    // SAFETY: the structural locators ran on the client's image, which is at `base`.
+    unsafe { sidebar_widths::prepare_configured(log, set, base, &config) }
 }
 
 /// SplitLargeMessages, if the user switched it on (#1657): the detours that let a text over the

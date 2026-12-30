@@ -6,6 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- macOS: the server and channel lists' widths can be hooked with `PHOECORD_MAC_TRY=sidebar_widths` (#1657), found in Stable 2.0.102170 and Canary 2.0.102275; CollapsibleUI needs them to hide the two lists. BetterFolders gets no second server column on a Mac yet.
 - macOS: ImageZoom's wheel and lens can be tried in Discord's image viewer, with the same `PHOECORD_MAC_TRY=image_zoom` (#1657): the wheel or two fingers on the trackpad zoom the picture, and holding the left button shows the lens. The lens needs Screen Recording to be allowed for Discord already; PhoeCord never asks for it. Not tried live.
 - macOS: GameActivityToggle's controller button beside mute can be tried with `PHOECORD_MAC_TRY=panel_buttons` (#1657). The slash over it comes and goes at once, without its animation. Not tried live.
 - macOS: SpotifyControls' player above the voice panel can be tried with `PHOECORD_MAC_TRY=spotify_player` (#1657), with its buttons, both looks and the room the lists leave for it; the cover and the buttons' own icons need `pictures` too. It needs the proxy of the same version, which tells the client what plays. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.

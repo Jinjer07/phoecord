@@ -70,10 +70,12 @@ pub fn rail() -> Option<f32> {
     detours::own_rail()
 }
 
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 pub use detours::{installed, prepare_configured};
 
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+/// On macOS (#1657) the widths are hooked as elsewhere, but the server list gets no second column:
+/// its callers are known on x86 only ([`can_widen`]).
+#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 mod detours {
     use super::{BOXED, COLUMN, EXTRA, IN, RAIL_GONE, SHOWN};
     use crate::hook::{HookError, HookSet};
@@ -116,10 +118,12 @@ mod detours {
         static SAVING: Cell<bool> = const { Cell::new(false) };
     }
 
+    #[cfg(target_arch = "x86_64")]
     pub fn knows_callers() -> bool {
         CALLERS.get().is_some()
     }
 
+    #[cfg(target_arch = "x86_64")]
     pub fn own_rail() -> Option<f32> {
         // SAFETY: Discord's own function, which takes nothing and reads its own constants.
         Some(unsafe { (ORIGINALS.get()?.rail?)() })
@@ -273,8 +277,12 @@ mod detours {
     unsafe extern "C" fn rail() {
         #[cfg(windows)]
         core::arch::naked_asm!("mov rcx, [rsp]", "jmp {body}", body = sym rail_for);
-        #[cfg(not(windows))]
+        #[cfg(all(not(windows), target_arch = "x86_64"))]
         core::arch::naked_asm!("mov rdi, [rsp]", "jmp {body}", body = sym rail_for);
+        // arm64: the detour is entered by a `br`, so the link register still holds where the
+        // client's call returns to.
+        #[cfg(target_arch = "aarch64")]
+        core::arch::naked_asm!("mov x0, x30", "b {body}", body = sym rail_for);
     }
 
     unsafe extern "C-unwind" fn rail_for(returns: usize) -> f32 {
