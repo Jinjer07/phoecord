@@ -1,5 +1,4 @@
-//! What FakeDeafen's marks on your own row under a voice channel need (task P.98, x86-64
-//! Windows and Linux): where the row builder's member record keeps the mute and deafen flags
+//! What FakeDeafen's marks on your own row under a voice channel need (task P.98): where the row builder's member record keeps the mute and deafen flags
 //! ([`voice_row`]), and how the user menu's builder is told that it is a voice row's
 //! ([`voice_menu`]).
 //!
@@ -11,11 +10,13 @@
 //! The source is the same on both systems, the calls are not: the fifth argument is on the stack on
 //! Windows, where its slot is never reused, and in `r8` on Linux (System V), from where the
 //! function moves it to other registers and to a frame slot that later code may write over
-//! ([`Arg`], [`Frame`]). Read on Linux 2.0.101989, 2.0.102028 and 2.0.102037.
+//! ([`Arg`], [`Frame`]). Read on Linux 2.0.101989, 2.0.102028 and 2.0.102037. macOS (arm64) is read
+//! in [`super::voice_arm64`].
 
 use iced_x86::{Decoder, DecoderOptions, FlowControl, Instruction, Mnemonic, OpKind, Register};
 use std::collections::BTreeSet;
 
+use super::voice_arm64 as arm64;
 use crate::{
     Found,
     index::{Index, Isa},
@@ -59,6 +60,9 @@ pub struct VoiceRowFlags {
 /// taken only when the row builder reads the same four bytes of its own record and writes none of
 /// it (so that it can be handed a copy).
 pub fn voice_row(ix: &Index<'_>) -> Found<VoiceRowFlags> {
+    if ix.isa == Isa::Aarch64 {
+        return voice_row_arm64(ix);
+    }
     let win64 = win64(ix)?;
     let at = super::views::voice_user_row(ix)?;
     let mut keys = Vec::new();
@@ -118,6 +122,12 @@ pub fn voice_row(ix: &Index<'_>) -> Found<VoiceRowFlags> {
 /// of a voice row: the byte tested right before the builder names the menu
 /// `GuildVoiceUserContextMenu`. Builds that name it elsewhere miss.
 pub fn voice_menu(ix: &Index<'_>) -> Found<usize> {
+    if ix.isa == Isa::Aarch64 {
+        let steps = ix.func(locate::menu::user_menu_builder(ix)?)?.steps();
+        let names = ix.text(VOICE_MENU);
+        let flags = arm64::place_flags(ix.isa, &steps, arm64::RECORD, &names);
+        return one("the voice menu's flag", &flags).map(|at| at as usize);
+    }
     let win64 = win64(ix)?;
     let builder = user_menu(ix, win64)?;
     let names: Vec<u64> = ix.text(VOICE_MENU).iter().map(|&at| at as u64).collect();
@@ -140,7 +150,8 @@ pub fn voice_menu(ix: &Index<'_>) -> Found<usize> {
 /// in `r9` and `scale` in `xmm0`, so a hook there has to name both: a function that takes anything
 /// else, on the stack or in another float register, is refused.
 pub fn list_row(ix: &Index<'_>, flags: &Found<VoiceRowFlags>) -> Found<usize> {
-    let win64 = win64(ix)?;
+    let arm64 = ix.isa == Isa::Aarch64;
+    let win64 = !arm64 && win64(ix)?;
     let flags = flags.as_ref().map_err(Clone::clone)?;
     let [row, icons] = LIST_ROW_IDS.map(|id| ix.literal(id));
     let builder = row
@@ -154,9 +165,32 @@ pub fn list_row(ix: &Index<'_>, flags: &Found<VoiceRowFlags>) -> Found<usize> {
         .collect();
     let found: Vec<usize> = called
         .into_iter()
-        .filter(|&at| code(ix, at).is_ok_and(|code| makes_row(&code, flags, win64)))
+        .filter(|&at| {
+            if arm64 {
+                ix.func(at)
+                    .is_ok_and(|func| makes_row_arm64(ix, &func.steps(), flags))
+            } else {
+                code(ix, at).is_ok_and(|code| makes_row(&code, flags, win64))
+            }
+        })
         .collect();
     let make = one("the new channel list's voice row values", &found)?;
+    if arm64 {
+        let func = ix.func(make)?;
+        if let Some(args) = locate::stack_arity_to_return(ix, &func) {
+            return Err(format!(
+                "the voice row's values take {args} arguments, some on the stack"
+            ));
+        }
+        let floats = arm64::floats_taken(ix, &func.steps());
+        return if floats == [0] {
+            Ok(make)
+        } else {
+            Err(format!(
+                "the voice row's values take the floats {floats:?}, not the scale alone"
+            ))
+        };
+    }
     let args = locate::stack_arity(ix, &ix.func(make)?);
     // On Linux any on the stack is one more than the six in registers.
     if let Some(args) = args.filter(|&args| !win64 || args > PASSED) {
@@ -173,6 +207,80 @@ pub fn list_row(ix: &Index<'_>, flags: &Found<VoiceRowFlags>) -> Found<usize> {
         }
     }
     Ok(make)
+}
+
+/// [`voice_row`] on arm64: the icons' function reads the record its first argument points to (the
+/// output is in `x8`), the row builder the one in `x3`.
+fn voice_row_arm64(ix: &Index<'_>) -> Found<VoiceRowFlags> {
+    let at = super::views::voice_user_row(ix)?;
+    let keys = KEYS.map(|(key, _)| ix.text(key));
+    let loaders = keys
+        .iter()
+        .map(|hits| {
+            hits.iter()
+                .flat_map(|&hit| {
+                    ix.loaders(hit..hit + 1)
+                        .iter()
+                        .map(|f| f.start)
+                        .collect::<Vec<_>>()
+                })
+                .collect::<BTreeSet<usize>>()
+        })
+        .reduce(|all, with| &all & &with)
+        .unwrap_or_default();
+    let user = super::views::VOICE_ROW_USER as u64;
+    let found: Vec<_> = loaders
+        .into_iter()
+        .filter_map(|icons| {
+            let steps = ix.func(icons).ok()?.steps();
+            let flags = arm64::leading_to(ix.isa, &steps, 0, &keys)?;
+            let uses = arm64::uses(ix.isa, &steps, 0);
+            uses.words.contains(&user).then_some((flags, uses))
+        })
+        .collect();
+    let [([mute, server_mute, deaf, server_deaf], icons)] = &found[..] else {
+        return Err(format!(
+            "the voice icons' flags matched {} times",
+            found.len()
+        ));
+    };
+    let alone =
+        |flags: &BTreeSet<u64>, what: &str| one(what, &flags.iter().copied().collect::<Vec<_>>());
+    let self_mute = alone(mute, "the flag of your own mute")?;
+    let self_deaf = alone(deaf, "the flag of your own deafening")?;
+    alone(server_deaf, "the server's deafened flag")?;
+    let row = arm64::uses(ix.isa, &ix.func(at)?.steps(), arm64::RECORD);
+    if let Some(at) = row.written {
+        return Err(format!("the voice row writes its record at +{at:#x}"));
+    }
+    let all = [mute, server_mute, deaf, server_deaf];
+    if !all.iter().all(|flags| flags.is_subset(&row.bytes)) {
+        return Err(format!(
+            "the voice row does not read the icons' flags {all:x?} in its record: {:x?}",
+            row.bytes
+        ));
+    }
+    let last = [&row.bytes, &icons.bytes]
+        .into_iter()
+        .filter_map(|bytes| bytes.last().copied())
+        .max()
+        .unwrap_or_default()
+        .max(user + 7);
+    Ok(VoiceRowFlags {
+        self_mute: self_mute as usize,
+        self_deaf: self_deaf as usize,
+        last: last as usize,
+    })
+}
+
+/// [`makes_row`] on arm64, the record in `x4`.
+fn makes_row_arm64(ix: &Index<'_>, steps: &[crate::index::Step], flags: &VoiceRowFlags) -> bool {
+    let uses = arm64::uses(ix.isa, steps, arm64::LIST_RECORD);
+    [flags.self_mute, flags.self_deaf]
+        .iter()
+        .all(|at| uses.bytes.contains(&(*at as u64)))
+        && uses.words.contains(&(super::views::VOICE_ROW_USER as u64))
+        && uses.written.is_none()
 }
 
 /// Whether the function `code` only reads the member record in its sixth argument: its user
@@ -202,6 +310,12 @@ fn makes_row(code: &[Instruction], flags: &VoiceRowFlags, win64: bool) -> bool {
 /// The options have several such optional channels. The row's is the one the builder falls back on
 /// where either of two others is missing ([`fallbacks`]).
 pub fn voice_menu_channel(ix: &Index<'_>) -> Found<usize> {
+    if ix.isa == Isa::Aarch64 {
+        let steps = ix.func(locate::menu::user_menu_builder(ix)?)?.steps();
+        let falls = arm64::fallbacks(ix, &steps, arm64::RECORD);
+        // The id itself, as on x86-64: its word of 1 is the one before.
+        return one("the voice menu's channel", &falls).map(|at| at as usize);
+    }
     let win64 = win64(ix)?;
     let builder = user_menu(ix, win64)?;
     let options =

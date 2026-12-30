@@ -16,6 +16,7 @@ pub mod pictures;
 pub mod settings;
 pub mod views;
 pub mod voice;
+mod voice_arm64;
 pub mod voice_over;
 pub mod volume;
 pub(crate) mod volume_arm64;
@@ -541,20 +542,19 @@ pub struct Layouts {
     #[serde(default = "not_decoded")]
     pub dm_name: Found<views::DmName>,
     /// Where a voice row's member record keeps the mute and deafen flags its icons are drawn by
-    /// (`hooks::voice_user_row`, FakeDeafen's mark on your own row) on 2.0.x Windows and Linux.
+    /// (`hooks::voice_user_row`, FakeDeafen's mark on your own row) on 2.0.x.
     #[serde(default = "not_decoded")]
     pub voice_row: Found<voice::VoiceRowFlags>,
     /// Where the options of the user menu's builder (its fifth argument) say that the menu is a
-    /// voice row's (`hooks::context_menu`, FakeDeafen's entry in your own) on 2.0.x Windows and
-    /// Linux.
+    /// voice row's (`hooks::context_menu`, FakeDeafen's entry in your own) on 2.0.x.
     #[serde(default = "not_decoded")]
     pub voice_menu: Found<usize>,
     /// Where they keep the voice channel a row's menu of the new channel list names
-    /// ([`voice::voice_menu_channel`]) on 2.0.x Windows and Linux.
+    /// ([`voice::voice_menu_channel`]) on 2.0.x.
     #[serde(default = "not_decoded")]
     pub voice_menu_channel: Found<usize>,
     /// What makes a voice row's values out of its member record in the new channel list
-    /// ([`voice::list_row`], `hooks::voice_user_row`) on 2.0.x Windows and Linux, as an RVA.
+    /// ([`voice::list_row`], `hooks::voice_user_row`) on 2.0.x, as an RVA.
     #[serde(default = "not_decoded")]
     pub voice_list_row: Found<usize>,
     /// The layer over a voice row of the new channel list ([`voice_over::voice_row_over`],

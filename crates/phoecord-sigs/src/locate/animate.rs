@@ -561,7 +561,7 @@ fn shared_row_arm64(ix: &Index<'_>, row: &Func<'_>) -> Found<(usize, usize)> {
 }
 
 /// `(rn, rm, cond)` of a 64-bit `csel rd, rn, rm, cond`: `rn` where `cond` holds.
-fn csel(word: u32) -> Option<(Reg, Reg, u8)> {
+pub(crate) fn csel(word: u32) -> Option<(Reg, Reg, u8)> {
     let field = |shift: u32, mask: u32| (word >> shift & mask) as u8;
     (word & 0xFFE0_0C00 == 0x9A80_0000).then(|| (field(5, 31), field(16, 31), field(12, 15)))
 }
