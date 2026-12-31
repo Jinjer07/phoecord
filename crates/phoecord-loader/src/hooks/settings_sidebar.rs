@@ -389,10 +389,12 @@ pub fn matching(pages: &[PhoeCordPage], labels: &Labels, query: &str) -> Vec<Pho
 }
 
 /// The longest search text that is read.
+#[cfg(any(windows, test))]
 const QUERY_MAX: usize = 256;
 
 /// The `SharedString` at `at`: inline with its length first, or a pointer and a length, past the
 /// two counts where the text is on the heap. `None` for what is not one.
+#[cfg(any(windows, test))]
 fn shared_text(mem: &dyn Memory, at: usize) -> Option<String> {
     let mut value = [0u8; 24];
     if !mem.read(at, &mut value) {
@@ -591,6 +593,7 @@ impl Sidebar {
 
     /// Whether a click of a client row is kept, without which a search with no match of the
     /// client's own gets no rows.
+    #[cfg(any(windows, test))]
     fn keeps_a_click(&self) -> bool {
         lock(&self.kept).is_some()
     }
@@ -1134,11 +1137,11 @@ static STATE: OnceLock<State> = OnceLock::new();
 static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static LOGGED: AtomicBool = AtomicBool::new(false);
 
-#[cfg(windows)]
 /// # Safety
 /// `list_function` must be the entry of the function the sidebar's render hands its finished list
 /// to, in `r9`, of this running client ([`crate::found::SettingsSidebar`]), and `sidebar` made
 /// from the same client.
+#[cfg(windows)]
 pub unsafe fn prepare(
     set: &mut HookSet,
     list_function: usize,
@@ -1169,9 +1172,9 @@ fn keep_state(sidebar: Sidebar, host: Arc<Host>, log: LogFn) -> Result<(), HookE
     Ok(())
 }
 
-#[cfg(windows)]
 /// The slot the redirected list call (2.0.x) dispatches through: Control Flow Guard's
 /// `__guard_dispatch_icall_fptr`, which checks `rax` and jumps to it.
+#[cfg(windows)]
 static LIST_SLOT: AtomicUsize = AtomicUsize::new(0);
 
 /// [`prepare`] for a build that inlines the list's function into the render (2.0.x): the
@@ -1200,7 +1203,6 @@ pub fn call_patch(site: usize, stub: usize) -> Option<[u8; 6]> {
     Some([0xE8, a, b, c, d, 0x90])
 }
 
-#[cfg(windows)]
 /// Points the render's list call at `site` (`call qword ptr [rip + slot]`) to [`list_call_entry`]
 /// through a stub within its reach. Called after [`prepare_list_call`], once every other hook of
 /// the section is installed.
@@ -1208,6 +1210,7 @@ pub fn call_patch(site: usize, stub: usize) -> Option<[u8; 6]> {
 /// # Safety
 /// `site` must be the list call of this running client's sidebar render
 /// (`crate::found::SettingsSidebar` with `SidebarList::Call`), and [`prepare_list_call`] done.
+#[cfg(windows)]
 pub unsafe fn redirect_list_call(site: usize) -> Result<(), HookError> {
     if STATE.get().is_none() {
         return Err(HookError::Detour(
@@ -1239,8 +1242,8 @@ pub unsafe fn redirect_list_call(site: usize) -> Result<(), HookError> {
     unsafe { write_code(site, &patch) }
 }
 
-#[cfg(windows)]
 /// A stub within a `call rel32`'s reach of `site` that jumps to `target`.
+#[cfg(windows)]
 fn stub_near(site: usize, target: usize) -> Result<usize, HookError> {
     let stub = alloc_near(site)
         .ok_or_else(|| HookError::Detour("no memory within reach of the call".into()))?;
@@ -1253,12 +1256,12 @@ fn stub_near(site: usize, target: usize) -> Result<usize, HookError> {
     Ok(stub)
 }
 
-#[cfg(windows)]
 /// Writes `patch` over the client's code at `site`, the other threads suspended.
 ///
 /// # Safety
 /// `site` is a whole instruction of the client's, `patch.len()` bytes long, and the patch a
 /// valid one in its place.
+#[cfg(windows)]
 unsafe fn write_code(site: usize, patch: &[u8]) -> Result<(), HookError> {
     use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
     use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, VirtualProtect};
@@ -1292,12 +1295,12 @@ unsafe fn write_code(site: usize, patch: &[u8]) -> Result<(), HookError> {
     Ok(())
 }
 
-#[cfg(windows)]
 /// Where the redirected list call lands, through the stub: the call's return address is on the
 /// stack and its first stack argument, the list, is 0x28 above it. Five pushes and
 /// `sub rsp, 0x20` keep the stack aligned for the call; every argument register and `rax` (the
 /// method Control Flow Guard's dispatch checks and jumps to) are restored and the dispatch is
 /// jumped to with the stack as the call left it, so the method returns to the call's next byte.
+#[cfg(windows)]
 #[unsafe(naked)]
 unsafe extern "C" fn list_call_entry() {
     std::arch::naked_asm!(
@@ -1325,8 +1328,8 @@ unsafe extern "C" fn list_call_entry() {
     );
 }
 
-#[cfg(windows)]
 /// A read-write-execute page within ±2 GiB of `near` (64 KiB steps, nearest first).
+#[cfg(windows)]
 fn alloc_near(near: usize) -> Option<usize> {
     use windows_sys::Win32::System::Memory::{
         MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc,
@@ -1356,9 +1359,9 @@ fn alloc_near(near: usize) -> Option<usize> {
     None
 }
 
-#[cfg(windows)]
 /// The list is the fourth argument. Four pushes and `sub rsp, 0x28` leave the stack aligned for
 /// the call; the original is then jumped to, so its stack arguments are where it looks for them.
+#[cfg(windows)]
 #[unsafe(naked)]
 unsafe extern "C" fn entry() {
     std::arch::naked_asm!(
@@ -1394,10 +1397,12 @@ pub struct SearchAt {
     pub query: usize,
 }
 
+#[cfg(windows)]
 static SEARCH: OnceLock<SearchAt> = OnceLock::new();
 
 /// The search's text, read from the render's frame `frame`. `from` is where the hooked function
 /// was called from: only a call of the render's own has its frame in `rbp`.
+#[cfg(any(windows, test))]
 fn query_at(mem: &dyn Memory, at: &SearchAt, frame: usize, from: usize) -> Option<String> {
     if from < at.render.0 || from >= at.render.1 {
         return None;
@@ -1406,8 +1411,8 @@ fn query_at(mem: &dyn Memory, at: &SearchAt, frame: usize, from: usize) -> Optio
     shared_text(mem, view.checked_add(at.query)?)
 }
 
-#[cfg(windows)]
 /// [`on_entry`] where the render's frame and the caller are known, for a settings search.
+#[cfg(windows)]
 extern "C" fn on_list(list: usize, frame: usize, from: usize) {
     let query = SEARCH
         .get()
@@ -1415,7 +1420,6 @@ extern "C" fn on_list(list: usize, frame: usize, from: usize) {
     entered(list, query.as_deref());
 }
 
-#[cfg(windows)]
 /// Replaces the render's `test reg, reg; setne dl` at `site`, which says in `dl` whether any
 /// section is listed, with a call of a stub: the same two instructions, then
 /// [`sections_entry`], which says yes where a search leaves none of the client's and matches one
@@ -1424,6 +1428,7 @@ extern "C" fn on_list(list: usize, frame: usize, from: usize) {
 /// # Safety
 /// `site` must be that pair of this running client's sidebar render, `at` its search
 /// ([`phoecord_sigs::table::settings::Search`]), and the section's state prepared.
+#[cfg(windows)]
 pub unsafe fn install_search(site: usize, at: SearchAt) -> Result<(), HookError> {
     let _ = SEARCH.set(at);
     let mut code = [0u8; 6];
@@ -1445,9 +1450,9 @@ pub unsafe fn install_search(site: usize, at: SearchAt) -> Result<(), HookError>
     unsafe { write_code(site, &patch) }
 }
 
-#[cfg(windows)]
 /// The stub of [`install_search`]: the client's two instructions `code`, then
 /// `jmp qword ptr [rip + 0]` to `target`, which returns for them. No register is used.
+#[cfg(windows)]
 fn sections_stub(code: [u8; 6], target: u64) -> [u8; 20] {
     let mut out = [0u8; 20];
     out[..6].copy_from_slice(&code);
@@ -1456,11 +1461,11 @@ fn sections_stub(code: [u8; 6], target: u64) -> [u8; 20] {
     out
 }
 
-#[cfg(windows)]
 /// Where [`sections_stub`] jumps to, in the middle of the render: nothing is touched where `dl`
 /// already says yes. Else every register a call may change is kept (the render still holds
 /// values in them), and the low byte of the saved `rdx` takes the hook's answer. The patched
 /// `call` leaves the stack 8 off; seven pushes and `sub rsp, 0x80` align it.
+#[cfg(windows)]
 #[unsafe(naked)]
 unsafe extern "C" fn sections_entry() {
     std::arch::naked_asm!(
@@ -1503,8 +1508,8 @@ unsafe extern "C" fn sections_entry() {
     );
 }
 
-#[cfg(windows)]
 /// 1 where a search matches a page of PhoeCord's that can be listed.
+#[cfg(windows)]
 extern "C" fn on_sections(frame: usize) -> u8 {
     let (Some(state), Some(at)) = (STATE.get(), SEARCH.get()) else {
         return 0;
