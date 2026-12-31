@@ -94,7 +94,9 @@ fn typing_shift(ix: &Index<'_>) -> Found<usize> {
     let gpui = locate::gpui::gpui(ix)?;
     // Only read: on macOS Canary 2.0.102275 the code generic over the view, whose closures hold
     // the body, does as well as the render.
-    let render = locate::views::view_render_or_generic(ix, TYPING, gpui.div_into_any)?;
+    // Canary 2.0.102299 runs the body in a traced render, whose closures hold the view.
+    let render = locate::views::view_render_or_generic(ix, TYPING, gpui.div_into_any)
+        .or_else(|err| locate::views::view_traced_render(ix, TYPING).map_err(|_| err))?;
     let view = ix.isa.slot_arg(0).ok_or("no view argument register")?;
     match server_tag(ix, render, view, HEAD) {
         Ok(found) => Ok(found),
