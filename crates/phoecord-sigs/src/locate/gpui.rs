@@ -405,6 +405,12 @@ fn gpui_from_page(ix: &Index<'_>, page: &[u8]) -> Found<Gpui> {
     let mut runs = located_runs(ix, &voice)
         .into_iter()
         .filter(|(run, _)| !run.iter().any(|&callee| ix.is_block_copy(callee)))
+        // The macOS feedback form of Canary 2.0.102295 makes another run with a `Location` as
+        // often as its flex columns; only `div_new` boxes an `Interactivity`.
+        .filter(|(run, _)| {
+            ix.isa != Isa::Aarch64
+                || super::gpui_layout::boxed_interactivity(ix, run[0]).is_ok()
+        })
         .map(|(run, callers)| (callers.len(), run, callers[0]))
         .collect::<Vec<_>>();
     runs.sort_unstable_by(|a, b| b.cmp(a));
@@ -525,8 +531,28 @@ fn child_adder(ix: &Index<'_>, callee: usize) -> Option<(usize, usize)> {
         .max()?;
     // A parent larger than a `Div` is another element (the feedback form of Canary 2.0.102293 adds
     // to a 0x410-byte one more often than to a `Div`).
+    let push = push_stub(ix, push).unwrap_or(push);
     (moved > PARENT && moved <= crate::layout::DIV_CAP && push_of(ix, &func) == Some(push))
         .then_some((into_any, push))
+}
+
+/// The push an arm64 `Div::child` reaches through a stub that adds the children's offset to the
+/// parent, `add x0, x0, #children; b push` (macOS Canary 2.0.102295).
+fn push_stub(ix: &Index<'_>, stub: usize) -> Option<usize> {
+    let arg0 = ix.isa.arg(0)?;
+    match ix.outlined(stub, 12)?[..] {
+        [
+            Step {
+                op: Op::Offset { reg, base, offset },
+                ..
+            },
+            Step {
+                op: Op::Jump(push),
+                ..
+            },
+        ] if reg == arg0 && base == arg0 && offset > 0 => Some(push),
+        _ => None,
+    }
 }
 
 /// The function `child` hands a field of its parent to, the children `SmallVec`'s push.
@@ -535,6 +561,9 @@ fn push_of(ix: &Index<'_>, child: &Func<'_>) -> Option<usize> {
     let steps = child.steps();
     let frame = super::message::frame(ix, &steps);
     child.calls_at().into_iter().find_map(|(site, callee)| {
+        if let Some(push) = push_stub(ix, callee) {
+            return Some(push);
+        }
         let set = steps
             .iter()
             .take_while(|step| step.at < site)
