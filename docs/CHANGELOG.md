@@ -188,7 +188,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Fixed
 
-- macOS: the check for Go Live in HD is found on Canary 2.0.102275 to 2.0.102307 again, in the client's files; Stable 2.0.102170 had it already. Not tried live.
+- macOS: the check for Go Live in HD is found on Canary 2.0.102275 to 2.0.102307 again, in the client's files, so FakeNitro's `enableStreamQualityBypass` switches the "HD" button there too; Stable 2.0.102170 had it already. Not tried live.
 
 ## [1.6.24] - 2026-12-30
 
