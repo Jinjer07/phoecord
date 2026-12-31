@@ -25,7 +25,10 @@
 //! macOS (arm64, #1657) keeps the recipient in the row's props instead, and a `bl` may find no free
 //! page in its reach. There [`prepare`] hooks the entries of the row's renderer, which notes the
 //! recipient on this thread, and of `Div::child`, where the name's call is told from all others by
-//! where it returns to. Who is in voice comes from the proxy (`hooks::voice_feed`).
+//! where it returns to. Who is in voice comes from the proxy (`hooks::voice_feed`). From macOS
+//! Canary 2.0.102295 on the row is built of nodes there too: [`prepare_nodes`] hooks the row's
+//! renderer the same way (its props now come first) and the entry of the `child_node` the row adds
+//! the name box with, which does what the x86-64 detour does for the call it is told by.
 //!
 //! Nothing is redrawn when someone joins or leaves voice: the badge follows at the DM list's next
 //! draw (hover, scroll, a new message). The first row drawn and the first marks are logged.
@@ -46,12 +49,14 @@ pub fn recipient(mem: &dyn Memory, frame: usize, some: usize, user: usize) -> Op
     (id >= MIN_SNOWFLAKE).then_some(id)
 }
 
+#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
+pub use install::NodeFns;
 #[cfg(target_os = "macos")]
-pub use install::{Entries, prepare};
+pub use install::{Entries, prepare, prepare_nodes};
 #[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 pub use install::{Marks, SKIP};
 #[cfg(all(native_hooks, target_arch = "x86_64"))]
-pub use install::{NodeFns, install, install_nodes};
+pub use install::{install, install_nodes};
 
 #[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 mod install {
@@ -79,7 +84,9 @@ mod install {
 
     struct State {
         child: ChildFn,
+        #[cfg(target_arch = "x86_64")]
         some: usize,
+        #[cfg(target_arch = "x86_64")]
         user: usize,
         builders: Builders,
         marks: Marks,
@@ -109,6 +116,9 @@ mod install {
         pub site: usize,
         pub some: usize,
         pub user: usize,
+        /// Which of the row's arguments past its return slot holds the props, from 0: 1 on the
+        /// `Div` rows, 0 on the rows of nodes.
+        pub props: usize,
     }
 
     /// The DM row's renderer: `(slot, view, props, window, cx) -> slot`.
@@ -119,6 +129,9 @@ mod install {
     struct Row {
         original: RowFn,
         returns: usize,
+        props: usize,
+        some: usize,
+        user: usize,
     }
 
     #[cfg(target_os = "macos")]
@@ -172,8 +185,6 @@ mod install {
         };
         let state = State {
             child,
-            some: at.some,
-            user: at.user,
             builders,
             marks,
             log,
@@ -182,6 +193,9 @@ mod install {
         let row = Row {
             original,
             returns: at.site + 4,
+            props: at.props,
+            some: at.some,
+            user: at.user,
         };
         // The set is installed after this, so no detour runs without its state.
         if STATE.set(state).is_err() || ROW.set(row).is_err() {
@@ -199,10 +213,11 @@ mod install {
         window: usize,
         cx: usize,
     ) -> *mut c_void {
-        let (Some(row), Some(state)) = (ROW.get(), STATE.get()) else {
+        let Some(row) = ROW.get() else {
             return out;
         };
-        let user = recipient(&crate::hooks::ProcessMemory, props, state.some, state.user);
+        let at = if row.props == 0 { view } else { props };
+        let user = recipient(&crate::hooks::ProcessMemory, at, row.some, row.user);
         RECIPIENT.set(user.unwrap_or(0));
         // SAFETY: forwards the renderer's own arguments.
         let out = unsafe { (row.original)(out, view, props, window, cx) };
@@ -229,6 +244,110 @@ mod install {
             draw(state, done, || (user != 0).then_some(user));
         }
         done
+    }
+
+    /// Hooks the DM row's renderer and the `child_node` its name box is added with in `set`, for a
+    /// row built of nodes (macOS Canary 2.0.102295 on); the caller installs it.
+    ///
+    /// # Safety
+    /// `at` must be what the structural locator found in this process (`table::views::DmEntries`,
+    /// `at.child` the row's `child_node`), and `fns` the client's node functions (the member
+    /// list's).
+    #[cfg(target_os = "macos")]
+    pub unsafe fn prepare_nodes(
+        set: &mut crate::hook::HookSet,
+        at: Entries,
+        fns: NodeFns,
+        marks: Marks,
+        log: LogFn,
+    ) -> Result<(), HookError> {
+        use crate::macos::{
+            call::{sret_entry, sret_thunk},
+            detour::place_code,
+        };
+        use phoecord_sigs::arm64::sret_callee;
+        /// The register the caller's return address comes in, past the slot, the parent and the
+        /// child.
+        const RETURN_ARG: u32 = 3;
+        let row = sret_entry(row_on_mac as *const () as usize)?;
+        let child = place_code(&sret_callee(
+            child_node_on_mac as *const () as usize,
+            Some(RETURN_ARG),
+        ))?;
+        // The leaf is returned through `x8`.
+        let svg_new = fns.svg.map(|[new, ..]| sret_thunk(new)).transpose()?;
+        // SAFETY: the caller's contract; both stubs hand the functions' own arguments on.
+        let (row, child) = unsafe {
+            let row = set.add(at.row as *const (), row as *const ())?.original();
+            let child = set
+                .add(at.child as *const (), child as *const ())?
+                .original();
+            (row, child)
+        };
+        let original = sret_thunk(row as usize)?;
+        // SAFETY: the relocated originals: the renderer takes its slot first through the thunk,
+        // `child_node` takes two registers and gives the parent back in `x0`; the node functions
+        // are the caller's contract.
+        let (original, state) = unsafe {
+            let state = NodeState {
+                child_node: std::mem::transmute::<*const (), ChildNodeFn>(child),
+                node_new: std::mem::transmute::<usize, NodeNewFn>(fns.node_new),
+                text_color: std::mem::transmute::<usize, TextColorFn>(fns.text_color),
+                push_text: std::mem::transmute::<usize, PushTextFn>(fns.push_text),
+                style_mut: fns
+                    .style
+                    .map(|at| std::mem::transmute::<usize, StyleMutFn>(at)),
+                svg: fns
+                    .svg
+                    .zip(svg_new)
+                    .filter(|&([_, _, color, size], _)| {
+                        size <= LEAF && color >= 4 && color + 8 <= size
+                    })
+                    .map(|([_, push, color, _], new)| Svg {
+                        new: std::mem::transmute::<usize, SvgNewFn>(new),
+                        push: std::mem::transmute::<usize, PushSvgFn>(push),
+                        color,
+                    }),
+                marks,
+                log,
+                breaker: Breaker::new(SKIP),
+            };
+            (std::mem::transmute::<usize, RowFn>(original), state)
+        };
+        let row = Row {
+            original,
+            returns: at.site + 4,
+            props: at.props,
+            some: at.some,
+            user: at.user,
+        };
+        // The set is installed after this, so no detour runs without its state.
+        if NODES.set(state).is_err() || ROW.set(row).is_err() {
+            return Err(HookError::Detour("the DM name hook is already in".into()));
+        }
+        Ok(())
+    }
+
+    /// Every call of the row's `child_node`: the one adding the DM name box, told by where it
+    /// returns to, gets the recipient's marks beside the box.
+    #[cfg(target_os = "macos")]
+    unsafe extern "C" fn child_node_on_mac(
+        _slot: usize,
+        parent: *mut c_void,
+        child: *mut c_void,
+        returns: usize,
+    ) -> *mut c_void {
+        let (Some(row), Some(state)) = (ROW.get(), NODES.get()) else {
+            // Not reachable: both are set before the set is installed. Nothing can be added.
+            std::process::abort();
+        };
+        if returns != row.returns {
+            // SAFETY: forwards `child_node`'s own arguments.
+            return unsafe { (state.child_node)(parent, child) };
+        }
+        let user = RECIPIENT.replace(0);
+        // SAFETY: the row's own call adding its name box, inside the row's render on its thread.
+        unsafe { add_box(state, parent, child, || (user != 0).then_some(user)) }
     }
 
     /// Points the DM row's name call at `site` (an absolute address) at the detour, through
@@ -310,21 +429,21 @@ mod install {
     }
 
     /// `child_node(parent, child) -> parent`.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_os = "macos"))]
     type ChildNodeFn = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_os = "macos"))]
     type NodeNewFn = unsafe extern "C" fn() -> *mut c_void;
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_os = "macos"))]
     type TextColorFn = unsafe extern "C" fn(*mut c_void, u32) -> *mut c_void;
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_os = "macos"))]
     type PushTextFn = unsafe extern "C" fn(*mut c_void, *const [u8; 24]) -> *mut c_void;
     /// `style_mut(&mut node) -> *mut StyleRefinement`.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_os = "macos"))]
     type StyleMutFn = unsafe extern "C" fn(*mut *mut c_void) -> *mut u8;
 
     /// The client's node functions the marks are made with, as absolute addresses (the member
     /// list's, `phoecord_sigs::table::views::MemberNodes`).
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_os = "macos"))]
     #[derive(Clone, Copy, Debug)]
     pub struct NodeFns {
         pub node_new: usize,
@@ -338,22 +457,22 @@ mod install {
     }
 
     /// `svg_new(out, path ptr, path len, size) -> out`.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_os = "macos"))]
     type SvgNewFn = unsafe extern "C" fn(*mut u8, *const u8, usize, f32) -> *mut u8;
     /// `push_svg(node, &leaf) -> node`, moving the leaf.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_os = "macos"))]
     type PushSvgFn = unsafe extern "C" fn(*mut c_void, *mut u8) -> *mut c_void;
 
     /// The largest node SVG leaf a build may have.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_os = "macos"))]
     const LEAF: usize = crate::hooks::member_nodes::LEAF;
 
     /// Room for the client to build a node SVG leaf in.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_os = "macos"))]
     #[repr(C, align(16))]
     struct Leaf([u8; LEAF]);
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_os = "macos"))]
     #[derive(Clone, Copy)]
     struct Svg {
         new: SvgNewFn,
@@ -361,7 +480,7 @@ mod install {
         color: usize,
     }
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_os = "macos"))]
     struct NodeState {
         child_node: ChildNodeFn,
         node_new: NodeNewFn,
@@ -369,14 +488,16 @@ mod install {
         push_text: PushTextFn,
         style_mut: Option<StyleMutFn>,
         svg: Option<Svg>,
+        #[cfg(target_arch = "x86_64")]
         some: usize,
+        #[cfg(target_arch = "x86_64")]
         user: usize,
         marks: Marks,
         log: LogFn,
         breaker: Breaker,
     }
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_os = "macos"))]
     static NODES: OnceLock<NodeState> = OnceLock::new();
 
     /// Points the DM row's call adding the name box's node to its parent at [`node_detour`].
@@ -455,6 +576,25 @@ mod install {
             // Not reachable: set before the call is pointed here. Nothing can be added.
             std::process::abort();
         };
+        let user = || recipient(&crate::hooks::ProcessMemory, frame, state.some, state.user);
+        // SAFETY: the client's own call adding the box, its arguments as they came.
+        unsafe { add_box(state, parent, child, user) }
+    }
+
+    /// Adds the name box `child` to `parent` with `child_node`, with the marks of the DM's
+    /// recipient (`user`, `None` for a group DM) beside it in a row of PhoeCord's own when there
+    /// are any.
+    ///
+    /// # Safety
+    /// On the UI thread inside the DM row's render, `parent` and `child` the live nodes the row's
+    /// own call adds.
+    #[cfg(any(target_arch = "x86_64", target_os = "macos"))]
+    unsafe fn add_box(
+        state: &NodeState,
+        parent: *mut c_void,
+        child: *mut c_void,
+        user: impl FnOnce() -> Option<u64>,
+    ) -> *mut c_void {
         let marks = state.breaker.guard(
             &state.log,
             || None,
@@ -462,7 +602,7 @@ mod install {
                 once_nodes(state, LOG_FIRST_ROW, || {
                     "dm name: first DM row of nodes built".to_owned()
                 });
-                let user = recipient(&crate::hooks::ProcessMemory, frame, state.some, state.user)?;
+                let user = user()?;
                 let marks = (state.marks)(user);
                 (!marks.is_empty()).then_some(marks)
             },
@@ -508,7 +648,7 @@ mod install {
     ///
     /// # Safety
     /// `row` must be a live node handle, on the UI thread while the client builds its nodes.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_os = "macos"))]
     unsafe fn node_marks(
         state: &NodeState,
         mut row: *mut c_void,
@@ -565,7 +705,7 @@ mod install {
         row
     }
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_os = "macos"))]
     fn once_nodes(state: &NodeState, bit: u32, line: impl FnOnce() -> String) {
         if LOGGED.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
             (state.log)(&line());
@@ -765,6 +905,7 @@ mod tests {
             site: client::site as *const () as usize,
             some: 0,
             user: 8,
+            props: 1,
         };
         let marks: Marks = Box::new({
             let asked = asked.clone();
