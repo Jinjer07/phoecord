@@ -54,8 +54,19 @@ use std::time::{Duration, Instant};
 /// the page was not on screen in between.
 pub const GONE: Duration = Duration::from_secs(2);
 
-/// The entity of the settings view whose render drew PhoeCord's page last; 0 before.
+/// The entity of the settings view rendered last; 0 before.
 static ENTITY: AtomicU64 = AtomicU64::new(0);
+/// The client's `App`, from the same render: it never moves.
+static APP: AtomicUsize = AtomicUsize::new(0);
+
+/// [`redraw`] with the app of the settings' last render, for a click that keeps the client's own
+/// from running. `false` when nothing can be asked for.
+pub fn redraw_drawn() -> bool {
+    let app = APP.load(Ordering::Acquire);
+    let entity = ENTITY.load(Ordering::Acquire);
+    // SAFETY: as `redraw`: a click on the UI thread, outside a draw.
+    entity != 0 && app != 0 && unsafe { frames::notify(app, entity) }
+}
 
 /// Asks the client to render the settings view again, from a click on one of PhoeCord's pages
 /// (`app` is the client's `&mut App`). Nothing happens before the page was drawn once, or without
@@ -430,6 +441,11 @@ fn after_render(state: &State, sret: usize, this: usize, window: usize, cx: usiz
     // SAFETY: forwarded from `prepare`'s contract. This is the client's UI thread, inside the
     // render that has just returned `sret`, so the frame's arena is open.
     let at = mem.word(cx).map(|app| input::Draw { app, window });
+    SELECTION.saw(client_page);
+    if let (Some(entity), Some(at)) = (frames::entity_of(&mem, cx), at) {
+        APP.store(at.app, Ordering::Release);
+        ENTITY.store(entity, Ordering::Release);
+    }
     if SELECTION.shown(this, client_page).is_some() {
         let page = &state.page;
         let mut watch = state.watch.lock().unwrap_or_else(PoisonError::into_inner);
@@ -443,9 +459,6 @@ fn after_render(state: &State, sret: usize, this: usize, window: usize, cx: usiz
             Instant::now(),
         ) {
             page.host.close_modal();
-        }
-        if let Some(entity) = frames::entity_of(&mem, cx) {
-            ENTITY.store(entity, Ordering::Release);
         }
     }
     let shown = unsafe { show(&state.page, &SELECTION, &mem, sret, this, client_page, at) };

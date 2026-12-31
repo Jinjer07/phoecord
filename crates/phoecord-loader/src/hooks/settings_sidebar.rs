@@ -46,6 +46,9 @@ pub const CARRIER: u8 = 16;
 pub const CARRIER_VAR: &str = "PHOECORD_SETTINGS_CARRIER";
 /// The highest client page value an override may name (Stable 2.0.101989 lists 30).
 const CARRIER_MAX: u8 = 30;
+/// The carrier on Stable 2.0.102170: Accessibility, which has sub-pages (developer and "Phoenix
+/// Dev" have none).
+const ACCESSIBILITY: u8 = 28;
 
 /// The client page PhoeCord's rows navigate to: [`CARRIER`] on the builds whose section render
 /// draws it, the page the locator picks from the render's page table elsewhere (Stable
@@ -425,6 +428,8 @@ pub struct Selection {
     page: AtomicU8,
     /// The settings view that first drew the page; 0 until one has.
     owner: AtomicUsize,
+    /// The client page the section last rendered, plus one; 0 before it has.
+    client: AtomicU8,
 }
 
 impl Selection {
@@ -432,6 +437,7 @@ impl Selection {
         Selection {
             page: AtomicU8::new(0),
             owner: AtomicUsize::new(0),
+            client: AtomicU8::new(0),
         }
     }
 
@@ -443,6 +449,20 @@ impl Selection {
 
     pub fn current(&self) -> Option<PhoeCordPage> {
         PhoeCordPage::of_number(self.page.load(Ordering::Acquire))
+    }
+
+    /// Told by the section's every render which page of its own the client is on.
+    pub fn saw(&self, client_page: u8) {
+        self.client
+            .store(client_page.saturating_add(1), Ordering::Release);
+    }
+
+    /// Whether a click on a row of PhoeCord's should leave the client's click out: the client is
+    /// on the carrier page already, and that page has sub-pages, so its own click would only
+    /// open or close them. Closing, the client draws its row on its own, highlighted, over the
+    /// open page of PhoeCord's.
+    pub fn stays(&self, carrier: u8) -> bool {
+        carrier == ACCESSIBILITY && self.client.load(Ordering::Acquire) == carrier + 1
     }
 
     /// What the settings view `view`, showing the client page `client_page`, draws. The selection
@@ -1079,7 +1099,7 @@ unsafe extern "C-unwind" fn forward<const PAGE: u8, const SLOT: usize>(
     fourth: usize,
 ) -> usize {
     // Before the client's click, which draws again. Nothing here may unwind into the client.
-    let _ = std::panic::catch_unwind(|| {
+    let stayed = std::panic::catch_unwind(|| {
         let page = PhoeCordPage::of_number(PAGE);
         SELECTION.select(page);
         let plugin = page.and_then(PhoeCordPage::plugin);
@@ -1088,7 +1108,11 @@ unsafe extern "C-unwind" fn forward<const PAGE: u8, const SLOT: usize>(
             // SAFETY: a click runs on the client's UI thread, outside a draw.
             unsafe { crate::hooks::modal::watch_page(window) };
         }
+        page.is_some() && SELECTION.stays(carrier()) && crate::hooks::settings_page::redraw_drawn()
     });
+    if stayed.unwrap_or(false) {
+        return 0;
+    }
     let client = CLIENT_CALLS[SLOT].load(Ordering::Acquire);
     // SAFETY: a wrapper is only installed after `wrappers` stored the client's own function for
     // this slot, which takes what the wrapper was given.

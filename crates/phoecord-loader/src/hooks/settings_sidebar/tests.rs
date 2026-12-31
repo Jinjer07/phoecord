@@ -247,6 +247,18 @@ fn the_selection_stays_while_the_client_is_on_the_carrier_page() {
 }
 
 #[test]
+fn the_clients_click_is_left_out_only_on_a_carrier_with_sub_pages_already_open() {
+    let selection = Selection::new();
+    assert!(!selection.stays(28), "nothing rendered yet");
+    selection.saw(1);
+    assert!(!selection.stays(28), "the click has to navigate");
+    selection.saw(28);
+    assert!(selection.stays(28));
+    selection.saw(CARRIER);
+    assert!(!selection.stays(CARRIER), "a carrier with no sub-pages");
+}
+
+#[test]
 fn with_nothing_selected_the_clients_highlight_stays() {
     let mut list = list();
     assert_eq!(extend(&mut list, None), Ok(()));
