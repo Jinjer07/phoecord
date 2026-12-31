@@ -1575,17 +1575,25 @@ pub(super) fn context_app_accessor(ix: &Index<'_>, row: &Func<'_>) -> Option<usi
         isa => Expr::Arg(isa.slot_arg(3)?),
     };
     let receiver = ix.isa.arg(0)?;
-    let app = context.field(0, 8);
     let steps = row.flat_steps();
-    let mut found = None;
-    trace(ix, &steps[..steps.len().min(64)], |step, regs| {
-        if let Op::Call(callee) = step.op
-            && regs.get(receiver) == app
-        {
-            found.get_or_insert(callee);
-        }
-    });
-    found
+    let first_call_on = |app: Expr| {
+        let mut found = None;
+        trace(ix, &steps[..steps.len().min(64)], |step, regs| {
+            if let Op::Call(callee) = step.op
+                && regs.get(receiver) == app
+            {
+                found.get_or_insert(callee);
+            }
+        });
+        found
+    };
+    first_call_on(context.field(0, 8)).or_else(|| {
+        // macOS Canary 2.0.102295's DM row renders as `(self, window, app)`: the app comes in
+        // its third argument, not through a context.
+        (ix.isa == Isa::Aarch64)
+            .then(|| first_call_on(Expr::Arg(ix.isa.slot_arg(2)?)))
+            .flatten()
+    })
 }
 
 /// Finds the spill of an incoming register at the call site, relative to
