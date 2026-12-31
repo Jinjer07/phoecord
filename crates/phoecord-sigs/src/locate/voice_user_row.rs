@@ -285,6 +285,8 @@ pub(crate) fn picked_reads(steps: &[Step], ret: Reg, picks: impl Fn(usize) -> bo
 /// Whether `callee` is `palette(&theme) -> &colours`: a short function calling nothing that loads
 /// the tag and the pointer next to it, and adds what the tags `1` and `2` stand for.
 pub(crate) fn picks_palette(ix: &Index<'_>, callee: usize) -> bool {
+    // macOS Canary 2.0.102307 has it too far for a `bl`, which goes through a lone `b` then.
+    let callee = super::rail::through_thunk(ix, callee);
     is_picker(&decode_head(
         ix.image,
         ix.isa,
@@ -476,6 +478,34 @@ mod tests {
         assert!(!is_picker(&steps[..3]), "one palette only");
         steps.insert(2, step(6, Op::Call(0x9000)));
         assert!(!is_picker(&steps), "it calls something");
+    }
+
+    #[test]
+    fn an_arm64_picker_is_known_behind_its_branch_island() {
+        use crate::index::test_image::{BASE, arm64_functions};
+
+        const RET: u32 = 0xD65F_03C0;
+        let picks = |by: u32| {
+            let mut words = vec![
+                0x1400_0002, // b picker
+                RET,
+                0xA940_2009, // ldp x9, x8, [x0]
+                0x9101_C10A, // add x10, x8, #0x70
+                by,
+                0xF100_053F, // cmp x9, #1
+                0x9A8B_0140, // csel x0, x10, x11, eq
+                RET,
+            ];
+            // As much code as is read of a picker.
+            words.resize(2 + PICKER_BYTES / 4, RET);
+            arm64_functions(&words, &[0, 1, 2], |ix| {
+                [BASE, BASE + 8].map(|at| picks_palette(ix, at))
+            })
+        };
+        // add x11, x8, #0x10
+        assert_eq!(picks(0x9100_410B), [true, true]);
+        // add x11, x8, #0x20: not where the third palette is.
+        assert_eq!(picks(0x9100_810B), [false, false]);
     }
 
     #[test]
