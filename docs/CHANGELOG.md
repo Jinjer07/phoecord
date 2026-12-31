@@ -32,6 +32,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - Escape with one of those lists open closes the list alone, not Discord's settings.
 - Discord's settings search: PhoeCord's pages in the results keep their own icons instead of all showing a bell. Seen on Windows Stable 2.0.102170.
 - macOS (Apple Silicon) Canary 2.0.102295 and 2.0.102299: PhoeCord finds the GPUI builders again (#1821, #1825), and with them the layouts, styles, pictures, host allocator and the rest that hung on them; also the next-frame closure, the message row's app, the member list's name builders (a third copy), the optimistic delete, the deleted row's instant motion, the root view's render, the server menu's submenu, the DM row's and the server list's view renders and, on 2.0.102299, the Friends page. Found in the client's files only, not tried live.
+- macOS (Apple Silicon) Canary 2.0.102295 and 2.0.102299: `phoecord sigs` finds the channel header's member list button and the toolbar's `Clickable` again (#1821, #1825). The server channel's toolbar takes each button onto its UI node there; no hook uses these two yet. Found in the client's files only.
 
 ## [1.6.25] - 2026-12-30
 
