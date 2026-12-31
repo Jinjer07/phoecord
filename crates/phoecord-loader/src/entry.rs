@@ -6277,6 +6277,8 @@ fn install_view_wraps(
             }
             // Before the overlay and the modals: the picture is the innermost layer.
             crate::worker::background_surface(&mut hooks, &scan, base, log);
+            #[cfg(target_arch = "x86_64")]
+            crate::worker::text_mode_surface(&mut hooks, log);
             crate::worker::overlay_surface(&mut hooks, &scan, base, log);
             crate::worker::modal_surface(&mut hooks, &scan, base, log);
             crate::worker::message_row_surface(&mut hooks, &scan, base, log);

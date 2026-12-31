@@ -45,6 +45,11 @@ pub fn shown(shown: bool) {
     SHOWN.store(shown, Ordering::Release);
 }
 
+/// Whether the layer's picture covers the windows now.
+pub fn is_shown() -> bool {
+    SHOWN.load(Ordering::Acquire)
+}
+
 /// The background a frame is drawn with when the client asks for `asked`.
 fn background(asked: u8, shown: bool) -> u8 {
     if shown && asked == OPAQUE {

@@ -32,6 +32,7 @@ pub mod movie;
 mod native;
 pub mod pace;
 pub mod settings;
+pub mod text_mode;
 pub mod wallpapers;
 
 #[cfg(all(windows, target_arch = "x86_64"))]

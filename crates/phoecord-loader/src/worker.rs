@@ -5950,6 +5950,39 @@ pub fn go_live_surface(scan: &crate::hooks::found::Scan<'_>, base: usize, log: &
     });
 }
 
+/// Text drawn grayscale while the backdrop's picture shows ([`crate::backdrop::text_mode`]):
+/// registered when the window's text rendering mode was found.
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub fn text_mode_surface(hooks: &mut crate::hooks::view_wrap::ViewHooks, log: &Logger) {
+    use crate::backdrop::text_mode;
+    let field = crate::structural::current()
+        .ok_or_else(|| "no structural locators".to_owned())
+        .and_then(|s| s.targets.element_rules.as_ref().map_err(Clone::clone))
+        .and_then(|rules| rules.paints.as_ref().map_err(Clone::clone))
+        .and_then(|paints| {
+            paints
+                .text_mode
+                .ok_or_else(|| "paint_glyph reads no single text mode".to_owned())
+        });
+    match field {
+        Ok(field) => {
+            text_mode::set_field(field);
+            let hook_log: crate::hooks::guard::LogFn =
+                std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
+            hooks.add(
+                crate::found::View::App,
+                text_mode::TextModeHook::new(crate::hooks::ProcessMemory, hook_log),
+            );
+            log.log(&format!(
+                "backdrop: text mode at window +{field:#x}; text is drawn grayscale while the picture shows"
+            ));
+        }
+        Err(e) => log.log(&format!(
+            "backdrop: text mode not found ({e}); text over transparent panels may fade while the picture shows"
+        )),
+    }
+}
+
 /// The theme's background picture (3.1.4): registered when the element, style and image builders
 /// are all found. What it draws is set by [`apply_background`].
 pub fn background_surface(
