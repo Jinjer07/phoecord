@@ -113,7 +113,7 @@ static APP: AtomicUsize = AtomicUsize::new(0);
 static OFF: AtomicBool = AtomicBool::new(false);
 
 /// The first time of each step, said once: [`said`].
-static SAID: [AtomicBool; 15] = [const { AtomicBool::new(false) }; 15];
+static SAID: [AtomicBool; 16] = [const { AtomicBool::new(false) }; 16];
 const SAID_USER: usize = 0;
 const SAID_NO_USER: usize = 1;
 const SAID_CARD: usize = 2;
@@ -129,6 +129,7 @@ const SAID_NO_SPLIT: usize = 11;
 const SAID_TABS_ALONE: usize = 12;
 const SAID_ROOT: usize = 13;
 const SAID_CARD_KIDS: usize = 14;
+const SAID_PLACE: usize = 15;
 /// How many cleared containers the log names.
 const SAID_CLEARS: usize = 12;
 /// How many names one log line gives.
@@ -649,15 +650,84 @@ unsafe fn lay_out(
             unsafe { kinds_of(div) }
         )
     });
-    if fills == 0 && FILL.try_with(|f| f.borrow().is_some()).unwrap_or(false) {
-        // The card's fill is in a container inside it: the picture goes there.
-        return Asked::Nothing;
-    }
+    let at = match mode() {
+        Mode::Inner(_)
+            if fills == 0 && FILL.try_with(|f| f.borrow().is_some()).unwrap_or(false) =>
+        {
+            // The picture goes into the container inside the card.
+            return Asked::Nothing;
+        }
+        Mode::Inner(_) => fills,
+        // SAFETY: the caller's live `Div`, its children not laid out yet.
+        Mode::Card(at) => unsafe { card_place(div, fills, at) },
+    };
+    said(SAID_PLACE, || {
+        format!(
+            "profile backgrounds: the full profile's picture goes in the card at child {at} ({:?}; {MODE_VAR} picks another)",
+            mode()
+        )
+    });
     // SAFETY: forwarded.
     match unsafe { picture(shared, div) } {
-        Some(element) => Asked::At(element, fills),
+        Some(element) => Asked::At(element, at),
         None => Asked::Nothing,
     }
+}
+
+/// The variable that picks where the picture goes, for a live run without a new build:
+/// `card` (the default: in the card, after its first child when that is an element of the
+/// client's and not a `Div`, the box it paints the card's panel with), `card:N` (in the card at
+/// child `N`), `inner` or `inner:N` (in the container under the card that holds the avatar, first
+/// or at child `N`).
+const MODE_VAR: &str = "PHOECORD_FULL_PROFILE_PICTURE";
+
+/// Where the picture goes ([`MODE_VAR`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Card(Option<usize>),
+    Inner(Option<usize>),
+}
+
+/// [`MODE_VAR`] read.
+pub fn parse_mode(value: Option<&str>) -> Mode {
+    let Some(value) = value.map(str::trim) else {
+        return Mode::Card(None);
+    };
+    let (kind, at) = value
+        .split_once(':')
+        .map_or((value, None), |(k, n)| (k, n.trim().parse().ok()));
+    match kind {
+        "inner" => Mode::Inner(at),
+        _ => Mode::Card(at),
+    }
+}
+
+fn mode() -> Mode {
+    static MODE: OnceLock<Mode> = OnceLock::new();
+    *MODE.get_or_init(|| parse_mode(std::env::var(MODE_VAR).ok().as_deref()))
+}
+
+/// The child of the card at `div` the picture goes in at: after its fills, else `at`, else after
+/// a first child that is not a `Div` (the box the client paints the card's panel with, live
+/// 2026-12-31: a picture under it is hidden, one inside the content's container covers the
+/// content), else first.
+///
+/// # Safety
+/// `div` is a live `Div` whose children are not laid out yet.
+unsafe fn card_place(div: usize, fills: usize, at: Option<usize>) -> usize {
+    // SAFETY: the caller's live `Div`.
+    let kids = unsafe { crate::hooks::element_rules::layout::children(div as *mut u8) };
+    let len = kids.as_ref().map_or(0, |k| k.len());
+    if fills > 0 {
+        return fills;
+    }
+    if let Some(at) = at {
+        return at.min(len);
+    }
+    let painter_first = kids.is_some_and(|k| {
+        k.len() >= 2 && !crate::hooks::element_rules::layout::is_div_element(&k[0])
+    });
+    usize::from(painter_first)
 }
 
 /// How many levels below the card a container with the client's fill is looked for.
@@ -695,7 +765,13 @@ unsafe fn fill_inside(
     match learned {
         Some(true) => {
             // SAFETY: the caller's live `Div`.
-            let fills = unsafe { fills_of(div) };
+            let mut fills = unsafe { fills_of(div) };
+            if let Mode::Inner(Some(at)) = mode() {
+                // SAFETY: as above.
+                let len = unsafe { crate::hooks::element_rules::layout::children(div as *mut u8) }
+                    .map_or(0, |kids| kids.len());
+                fills = fills.max(at.min(len));
+            }
             if !may_draw {
                 return Some(Asked::Nothing);
             }
@@ -717,7 +793,7 @@ unsafe fn fill_inside(
                         .map_or(0, |parent| chain[parent].id_len.min(stack.len())),
                 )
                 .any(|n| n == AVATAR || n == b"profile-avatar");
-            if avatar && depth > card_depth {
+            if avatar && depth > card_depth && matches!(mode(), Mode::Inner(_)) {
                 let inner = &chain[..=card_depth + 1];
                 let path = keys(inner, stack);
                 let _ = FILL.try_with(|f| *f.borrow_mut() = Some(path));
@@ -1267,6 +1343,15 @@ mod tests {
         // No deeper than the view's first container: the view's own fallback is used instead.
         watch.common = Some(deeper[..7].to_vec());
         assert!(common_card(&watch).is_none());
+    }
+
+    #[test]
+    fn the_place_variable_reads_card_and_inner_with_an_index() {
+        assert_eq!(parse_mode(None), Mode::Card(None));
+        assert_eq!(parse_mode(Some("card:2")), Mode::Card(Some(2)));
+        assert_eq!(parse_mode(Some("inner")), Mode::Inner(None));
+        assert_eq!(parse_mode(Some(" inner:0 ")), Mode::Inner(Some(0)));
+        assert_eq!(parse_mode(Some("what")), Mode::Card(None));
     }
 
     #[test]
