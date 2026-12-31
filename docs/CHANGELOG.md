@@ -4,6 +4,11 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Fixed
+
+- Discord's settings, closed on one of PhoeCord's pages and opened again, showed Account while the sidebar still highlighted PhoeCord's page. The highlight now goes by the page that is shown.
+- Moving between PhoeCord's pages no longer opens or closes Accessibility's sub-pages in the sidebar, which could leave Accessibility highlighted while a PhoeCord page was open.
+
 ## [1.6.26] - 2026-12-31
 
 ### Added
