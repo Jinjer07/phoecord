@@ -3549,10 +3549,10 @@ mod tests {
         let mut seen = 0;
         // SAFETY: the builders are the stand-ins and `out` is four writable words.
         let done = unsafe {
+            // The `div` handed on is the fresh one being drawn onto.
             stand_in::BUILDERS.around(&mem, at, |div| {
                 seen = div;
-                // SAFETY: as above; the `div` is the fresh one being drawn onto.
-                unsafe { stand_in::BUILDERS.push_into(div, Child::EmptyDiv) }.unwrap();
+                stand_in::BUILDERS.push_into(div, Child::EmptyDiv).unwrap();
             })
         };
         assert_eq!(done, Ok(()));

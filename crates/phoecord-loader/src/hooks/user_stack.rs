@@ -665,9 +665,9 @@ mod install {
             // SAFETY: `out` holds the element the client has just made of the stack, which its
             // caller has not read yet, on this thread; the builders are the client's own.
             let _ = unsafe {
+                // The `Div` handed on is fresh and holds the stack alone.
                 builders.around(&crate::hooks::ProcessMemory, out, |stack| {
-                    // SAFETY: the `Div` is fresh and holds the stack alone.
-                    top = unsafe { draw_on(stack) };
+                    top = draw_on(stack);
                 })
             };
         }));
