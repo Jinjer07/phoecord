@@ -542,4 +542,46 @@ mod tests {
         let wrapper = [0x48, 0x8D, 0x4D, 0xD8, 0xE8, 0, 0, 0, 0];
         assert!(!is_child(WIN64, &steps(&wrapper)));
     }
+
+    /// macOS Canary 2.0.102295: the node comes back in `x0`, and the next call makes an element of
+    /// it at a local, through two branch islands.
+    #[test]
+    fn arm64_makes_the_element_of_the_node_the_render_gives() {
+        let read = |slot: u32, between: u32| {
+            let code = [
+                0x9400_0006, // bl render
+                slot,
+                between,
+                0x9400_0005, // bl an island
+                0xD65F_03C0, // ret
+                0xD503_201F, // nop
+                0xD65F_03C0, // render: ret
+                0xD503_201F, // nop
+                0x1400_0002, // b the next island
+                0xD503_201F, // nop
+                0x1400_0002, // b into_any
+                0xD503_201F, // nop
+                0xB400_0020, // into_any: cbz x0, +4
+                0xD65F_03C0, // ret
+            ];
+            let starts = [0, 6, 8, 10, 12];
+            crate::index::test_image::arm64_functions(&code, &starts, |ix| {
+                node_parts_arm64(ix, &ix.func(BASE + 4 * 6).unwrap())
+                    .map(|panel| (panel.render, panel.wrap.is_none(), panel.node))
+            })
+        };
+        const NOP: u32 = 0xD503_201F;
+        let found = Ok((
+            BASE + 4 * 6,
+            true,
+            Some(NodeCall {
+                call: BASE + 4 * 3,
+                into_any: BASE + 4 * 12,
+            }),
+        ));
+        assert_eq!(read(0xD100_83A8, NOP), found); // sub x8, x29, #0x20
+        assert_eq!(read(0x9101_03E8, NOP), found); // add x8, sp, #0x40
+        assert!(read(0xAA13_03E8, NOP).is_err()); // mov x8, x19: no local
+        assert!(read(0x9101_03E8, 0xAA13_03E0).is_err()); // mov x0, x19: not the node
+    }
 }

@@ -942,4 +942,131 @@ mod tests {
         client::child(4, 5);
         assert!(asked.lock().unwrap().is_empty());
     }
+
+    /// Runs the test `name` of this module again in a process of its own, as what it hooks is
+    /// kept in statics other tests set too. Whether this is that process.
+    #[cfg(target_os = "macos")]
+    fn alone(name: &str) -> bool {
+        const ALONE: &str = "PHOECORD_TEST_ALONE";
+        if std::env::var_os(ALONE).is_some() {
+            return true;
+        }
+        let module = module_path!().split_once("::").unwrap().1;
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("{module}::{name}")])
+            .env(ALONE, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("1 passed"), "{said}");
+        false
+    }
+
+    /// [`client`] where the row is built of nodes: `child_node` takes two registers and gives the
+    /// parent back, and the props come first.
+    #[cfg(target_os = "macos")]
+    mod node_client {
+        use std::sync::Mutex;
+
+        pub static ADDED: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
+
+        #[inline(never)]
+        pub extern "C" fn child_node(parent: usize, child: usize) -> usize {
+            ADDED.lock().unwrap().push((parent, child));
+            parent
+        }
+
+        // The row: two children, the second one the name's box.
+        std::arch::global_asm!(
+            ".section __TEXT,__text,regular,pure_instructions",
+            ".p2align 2",
+            ".globl _phoecord_test_dm_node_row",
+            ".globl _phoecord_test_dm_node_site",
+            "_phoecord_test_dm_node_row:",
+            "stp x29, x30, [sp, #-32]!",
+            "mov x29, sp",
+            "stp x19, x20, [sp, #16]",
+            "mov x19, x8",
+            "mov x20, x2",
+            "mov x0, #1",
+            "bl {child}",
+            "mov x1, x20",
+            "_phoecord_test_dm_node_site:",
+            "bl {child}",
+            "stp x0, x20, [x19]",
+            "stp x0, x20, [x19, #16]",
+            "ldp x19, x20, [sp, #16]",
+            "ldp x29, x30, [sp], #32",
+            "ret",
+            child = sym child_node,
+        );
+
+        unsafe extern "C" {
+            #[link_name = "phoecord_test_dm_node_row"]
+            pub fn row(props: usize, window: usize, cx: usize) -> super::client::Div;
+            #[link_name = "phoecord_test_dm_node_site"]
+            pub fn site();
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_macos_row_of_nodes_marks_its_recipient_at_the_names_call_alone() {
+        use client::Div;
+        use node_client::ADDED;
+        use std::sync::{Arc, Mutex};
+        type Row = unsafe extern "C" fn(usize, usize, usize) -> Div;
+        if !alone("a_macos_row_of_nodes_marks_its_recipient_at_the_names_call_alone") {
+            return;
+        }
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let entries = Entries {
+            row: node_client::row as *const () as usize,
+            child: node_client::child_node as *const () as usize,
+            site: node_client::site as *const () as usize,
+            some: 0,
+            user: 8,
+            props: 0,
+        };
+        let marks: Marks = Box::new({
+            let asked = asked.clone();
+            move |user| {
+                asked
+                    .lock()
+                    .unwrap()
+                    .push((user, ADDED.lock().unwrap().len()));
+                Vec::new()
+            }
+        });
+        let fns = NodeFns {
+            node_new: 0x1000,
+            text_color: 0x1000,
+            push_text: 0x1000,
+            style: None,
+            svg: None,
+        };
+        let mut set = crate::hook::HookSet::new();
+        // SAFETY: the stand-ins have the client's shapes, and with no marks no node is made.
+        set.install_new(|set| unsafe {
+            prepare_nodes(set, entries, fns, marks, Arc::new(|_: &str| {}))
+        })
+        .unwrap();
+        // Called through a pointer the optimizer does not follow, as the client's code would.
+        let row = std::hint::black_box(node_client::row as Row);
+        let draw = |props: [u64; 2]| {
+            ADDED.lock().unwrap().clear();
+            // SAFETY: the stand-in reads none of its arguments' memory.
+            let out = unsafe { row(props.as_ptr() as usize, 20, 30) };
+            assert_eq!(out, Div([1, 30, 1, 30]));
+            assert_eq!(*ADDED.lock().unwrap(), [(1, 20), (1, 30)]);
+            std::mem::take(&mut *asked.lock().unwrap())
+        };
+        // Asked once, before the second child goes in.
+        assert_eq!(draw([1, ID]), [(ID, 1)]);
+        // A group DM, also right after somebody's row.
+        assert_eq!(draw([0, ID]), []);
+        // The same call outside a row.
+        node_client::child_node(4, 5);
+        assert!(asked.lock().unwrap().is_empty());
+    }
 }

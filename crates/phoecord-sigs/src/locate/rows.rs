@@ -1986,6 +1986,35 @@ mod tests {
 }
 
 #[cfg(test)]
+mod props_tests {
+    use super::{Isa, dm_props};
+    use crate::index::test_image::{BASE, arm64};
+
+    /// The recipient's pair is read from the argument asked for: the second on a `Div` row, the
+    /// first on macOS Canary 2.0.102295's row of nodes.
+    #[test]
+    fn arm64_reads_the_recipient_from_the_props_argument() {
+        let read = |keep: u32, arg| {
+            let words = [
+                keep,
+                0xA943_A728, // ldp x8, x9, [x25, #0x38]
+                0x3600_0048, // tbz w8, #0, +8
+                0xA901_2BE9, // stp x9, x10, [sp, #0x10]
+                0xD65F_03C0, // ret
+            ];
+            arm64(&words, |ix| {
+                dm_props(Isa::Aarch64, &ix.func(BASE).unwrap().flat_steps(), arg)
+            })
+        };
+        let (first, second) = (0xAA00_03F9, 0xAA01_03F9); // mov x25, x0; mov x25, x1
+        assert_eq!(read(first, 0), Some((0x38, 0x40)));
+        assert_eq!(read(first, 1), None);
+        assert_eq!(read(second, 1), Some((0x38, 0x40)));
+        assert_eq!(read(second, 0), None);
+    }
+}
+
+#[cfg(test)]
 mod copy_tests {
     use super::{alike, same_code};
     use crate::index::test_image::{BASE, arm64_functions};
