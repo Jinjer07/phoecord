@@ -39,6 +39,8 @@ pub mod ctrl_enter;
 #[cfg(desktop_locators)]
 pub mod dismiss_stack;
 #[cfg(desktop_locators)]
+pub mod dm_channel;
+#[cfg(desktop_locators)]
 pub mod edit_last;
 #[cfg(desktop_locators)]
 pub mod effects;

@@ -26,7 +26,7 @@ const WINDOW: usize = 20;
 /// ([`Index::is_block_copy`]), or on Linux x86-64 an import, `call
 /// [rip + slot]` through a GOT slot only the dynamic linker fills. Which
 /// import it is stays unknown, so a caller has to match the arguments too.
-fn copies_block(ix: &Index<'_>, step: &Step) -> bool {
+pub(crate) fn copies_block(ix: &Index<'_>, step: &Step) -> bool {
     match step.op {
         Op::Call(callee) => ix.is_block_copy(callee) || import_stub(ix, callee),
         // A slot that points at the client's own code gives an `Op::Call`.

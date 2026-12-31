@@ -381,6 +381,7 @@ pub const LAYOUT_NAMES: &[&str] = &[
     "format bar",
     "attach button",
     "dm name",
+    "dm row channel",
     "voice row flags",
     "voice menu flag",
     "voice menu channel",
@@ -543,6 +544,10 @@ pub struct Layouts {
     /// name (`hooks::dm_name`, UserVoiceShow's badge) on 2.0.x Windows; the call as an RVA.
     #[serde(default = "not_decoded")]
     pub dm_name: Found<views::DmName>,
+    /// Where a `DmRowView` keeps its DM channel's id (`locate::dm_channel`): UserVoiceShow's icon
+    /// on the DM row (`hooks::voice_dm`) reads it there. x86-64.
+    #[serde(default = "not_decoded")]
+    pub dm_channel: Found<locate::dm_channel::DmChannel>,
     /// Where a voice row's member record keeps the mute and deafen flags its icons are drawn by
     /// (`hooks::voice_user_row`, FakeDeafen's mark on your own row) on 2.0.x.
     #[serde(default = "not_decoded")]
@@ -626,6 +631,12 @@ fn message_row(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<MessageRow
     })
 }
 
+/// `DmRowView`'s plain render, where the build has one.
+fn dm_row_render(ix: &Index<'_>) -> Option<usize> {
+    let gpui = locate::gpui::gpui(ix).ok()?;
+    locate::views::view_render(ix, locate::views::DM_ROW_VIEW.as_bytes(), gpui.div_into_any).ok()
+}
+
 fn not_decoded<T>() -> Found<T> {
     Err("not decoded by this locator code".to_owned())
 }
@@ -676,6 +687,7 @@ impl Layouts {
             stream_policy: Err(why.to_owned()),
             linux_stream_sound: Err(why.to_owned()),
             dm_name: Err(why.to_owned()),
+            dm_channel: Err(why.to_owned()),
             voice_row: Err(why.to_owned()),
             voice_menu: Err(why.to_owned()),
             voice_menu_channel: Err(why.to_owned()),
@@ -805,6 +817,7 @@ impl Layouts {
             stream_policy: locate::stream_policy::stream_policy(ix).map(|p| p.map(rva)),
             linux_stream_sound: locate::stream_policy::linux_stream_sound(ix).map(|p| p.map(rva)),
             dm_name: views::dm_name(ix, rva),
+            dm_channel: locate::dm_channel::dm_channel(ix, dm_row_render(ix)),
             voice_menu: voice::voice_menu(ix),
             voice_menu_channel: voice::voice_menu_channel(ix),
             voice_list_row: voice::list_row(ix, &voice_row).map(rva),
@@ -1086,6 +1099,13 @@ impl Layouts {
                     .map_err(Clone::clone),
             ),
             (
+                "dm row channel",
+                self.dm_channel
+                    .as_ref()
+                    .map(|c| format!("view +{:#x} (item +{:#x})", c.view, c.item))
+                    .map_err(Clone::clone),
+            ),
+            (
                 "voice row flags",
                 self.voice_row
                     .as_ref()
@@ -1103,6 +1123,15 @@ impl Layouts {
                     .map_err(Clone::clone),
             ),
         ]
+        .into_iter()
+        // arm64 has no DM row channel to read, and says nothing of it.
+        .filter(|(name, found)| {
+            !(*name == "dm row channel"
+                && found
+                    .as_ref()
+                    .is_err_and(|e| e == locate::dm_channel::NOT_X86))
+        })
+        .collect()
     }
 }
 

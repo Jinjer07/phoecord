@@ -629,6 +629,10 @@ fn view_render_of(
 }
 
 /// What a view's miss says where the build has no type of that name, in no crate.
+/// The DM list's row view.
+pub const DM_ROW_VIEW: &str =
+    "discord_desktop_private_channels::ui::sidebar::dm_row_view::DmRowView";
+
 pub const GONE: &str = "is not in this build";
 
 /// Whether the build names the view `type_name` nowhere: neither the name, nor a later one
