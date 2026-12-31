@@ -488,7 +488,9 @@ mod install {
             }
             let row = (state.child_node)(row, child);
             if row.is_null() {
-                return row;
+                // The box went into a row the client could not make: the parent stays as it is
+                // rather than become no node at all.
+                return parent;
             }
             let row = node_marks(state, row, &marks);
             once_nodes(state, LOG_FIRST_MARK, || {
