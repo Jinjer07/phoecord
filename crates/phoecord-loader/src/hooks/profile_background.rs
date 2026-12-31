@@ -392,6 +392,7 @@ pub const RULES: &str = "\
 { background-tint: #ffffff00; }
 #phoecord-profile-card #profile-body > div:nth-child(2) > div:nth-child(1) div:nth-child(1) \
 { background: #00000000; }
+#phoecord-full-profile-paint::box { background-tint: #ffffff00; }
 ";
 
 /// [`RULES`], read.
@@ -808,7 +809,9 @@ mod tests {
     fn the_scoped_rules_read_without_a_problem() {
         let read = rules();
         assert!(read.problems.is_empty(), "{:?}", read.problems);
-        assert_eq!(read.dark.rules.len(), 8, "one rule for each selector");
+        // One for each selector, and the `::box` one that keeps the paint hook on for the full
+        // profile's panel.
+        assert_eq!(read.dark.rules.len(), 9, "one rule for each selector");
     }
 
     /// Byte-addressed memory of a test.

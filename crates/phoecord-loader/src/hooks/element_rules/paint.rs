@@ -74,6 +74,10 @@ unsafe fn painted<const KIND: usize>(mut call: Call) -> usize {
             // SAFETY: `paint_quad`'s own arguments, decoded by `paints`.
             clip = unsafe { turn_marker(&mut call.x) };
         }
+        if KIND == QUAD {
+            // SAFETY: `paint_quad`'s own arguments, decoded by `paints`.
+            unsafe { full_profile_panel(&mut call.x) };
+        }
         // SAFETY: `Window`'s paint function's own arguments, decoded by `paints`.
         unsafe { repaint(KIND, &mut call.x) };
     });
@@ -224,6 +228,43 @@ unsafe fn in_place(places: *mut usize, change: impl FnOnce(&mut [usize; 8])) {
             // SAFETY: an argument of the hooked function, whose place belongs to the callee.
             unsafe { places.add(at).write(now) };
         }
+    }
+}
+
+/// Hands each quad to [`crate::hooks::full_profile_card::quad`], and paints the full profile
+/// card's own panel without its fill when it says so: the client paints that panel together
+/// with the card's content, so no place among the card's children puts the picture over the
+/// one and under the other.
+///
+/// # Safety
+/// `x` are the arguments of `paint_quad`.
+unsafe fn full_profile_panel(x: &mut [usize; 8]) {
+    let Some(found) = FOUND.get() else {
+        return;
+    };
+    let Ok(paints) = &found.rules.paints else {
+        return;
+    };
+    let subject = paints.subject[QUAD];
+    if subject >= x.len() || x[subject] == 0 {
+        return;
+    }
+    // SAFETY: `paint_quad`'s `&PaintQuad`, of the shape `paints` read.
+    let host = unsafe { Quad::read(x[subject] as *const u8, &paints.shape) };
+    let shape = host.shape;
+    let background = &host.bytes[shape.background..shape.background + layout::BACKGROUND];
+    let verdict = crate::hooks::full_profile_card::quad(
+        background,
+        host.get(shape.solid()),
+        host.get(shape.bounds),
+    );
+    if verdict == crate::hooks::full_profile_card::QuadVerdict::Clear {
+        let mut quad = host;
+        quad.bytes[shape.background..shape.background + layout::BACKGROUND].fill(0);
+        x[subject] = QUAD_COPY.with(|cell| {
+            cell.set(quad.bytes);
+            cell.as_ptr() as usize
+        });
     }
 }
 

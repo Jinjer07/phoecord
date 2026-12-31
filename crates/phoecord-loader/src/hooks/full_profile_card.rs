@@ -113,7 +113,7 @@ static APP: AtomicUsize = AtomicUsize::new(0);
 static OFF: AtomicBool = AtomicBool::new(false);
 
 /// The first time of each step, said once: [`said`].
-static SAID: [AtomicBool; 16] = [const { AtomicBool::new(false) }; 16];
+static SAID: [AtomicBool; 17] = [const { AtomicBool::new(false) }; 17];
 const SAID_USER: usize = 0;
 const SAID_NO_USER: usize = 1;
 const SAID_CARD: usize = 2;
@@ -130,6 +130,7 @@ const SAID_TABS_ALONE: usize = 12;
 const SAID_ROOT: usize = 13;
 const SAID_CARD_KIDS: usize = 14;
 const SAID_PLACE: usize = 15;
+const SAID_PANEL_ARMED: usize = 16;
 /// How many cleared containers the log names.
 const SAID_CLEARS: usize = 12;
 /// How many names one log line gives.
@@ -724,10 +725,130 @@ unsafe fn card_place(div: usize, fills: usize, at: Option<usize>) -> usize {
     if let Some(at) = at {
         return at.min(len);
     }
-    let painter_first = kids.is_some_and(|k| {
-        k.len() >= 2 && !crate::hooks::element_rules::layout::is_div_element(&k[0])
-    });
-    usize::from(painter_first)
+    // First: the client's element paints the card's panel and its content together (live
+    // 2026-12-31, no child place works), so the picture goes under both and the panel's own
+    // quad is made clear as it is painted ([`quad`]).
+    let _ = kids;
+    0
+}
+
+/// The alphas of the full profile picture's veil: the panel's veil's, a hair off, so its quad
+/// tells the paint hook where the card's picture is ([`quad`]).
+pub const MARK_TOP: f32 = 0.2003;
+pub const MARK_BOTTOM: f32 = 0.4503;
+
+/// The veil of the full profile's picture: the panel's, marked ([`MARK_TOP`]).
+fn marked_veil() -> style::Gradient {
+    style::Gradient {
+        angle: 180.0,
+        from: style::Hsla::rgb(0, MARK_TOP),
+        to: style::Hsla::rgb(0, MARK_BOTTOM),
+    }
+}
+
+/// The card's picture being painted: where its veil was painted, how many quads may still come
+/// before the card's panel, how many panels were made clear.
+#[derive(Clone, Copy)]
+struct Armed {
+    bounds: [f32; 4],
+    left: u32,
+    cleared: u8,
+}
+
+/// How many quads after the picture's veil the card's panel is looked for in.
+const PANEL_WITHIN: u32 = 200;
+/// How many panel quads one picture makes clear.
+const PANELS: u8 = 2;
+/// How many cleared panels the log names.
+const SAID_PANELS: usize = 6;
+static PANELS_SAID: AtomicUsize = AtomicUsize::new(0);
+
+thread_local! {
+    static ARMED: Cell<Option<Armed>> = const { Cell::new(None) };
+}
+
+/// What the paint hook does with a quad.
+#[derive(Debug, PartialEq, Eq)]
+pub enum QuadVerdict {
+    Pass,
+    /// Paint it with no fill: the full profile card's own panel, which the client paints over
+    /// the picture together with the card's content.
+    Clear,
+}
+
+/// Run by the paint hook for each quad, before it is painted: `background` its `Background`'s
+/// bytes (a tag word first, 0 for a solid colour), `solid` its solid colour, `bounds` its origin
+/// and size. The picture's veil arms it; the next big filled quads inside the veil's bounds
+/// (the card's panel, as wide as the card's column and nearly as tall as the card) are made
+/// clear, up to [`PANELS`] within [`PANEL_WITHIN`] quads.
+pub fn quad(background: &[u8], solid: [f32; 4], bounds: [f32; 4]) -> QuadVerdict {
+    let gradient = background.get(..4).is_some_and(|tag| tag != [0; 4]);
+    if gradient && marked(background) {
+        let first = ARMED.try_with(|a| a.get().is_none()).unwrap_or(false);
+        let _ = ARMED.try_with(|a| {
+            a.set(Some(Armed {
+                bounds,
+                left: PANEL_WITHIN,
+                cleared: 0,
+            }))
+        });
+        if first {
+            said(SAID_PANEL_ARMED, || {
+                format!(
+                    "profile backgrounds: the full profile's picture painted at {bounds:?}; its card's panel is looked for after it"
+                )
+            });
+        }
+        return QuadVerdict::Pass;
+    }
+    let Ok(Some(mut armed)) = ARMED.try_with(Cell::get) else {
+        return QuadVerdict::Pass;
+    };
+    armed.left = armed.left.saturating_sub(1);
+    let filled = gradient || solid[3] > 0.0;
+    let verdict = if filled && is_panel(armed.bounds, bounds) {
+        armed.cleared += 1;
+        if PANELS_SAID.fetch_add(1, Ordering::AcqRel) < SAID_PANELS
+            && let Some(shared) = SHARED.get()
+        {
+            (shared.log)(&format!(
+                "profile backgrounds: the full profile's card panel made clear: bounds {bounds:?} (picture {:?}), colour {solid:?}{}",
+                armed.bounds,
+                if gradient { ", a gradient" } else { "" }
+            ));
+        }
+        QuadVerdict::Clear
+    } else {
+        QuadVerdict::Pass
+    };
+    let next = (armed.left > 0 && armed.cleared < PANELS).then_some(armed);
+    let _ = ARMED.try_with(|a| a.set(next));
+    verdict
+}
+
+/// Whether `background`'s floats hold the marked veil's alphas.
+fn marked(background: &[u8]) -> bool {
+    let floats: Vec<f32> = background
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|w| f32::from_ne_bytes(*w))
+        .collect();
+    floats.contains(&MARK_TOP) && floats.contains(&MARK_BOTTOM)
+}
+
+/// Whether a quad at `bounds` is the card's panel under the picture at `picture` (origin and
+/// size each): inside it, at least 30 % of its width and 70 % of its height.
+pub fn is_panel(picture: [f32; 4], bounds: [f32; 4]) -> bool {
+    let [px, py, pw, ph] = picture;
+    let [x, y, w, h] = bounds;
+    let slack = 2.0;
+    x >= px - slack
+        && y >= py - slack
+        && x + w <= px + pw + slack
+        && y + h <= py + ph + slack
+        && w >= 0.3 * pw
+        && h >= 0.7 * ph
 }
 
 /// How many levels below the card a container with the client's fill is looked for.
@@ -1059,7 +1180,7 @@ unsafe fn picture(shared: &Shared, div: usize) -> Option<[usize; ANY_ELEMENT_WOR
     match unsafe {
         shared
             .builders
-            .backdrop_child(image.element, super::profile_background::veil(), corners)
+            .backdrop_child(image.element, marked_veil(), corners)
     } {
         Ok(Some(element)) => {
             said(SAID_DRAWN, || {
@@ -1343,6 +1464,50 @@ mod tests {
         // No deeper than the view's first container: the view's own fallback is used instead.
         watch.common = Some(deeper[..7].to_vec());
         assert!(common_card(&watch).is_none());
+    }
+
+    #[test]
+    fn the_panel_is_a_big_quad_inside_the_picture() {
+        let picture = [100.0, 100.0, 500.0, 400.0];
+        // The left card: about 44 % wide, the full height.
+        assert!(is_panel(picture, [101.0, 101.0, 222.0, 398.0]));
+        // A game card on the right, a button, and something outside.
+        assert!(!is_panel(picture, [360.0, 140.0, 240.0, 100.0]));
+        assert!(!is_panel(picture, [120.0, 300.0, 60.0, 30.0]));
+        assert!(!is_panel(picture, [0.0, 0.0, 300.0, 400.0]));
+    }
+
+    #[test]
+    fn the_marked_veil_arms_and_the_panel_after_it_is_cleared_once_or_twice() {
+        let mut veil = vec![0u8; 0x48];
+        veil[0] = 1;
+        veil[0x10..0x14].copy_from_slice(&MARK_TOP.to_ne_bytes());
+        veil[0x30..0x34].copy_from_slice(&MARK_BOTTOM.to_ne_bytes());
+        let solid = vec![0u8; 0x48];
+        let picture = [0.0, 0.0, 500.0, 400.0];
+        let dark = [0.6, 0.1, 0.1, 1.0];
+        assert_eq!(
+            quad(&solid, dark, [0.0, 0.0, 200.0, 400.0]),
+            QuadVerdict::Pass
+        );
+        assert_eq!(quad(&veil, [0.0; 4], picture), QuadVerdict::Pass);
+        assert_eq!(
+            quad(&solid, dark, [10.0, 10.0, 50.0, 20.0]),
+            QuadVerdict::Pass
+        );
+        assert_eq!(
+            quad(&solid, dark, [0.0, 0.0, 220.0, 400.0]),
+            QuadVerdict::Clear
+        );
+        assert_eq!(
+            quad(&solid, dark, [0.0, 0.0, 220.0, 390.0]),
+            QuadVerdict::Clear
+        );
+        // Two made clear: the rest is left.
+        assert_eq!(
+            quad(&solid, dark, [0.0, 0.0, 220.0, 390.0]),
+            QuadVerdict::Pass
+        );
     }
 
     #[test]
