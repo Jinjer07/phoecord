@@ -4796,6 +4796,10 @@ pub fn voice_row_surface(
             }),
         );
     }
+    if !dm_row_channel(log) {
+        return log
+            .log("voice icon: speaker in the DM list off (the row's channel id is not located)");
+    }
     log.log("voice icon: speaker in the DM list on");
     // SAFETY: the builders are the client's own, and `add` puts the hook on `DmRowView`'s render
     // only.
@@ -4810,6 +4814,24 @@ pub fn voice_row_surface(
             }),
         );
     }
+}
+
+/// Tells the DM row's hooks where this build's `DmRowView` keeps its channel id
+/// (`phoecord_sigs::locate::dm_channel`), logged once. A build read by the structural locators
+/// that did not locate it says so; one without them keeps 0.1.0.2208's offset. `false` where the
+/// id cannot be read: UserVoiceShow's icon stays off, PinDMs looks for its pinned ids in the row.
+fn dm_row_channel(log: &Logger) -> bool {
+    static SAID: std::sync::Once = std::sync::Once::new();
+    let Some(layouts) = crate::structural::layouts() else {
+        return true;
+    };
+    let found = layouts.dm_channel.as_ref().map(|c| c.view);
+    crate::hooks::lists::set_dm_channel(found.as_ref().ok().copied());
+    SAID.call_once(|| match &found {
+        Ok(at) => log.log(&format!("DM rows: the channel id is at +{at:#x}")),
+        Err(why) => log.log(&format!("DM rows: the channel id is not located ({why})")),
+    });
+    found.is_ok()
 }
 
 /// How long a server's counts asked of the proxy are kept before they are asked again, and how
@@ -5030,6 +5052,7 @@ pub fn dm_pin_surface(
     } else {
         log.log("pin_dms: pin on DM rows on");
     }
+    dm_row_channel(log);
     // SAFETY: the builders are the client's own, and `add` puts the hook on `DmRowView`'s render
     // only.
     unsafe {
@@ -8392,6 +8415,45 @@ pub fn dm_name_surface(scan: &crate::hooks::found::Scan<'_>, base: usize, log: &
     });
     let hook_log: crate::hooks::guard::LogFn =
         std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
+    if let Some(child_node) = found.node {
+        // A row of UI nodes: the marks are nodes too, made with the member list's functions.
+        let nodes = crate::structural::layouts().map(|l| l.member_nodes.as_ref());
+        let fns = match nodes {
+            Some(Ok(nodes)) => dm_name::NodeFns {
+                node_new: base + nodes.node_new,
+                text_color: base + nodes.text_color,
+                push_text: base + nodes.push_text,
+                style: nodes.style.map(|at| base + at),
+                svg: nodes
+                    .svg
+                    .map(|svg| [base + svg.new, base + svg.push, svg.color, svg.size]),
+            },
+            Some(Err(e)) => return log.log(&format!("dm name: off (no node functions: {e})")),
+            None => return log.log("dm name: off (no node functions)"),
+        };
+        // SAFETY: the site, the island and the frame offsets are `phoecord-sigs`' DM row locator's
+        // on this image, for its own convention, the site's callee its `child_node`, and the node
+        // functions the client's own (the member list's).
+        let done = unsafe {
+            dm_name::install_nodes(
+                base + found.site,
+                &found.island,
+                found.some,
+                found.user,
+                fns,
+                marks,
+                hook_log,
+            )
+        };
+        return match done {
+            Ok(()) => log.log(&format!(
+                "dm name: voice badge on, as nodes (site +{:#x} to +{child_node:#x}, recipient at \
+                 frame +{:#x}/+{:#x})",
+                found.site, found.some, found.user
+            )),
+            Err(e) => log.log(&format!("dm name: off ({e})")),
+        };
+    }
     // SAFETY: the site, the island and the frame offsets are `phoecord-sigs`' DM row locator's on
     // this image, for its own convention, and the builders are the client's own.
     let done = unsafe {

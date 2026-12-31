@@ -15,6 +15,13 @@
 //! gets nothing), and pushes the marks onto the returned `Div` as one row after the name
 //! ([`crate::hooks::name_marks`]).
 //!
+//! From Canary 2.0.102293 on the row is built of the client's UI nodes: the name box is a node
+//! that `child_node(parent, box) -> parent` adds to its parent. That call is pointed at
+//! [`install_nodes`]' detour the same way, through the same island; it puts the box and the marks
+//! side by side in a row node of PhoeCord's own, which takes the box's place in the parent, so the
+//! marks stay on the name's line whatever way the parent lays out. A DM with nothing to show keeps
+//! the client's own call.
+//!
 //! macOS (arm64, #1657) keeps the recipient in the row's props instead, and a `bl` may find no free
 //! page in its reach. There [`prepare`] hooks the entries of the row's renderer, which notes the
 //! recipient on this thread, and of `Div::child`, where the name's call is told from all others by
@@ -39,12 +46,12 @@ pub fn recipient(mem: &dyn Memory, frame: usize, some: usize, user: usize) -> Op
     (id >= MIN_SNOWFLAKE).then_some(id)
 }
 
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
-pub use install::install;
 #[cfg(target_os = "macos")]
 pub use install::{Entries, prepare};
 #[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 pub use install::{Marks, SKIP};
+#[cfg(all(native_hooks, target_arch = "x86_64"))]
+pub use install::{NodeFns, install, install_nodes};
 
 #[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 mod install {
@@ -302,6 +309,267 @@ mod install {
         (site + 5).checked_add_signed(rel as isize)
     }
 
+    /// `child_node(parent, child) -> parent`.
+    #[cfg(target_arch = "x86_64")]
+    type ChildNodeFn = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
+    #[cfg(target_arch = "x86_64")]
+    type NodeNewFn = unsafe extern "C" fn() -> *mut c_void;
+    #[cfg(target_arch = "x86_64")]
+    type TextColorFn = unsafe extern "C" fn(*mut c_void, u32) -> *mut c_void;
+    #[cfg(target_arch = "x86_64")]
+    type PushTextFn = unsafe extern "C" fn(*mut c_void, *const [u8; 24]) -> *mut c_void;
+    /// `style_mut(&mut node) -> *mut StyleRefinement`.
+    #[cfg(target_arch = "x86_64")]
+    type StyleMutFn = unsafe extern "C" fn(*mut *mut c_void) -> *mut u8;
+
+    /// The client's node functions the marks are made with, as absolute addresses (the member
+    /// list's, `phoecord_sigs::table::views::MemberNodes`).
+    #[cfg(target_arch = "x86_64")]
+    #[derive(Clone, Copy, Debug)]
+    pub struct NodeFns {
+        pub node_new: usize,
+        pub text_color: usize,
+        pub push_text: usize,
+        /// `style_mut`; without it the marks are added to the parent itself, after the box.
+        pub style: Option<usize>,
+        /// The node SVG leaf (the message header's): `new` and `push` as absolute addresses, the
+        /// leaf's colour tag and size as offsets. Without it a mark is its glyph.
+        pub svg: Option<[usize; 4]>,
+    }
+
+    /// `svg_new(out, path ptr, path len, size) -> out`.
+    #[cfg(target_arch = "x86_64")]
+    type SvgNewFn = unsafe extern "C" fn(*mut u8, *const u8, usize, f32) -> *mut u8;
+    /// `push_svg(node, &leaf) -> node`, moving the leaf.
+    #[cfg(target_arch = "x86_64")]
+    type PushSvgFn = unsafe extern "C" fn(*mut c_void, *mut u8) -> *mut c_void;
+
+    /// The largest node SVG leaf a build may have.
+    #[cfg(target_arch = "x86_64")]
+    const LEAF: usize = crate::hooks::member_nodes::LEAF;
+
+    /// Room for the client to build a node SVG leaf in.
+    #[cfg(target_arch = "x86_64")]
+    #[repr(C, align(16))]
+    struct Leaf([u8; LEAF]);
+
+    #[cfg(target_arch = "x86_64")]
+    #[derive(Clone, Copy)]
+    struct Svg {
+        new: SvgNewFn,
+        push: PushSvgFn,
+        color: usize,
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    struct NodeState {
+        child_node: ChildNodeFn,
+        node_new: NodeNewFn,
+        text_color: TextColorFn,
+        push_text: PushTextFn,
+        style_mut: Option<StyleMutFn>,
+        svg: Option<Svg>,
+        some: usize,
+        user: usize,
+        marks: Marks,
+        log: LogFn,
+        breaker: Breaker,
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    static NODES: OnceLock<NodeState> = OnceLock::new();
+
+    /// Points the DM row's call adding the name box's node to its parent at [`node_detour`].
+    ///
+    /// # Safety
+    /// `site` must be the DM row's call of `child_node(parent, box) -> parent` (a two-argument
+    /// call), `island` the code handing the row's frame over in the fourth argument's register,
+    /// `some` and `user` the frame offsets of the recipient's `Option<UserId>`, and `fns` the
+    /// client's node functions with the signatures above.
+    #[cfg(target_arch = "x86_64")]
+    pub unsafe fn install_nodes(
+        site: usize,
+        island: &[u8],
+        some: usize,
+        user: usize,
+        fns: NodeFns,
+        marks: Marks,
+        log: LogFn,
+    ) -> Result<(), HookError> {
+        let target = call_target(site).ok_or_else(|| {
+            HookError::Detour(format!("{site:#x} is not the call adding the DM name box"))
+        })?;
+        // SAFETY: the caller's contract for each address and signature.
+        let state = unsafe {
+            NodeState {
+                child_node: std::mem::transmute::<usize, ChildNodeFn>(target),
+                node_new: std::mem::transmute::<usize, NodeNewFn>(fns.node_new),
+                text_color: std::mem::transmute::<usize, TextColorFn>(fns.text_color),
+                push_text: std::mem::transmute::<usize, PushTextFn>(fns.push_text),
+                style_mut: fns
+                    .style
+                    .map(|at| std::mem::transmute::<usize, StyleMutFn>(at)),
+                // A leaf that fits the room kept for it and holds its colour.
+                svg: fns
+                    .svg
+                    .filter(|&[_, _, color, size]| size <= LEAF && color >= 4 && color + 8 <= size)
+                    .map(|[new, push, color, _]| Svg {
+                        new: std::mem::transmute::<usize, SvgNewFn>(new),
+                        push: std::mem::transmute::<usize, PushSvgFn>(push),
+                        color,
+                    }),
+                some,
+                user,
+                marks,
+                log,
+                breaker: Breaker::new(SKIP),
+            }
+        };
+        if NODES.set(state).is_err() {
+            return Err(HookError::Detour("the DM name hook is already in".into()));
+        }
+        // SAFETY: the call of a two-argument `child_node` (caller's contract); the island only
+        // sets the fourth argument's register, which the call does not pass, and the detour calls
+        // the target with the two arguments it came with.
+        let old =
+            unsafe { redirect_call_through(site, island, node_detour as *const () as usize) }?;
+        if old != target {
+            return Err(HookError::Detour(format!(
+                "{site:#x} called {old:#x}, not {target:#x}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Adds the name box `child` to `parent` as the client does, with the recipient's marks beside
+    /// it in a row of PhoeCord's own when there are any. `frame` is what the island put in the
+    /// fourth register: the row's frame; the third register is not the call's.
+    #[cfg(target_arch = "x86_64")]
+    unsafe extern "C" fn node_detour(
+        parent: *mut c_void,
+        child: *mut c_void,
+        _unused: usize,
+        frame: usize,
+    ) -> *mut c_void {
+        let Some(state) = NODES.get() else {
+            // Not reachable: set before the call is pointed here. Nothing can be added.
+            std::process::abort();
+        };
+        let marks = state.breaker.guard(
+            &state.log,
+            || None,
+            || {
+                once_nodes(state, LOG_FIRST_ROW, || {
+                    "dm name: first DM row of nodes built".to_owned()
+                });
+                let user = recipient(&crate::hooks::ProcessMemory, frame, state.some, state.user)?;
+                let marks = (state.marks)(user);
+                (!marks.is_empty()).then_some(marks)
+            },
+        );
+        let Some(marks) = marks else {
+            // SAFETY: forwards `child_node`'s own arguments.
+            return unsafe { (state.child_node)(parent, child) };
+        };
+        // SAFETY: on the UI thread inside the DM row's render, where the client builds its nodes;
+        // each node handle is live and moved into the next call.
+        unsafe {
+            let Some(style_mut) = state.style_mut else {
+                let parent = (state.child_node)(parent, child);
+                return node_marks(state, parent, &marks);
+            };
+            let mut row = (state.node_new)();
+            if row.is_null() {
+                return (state.child_node)(parent, child);
+            }
+            let style = style_mut(&mut row);
+            if !style.is_null() {
+                crate::hooks::style::write(style, &super::node_row());
+            }
+            let row = (state.child_node)(row, child);
+            if row.is_null() {
+                return row;
+            }
+            let row = node_marks(state, row, &marks);
+            once_nodes(state, LOG_FIRST_MARK, || {
+                format!(
+                    "dm name: first marks drawn as nodes ({} mark(s))",
+                    marks.len()
+                )
+            });
+            (state.child_node)(parent, row)
+        }
+    }
+
+    /// Appends `marks` to `row`: the client's bundled icon as a node SVG leaf where the leaf is
+    /// located, else the glyph as a text node, in the mark's colour; returns the row's handle.
+    ///
+    /// # Safety
+    /// `row` must be a live node handle, on the UI thread while the client builds its nodes.
+    #[cfg(target_arch = "x86_64")]
+    unsafe fn node_marks(
+        state: &NodeState,
+        mut row: *mut c_void,
+        marks: &[NameMark],
+    ) -> *mut c_void {
+        for mark in marks.iter().take(crate::hooks::name_marks::MOST) {
+            let rgba = mark.color << 8 | 0xff;
+            if let (Some(svg), Some(path)) = (state.svg, mark.icon) {
+                let mut leaf = Leaf([0; LEAF]);
+                let out = leaf.0.as_mut_ptr();
+                // SAFETY: the caller's contract; the leaf is at least the client's size and holds
+                // the colour at `color` (checked in `install_nodes`), and `push` moves it out, so
+                // it is not dropped here.
+                let next = unsafe {
+                    (svg.new)(
+                        out,
+                        path.as_ptr(),
+                        path.len(),
+                        crate::hooks::name_marks::ICON_SIZE,
+                    );
+                    out.add(svg.color).cast::<u32>().write_unaligned(1);
+                    out.add(svg.color + 4).cast::<u32>().write_unaligned(rgba);
+                    (svg.push)(row, out)
+                };
+                if next.is_null() {
+                    break;
+                }
+                row = next;
+                continue;
+            }
+            let text = crate::hooks::header_nodes::inline_text(mark.glyph);
+            // SAFETY: the caller's contract; each call takes a live handle and returns one, and
+            // `push_text` moves 24 bytes of an inline text that owns nothing.
+            unsafe {
+                let mut node = (state.node_new)();
+                if node.is_null() {
+                    break;
+                }
+                node = (state.text_color)(node, rgba);
+                if node.is_null() {
+                    break;
+                }
+                node = (state.push_text)(node, &raw const text);
+                if node.is_null() {
+                    break;
+                }
+                let next = (state.child_node)(row, node);
+                if next.is_null() {
+                    break;
+                }
+                row = next;
+            }
+        }
+        row
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    fn once_nodes(state: &NodeState, bit: u32, line: impl FnOnce() -> String) {
+        if LOGGED.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
+            (state.log)(&line());
+        }
+    }
+
     /// Runs the client's `Div::child`, then pushes the recipient's marks onto the `Div` it
     /// returned. `frame` is what the island put in the fourth register: the row's frame.
     #[cfg(target_arch = "x86_64")]
@@ -356,9 +624,30 @@ mod install {
     }
 }
 
+/// The row the name box and its marks share on a DM row of nodes: side by side, centred, a few
+/// pixels apart, narrowing with the box as the client's box does.
+pub fn node_row() -> crate::hooks::style::Style {
+    use crate::hooks::style::{Align, Direction, Length, Style};
+    Style {
+        flex: Some(Direction::Row),
+        align: Some(Align::Center),
+        gap: Some(crate::hooks::name_marks::GAP),
+        shrink: Some(1.0),
+        min_width: Some(Length::Px(0.0)),
+        ..Style::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_node_row_keeps_the_marks_on_the_names_line() {
+        let row = node_row();
+        assert_eq!(row.flex, Some(crate::hooks::style::Direction::Row));
+        assert_eq!(row.min_width, Some(crate::hooks::style::Length::Px(0.0)));
+    }
 
     /// Words at `0x1000`, nothing readable past them.
     struct Frame(Vec<u64>);
