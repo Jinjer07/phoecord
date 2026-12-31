@@ -13,7 +13,7 @@
 
 use crate::{
     Found,
-    index::{Func, Index},
+    index::{Func, Index, Isa},
     locate::views::wrapped_render,
 };
 
@@ -27,10 +27,11 @@ const RENDER_MIN: usize = 0x400;
 /// caller turns what it returns into an element.
 pub fn app_render(ix: &Index<'_>, into_any: usize) -> Found<usize> {
     let mut found = Vec::new();
-    for render in ix.literal(b"main-app-retry").iter() {
-        if render.size() < RENDER_MIN {
+    for loader in ix.literal(b"main-app-retry").iter() {
+        let Some(render) = up_to_render(ix, loader) else {
             continue;
-        }
+        };
+        let render = &render;
         let callers = render.callers();
         let mut callers = callers.iter();
         let (Some(wrapper), None) = (callers.next(), callers.next()) else {
@@ -44,6 +45,29 @@ pub fn app_render(ix: &Index<'_>, into_any: usize) -> Found<usize> {
         found,
         "DiscordApp render (main-app-retry in a view's wrapper)",
     )
+}
+
+/// The render around the function `loader` that loads the id: `loader` itself, or on arm64 the
+/// first function at least [`RENDER_MIN`] long up its chain of single callers. macOS Canary
+/// 2.0.102295 builds the "Try Again" button in a helper of its own, three calls below the render.
+fn up_to_render<'ix>(ix: &'ix Index<'_>, loader: &Func<'ix>) -> Option<Func<'ix>> {
+    const DEPTH: usize = 3;
+    let mut func = *loader;
+    for _ in 0..=DEPTH {
+        if func.size() >= RENDER_MIN {
+            return Some(func);
+        }
+        if ix.isa != Isa::Aarch64 {
+            return None;
+        }
+        let callers = func.callers();
+        let mut callers = callers.iter();
+        let (Some(caller), None) = (callers.next(), callers.next()) else {
+            return None;
+        };
+        func = *caller;
+    }
+    None
 }
 
 /// Whether `wrapper` calls `render` as a view's wrapper does.
