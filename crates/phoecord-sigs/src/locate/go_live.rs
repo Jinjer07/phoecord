@@ -147,9 +147,12 @@ pub fn go_live(ix: &Index<'_>) -> Found<GoLive> {
     })
 }
 
-/// Where the Go Live window's state keeps the settings of the stream, which [`Cameras::select`]
-/// changes and the start copies.
+/// Where the Go Live window's state kept the settings of the stream up to Canary 2.0.102307
+/// (0x18 from 2.0.102310 on): what [`Cameras::settings`] is when a result from before it was
+/// read is loaded.
 pub const SETTINGS: usize = 0x28;
+/// The farthest the settings were looked for in the window's state.
+const SETTINGS_MAX: isize = 0x100;
 /// The first word of those settings when there are none: the window is not open.
 pub const NO_SETTINGS: usize = usize::MAX - 1;
 /// In what [`Cameras::media`] writes: the `Vec` of microphones, the first of three alike.
@@ -163,11 +166,19 @@ pub const DEVICE: usize = 0x30;
 /// Where a device keeps its name.
 pub const DEVICE_NAME: usize = 0x18;
 
+fn settings_before_102310() -> usize {
+    SETTINGS
+}
+
 /// What a camera or a capture card as the source needs besides [`GoLive`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Cameras {
     /// `state(cx) -> Option<&State>`: the open Go Live window's state.
     pub state: usize,
+    /// Where that state keeps the settings of the stream, which `select` changes and the start
+    /// copies: an offset, not an address.
+    #[serde(default = "settings_before_102310")]
+    pub settings: usize,
     /// `media(out, &Arc<VoiceState>)`: the audio and video settings with the three lists of
     /// devices, what the client's device menus are drawn from.
     pub media: usize,
@@ -185,6 +196,7 @@ impl Cameras {
     pub fn map(self, rva: impl Fn(usize) -> usize) -> Cameras {
         Cameras {
             state: rva(self.state),
+            settings: self.settings,
             media: rva(self.media),
             drop_media: rva(self.drop_media),
             select: rva(self.select),
@@ -196,7 +208,7 @@ impl Cameras {
 /// click on a source, the caller of `go.start_as` that asks for the devices.
 pub fn cameras(ix: &Index<'_>, go: &GoLive) -> Found<Cameras> {
     let start = ix.func(go.start_as)?;
-    let state = state_getter(&start.steps())
+    let (state, settings) = state_getter(&start.steps())
         .ok_or("go live: the start reads the window's settings in a way not known")?;
 
     let click = start
@@ -208,7 +220,7 @@ pub fn cameras(ix: &Index<'_>, go: &GoLive) -> Found<Cameras> {
     let mut selects = click
         .calls_at()
         .into_iter()
-        .filter(|&(site, _)| passes_settings(&steps, site))
+        .filter(|&(site, _)| passes_settings(&steps, site, settings))
         .map(|(_, callee)| callee)
         .filter(|&callee| {
             ix.func(callee).is_ok_and(|f| {
@@ -243,15 +255,17 @@ pub fn cameras(ix: &Index<'_>, go: &GoLive) -> Found<Cameras> {
     };
     Ok(Cameras {
         state,
+        settings,
         media,
         drop_media,
         select,
     })
 }
 
-/// The first function the start calls, when what it answers is the window's state: the second
-/// call copies the settings at [`SETTINGS`], and [`NO_SETTINGS`] in their first word ends it.
-fn state_getter(steps: &[Step]) -> Option<usize> {
+/// The first function the start calls, when what it answers is the window's state, and where
+/// that state keeps the settings: the second call copies them from one field of what the first
+/// answered (`add rax, field`), and [`NO_SETTINGS`] in their first word ends it.
+fn state_getter(steps: &[Step]) -> Option<(usize, usize)> {
     let calls = steps
         .iter()
         .enumerate()
@@ -264,13 +278,21 @@ fn state_getter(steps: &[Step]) -> Option<usize> {
     let [(first, getter), (second, _), (third, _)] = calls[..] else {
         return None;
     };
-    let field = steps[first..second]
-        .iter()
-        .any(|s| matches!(s.op, Op::Offset { offset, .. } if offset == SETTINGS.cast_signed()));
+    let mut fields = steps[first..second].iter().filter_map(|s| match s.op {
+        Op::Offset { reg, base, offset }
+            if reg == base && (8..=SETTINGS_MAX).contains(&offset) && offset % 8 == 0 =>
+        {
+            Some(offset.cast_unsigned())
+        }
+        _ => None,
+    });
+    let (Some(field), None) = (fields.next(), fields.next()) else {
+        return None;
+    };
     let none = steps[second..third]
         .iter()
         .any(|s| matches!(s.op, Op::CmpMem { size: 8, value, .. } if value == NO_SETTINGS as u64));
-    (field && none).then_some(getter)
+    none.then_some((getter, field))
 }
 
 /// What is called next after the two getters of the voice state.
@@ -281,8 +303,8 @@ fn after_voice(calls: &[usize], go: &GoLive) -> Option<usize> {
         .map(|w| w[2])
 }
 
-/// Whether the call at `site` gets [`SETTINGS`] of something as its first argument.
-fn passes_settings(steps: &[Step], site: usize) -> bool {
+/// Whether the call at `site` gets the field `settings` of something as its first argument.
+fn passes_settings(steps: &[Step], site: usize, settings: usize) -> bool {
     let arg = Isa::X86_64 { win64: true }.arg(0);
     let Some(at) = steps.iter().position(|s| s.at == site) else {
         return false;
@@ -293,7 +315,7 @@ fn passes_settings(steps: &[Step], site: usize) -> bool {
         .take_while(|s| !matches!(s.op, Op::Call(_)))
         .find(|s| arg.is_some_and(|reg| s.writes & (1 << reg) != 0))
         .is_some_and(
-            |s| matches!(s.op, Op::Offset { offset, .. } if offset == SETTINGS.cast_signed()),
+            |s| matches!(s.op, Op::Offset { offset, .. } if offset == settings.cast_signed()),
         )
 }
 
@@ -590,8 +612,9 @@ mod tests {
             call(&mut code, 0x300);
             state_getter(&padded(code))
         };
-        assert_eq!(start(0x28, 0xfe), Some(BASE + 0x100));
-        assert_eq!(start(0x30, 0xfe), None, "the settings moved");
+        assert_eq!(start(0x28, 0xfe), Some((BASE + 0x100, 0x28)));
+        assert_eq!(start(0x18, 0xfe), Some((BASE + 0x100, 0x18)), "2.0.102310");
+        assert_eq!(start(0x2c, 0xfe), None, "no word's place");
         assert_eq!(start(0x28, 0xff), None, "none is said another way");
     }
 
@@ -605,7 +628,7 @@ mod tests {
             }
             let site = BASE + code.len();
             call(&mut code, 0x100);
-            passes_settings(&padded(code), site)
+            passes_settings(&padded(code), site, 0x28)
         };
         assert!(passes(0x28, false));
         assert!(!passes(0x30, false));

@@ -381,7 +381,7 @@ mod win {
     use phoecord_plugins::instant_screenshare::{Joins, PLUGIN_ID, shared_joins};
     use phoecord_sigs::locate::go_live::{
         CAMERAS, CHANNEL, CONNECTED, CONNECTION_TEXT, Cameras, DEVICE, DEVICE_NAME, GoLive,
-        MICROPHONES, NO_SETTINGS, SETTINGS,
+        MICROPHONES, NO_SETTINGS,
     };
     use phoecord_sigs::locate::self_mute::{DEAF, MUTE, RESULT, SelfMute};
     use phoecord_transport::config::Config;
@@ -631,8 +631,8 @@ mod win {
             // are read where the start itself reads them.
             let settings = unsafe {
                 std::mem::transmute::<usize, Get>(parts.state)(self.app)
-                    .checked_add(SETTINGS)
-                    .filter(|&at| at != SETTINGS && *(at as *const usize) != NO_SETTINGS)
+                    .checked_add(parts.settings)
+                    .filter(|&at| at != parts.settings && *(at as *const usize) != NO_SETTINGS)
             };
             let Some(settings) = settings else {
                 self.free(source);
