@@ -911,6 +911,17 @@ fn handoff_in(
                 dispatch_vt = None;
                 submenu_vt = None;
             }
+            // macOS Canary 2.0.102295's helper hands the records on with a tail call.
+            Op::Jump(records)
+                if ix.isa == crate::index::Isa::Aarch64 && ix.image.is_function(records) =>
+            {
+                if let (Some(_), Some(submenu_vtable)) = (dispatch_vt, submenu_vt) {
+                    return Some(record_pass_size(ix, records, builder).map(|_| Handoff {
+                        records,
+                        submenu_vtable,
+                    }));
+                }
+            }
             _ => {}
         }
     }
