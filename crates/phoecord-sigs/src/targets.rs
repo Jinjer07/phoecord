@@ -1931,7 +1931,10 @@ impl Targets {
                 ..w
             }),
             panel_height: crate::locate::user_panel::user_panels(ix)
-                .and_then(|p| crate::locate::panel_height::panel_height(ix, p.render))
+                .and_then(|p| match p.node {
+                    Some(_) => crate::locate::panel_height::panel_height_of_node(ix, p.render),
+                    None => crate::locate::panel_height::panel_height(ix, p.render),
+                })
                 .map(|p| PanelHeight {
                     scale: rva(p.scale),
                     scale_key: rva(p.scale_key),

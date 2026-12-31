@@ -62,7 +62,9 @@ use crate::{
 /// Where the panel's render keeps the height above.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PanelHeight {
-    /// The render's argument, not counting the return slot, that points at the state's `Rc`.
+    /// The render's argument, not counting the return slot, that points at the state's `Rc`,
+    /// from 1. Where the render gives a UI node back ([`panel_height_of_node`]) it has no return
+    /// slot, and its first argument is 1.
     pub state_arg: usize,
     /// In the state's `RcBox`: the `f32` added to the card's own height, in unzoomed pixels.
     pub extra: usize,
@@ -90,6 +92,20 @@ const SCALE_SIZE: usize = 0x40;
 
 /// [`PanelHeight`] in the panel render at `render` (`user_panel::UserPanel::render`).
 pub fn panel_height(ix: &Index<'_>, render: usize) -> Found<PanelHeight> {
+    read_render(ix, render, false)
+}
+
+/// [`panel_height`] in a render that gives a UI node back and takes no return slot (Canary
+/// 2.0.102293 on, x86-64): its first argument holds the shared height's `Rc`, and the state may
+/// come in an argument register, which Windows spills to the frame.
+pub fn panel_height_of_node(ix: &Index<'_>, render: usize) -> Found<PanelHeight> {
+    if ix.isa == Isa::Aarch64 {
+        return Err("a render of nodes is read on x86-64 only".to_owned());
+    }
+    read_render(ix, render, true)
+}
+
+fn read_render(ix: &Index<'_>, render: usize, node: bool) -> Found<PanelHeight> {
     let win64 = match ix.isa {
         Isa::X86_64 { win64 } => win64,
         Isa::Aarch64 => return arm64::panel_height(ix, render),
@@ -100,7 +116,7 @@ pub fn panel_height(ix: &Index<'_>, render: usize) -> Found<PanelHeight> {
     // The Linux builds call through slots, whose targets the index knows.
     let calls = func.calls_at();
     let through = |site: usize| calls.iter().find(|c| c.0 == site).map(|c| c.1);
-    let found = refill(&code, win64, through)?;
+    let found = refill(&code, win64, node, through)?;
     // The scale's getter: short, and it returns the `f32` it read.
     let getter = decode(ix, found.scale, found.scale + SCALE_SIZE);
     let ret = getter
@@ -285,6 +301,37 @@ fn given(code: &[Instruction], slot: i64) -> Option<usize> {
     untouched.then_some(arg)
 }
 
+/// Which argument of a render of nodes, from 1 (no return slot), holds the state: a stack argument
+/// (`argument` from the stack pointer at entry), or on Windows a register the prologue spills to
+/// `[rbp + kept]` before any call, or on System V what [`given`] says.
+fn node_arg(
+    code: &[Instruction],
+    win64: bool,
+    local_base: Register,
+    kept: i64,
+    argument: i64,
+) -> Option<usize> {
+    const WIN64_ARGS: [Register; 4] = [Register::RCX, Register::RDX, Register::R8, Register::R9];
+    if !win64 {
+        return given(code, kept).map(|arg| arg + 1);
+    }
+    if argument >= 0x28 && argument % 8 == 0 && argument < 0x28 + 4 * 8 {
+        return Some(5 + ((argument - 0x28) / 8) as usize);
+    }
+    // The one store to that local, early, of an argument register nothing wrote before.
+    let mut spills = code
+        .iter()
+        .enumerate()
+        .filter(|(_, i)| store(i).is_some_and(|(base, d, _)| base == local_base && d == kept));
+    let (at, spill) = spills.next()?;
+    if spills.next().is_some() || at >= 60 {
+        return None;
+    }
+    let (_, _, reg) = store(spill)?;
+    let arg = WIN64_ARGS.iter().position(|&r| r == reg)?;
+    last_write(&code[..at], reg).is_none().then_some(arg + 1)
+}
+
 /// How far `[rbp + d]` is from the stack pointer at entry, less `d`, read off the prologue:
 /// pushes, `sub rsp, n` (or `mov eax, n; call __chkstk; sub rsp, rax`), `lea rbp, [rsp + m]`.
 fn frame(code: &[Instruction]) -> Option<i64> {
@@ -320,6 +367,7 @@ fn frame(code: &[Instruction]) -> Option<i64> {
 fn refill(
     code: &[Instruction],
     win64: bool,
+    node: bool,
     through: impl Fn(usize) -> Option<usize>,
 ) -> Found<PanelHeight> {
     let (local_base, frame) = locals(code, win64)?;
@@ -356,7 +404,10 @@ fn refill(
         .map(|(_, _, d)| d)
         .ok_or("the state's pointer is not on the stack")?;
     let argument = kept + frame;
-    let state_arg = if win64 {
+    let state_arg = if node {
+        node_arg(code, win64, local_base, kept, argument)
+            .ok_or_else(|| format!("the state is not an argument ({argument:#x})"))?
+    } else if win64 {
         // Win64: the return address and 32 bytes of home space, then the fifth argument, which is
         // the fourth after the return slot.
         if argument < 0x28 || argument % 8 != 0 || argument >= 0x28 + 4 * 8 {
@@ -427,6 +478,8 @@ fn refill(
     } else {
         (Register::RDI, Register::RSI)
     };
+    // The render's first argument after the return slot, or its very first where it has none.
+    let kept_arg = if node { first } else { second };
     let key = last_write(&before[..call], first)
         .filter(|&i| before[i].mnemonic() == Mnemonic::Lea && before[i].is_ip_rel_memory_operand())
         .ok_or("the scale's key is not read")?;
@@ -436,7 +489,7 @@ fn refill(
         .iter()
         .take(60)
         .take_while(|i| win64 || i.mnemonic() != Mnemonic::Call)
-        .find_map(|i| store(i).filter(|&(b, _, r)| b == local_base && r == second))
+        .find_map(|i| store(i).filter(|&(b, _, r)| b == local_base && r == kept_arg))
         .map(|(_, d, _)| d)
         .ok_or("the render does not keep its first argument")?;
     let mut heights = Vec::new();
@@ -1173,7 +1226,7 @@ mod tests {
         let code: Vec<Instruction> = Decoder::with_ip(64, code, 0x1000, DecoderOptions::NONE)
             .into_iter()
             .collect();
-        refill(&code, win64, |_| Some(SCALE))
+        refill(&code, win64, false, |_| Some(SCALE))
     }
 
     /// [`RENDER`] with the bytes `from`, there once, made `to`.
