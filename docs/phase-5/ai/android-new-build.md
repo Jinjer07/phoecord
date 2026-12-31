@@ -4,7 +4,7 @@ What happens when Discord brings out a new version for Android (5.4.6): how we n
 
 ## Who notices
 
-`.github/workflows/mobile-watch.yml` reads the Stable version from Discord's page in the Play Store twice an hour, opens an issue for a new one and posts it in #discord-apk-builds. It cannot get the APKs, so the rest is done by hand. APKs come from a phone with the store's Discord, never from a third-party site.
+`.github/workflows/mobile-watch.yml` reads the Stable version from Discord's page in the Play Store twice an hour, opens an issue for a new one and posts it in #discord-builds. It cannot get the APKs, so the rest is done by hand. APKs come from a phone with the store's Discord, never from a third-party site.
 
 ## Checking it
 

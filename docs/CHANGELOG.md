@@ -18,6 +18,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Changed
 
+- The build watch for phones posts into #discord-builds, beside the computer builds, instead of a channel of its own.
 - One **Plugins** page instead of **Installed** and **Catalog**, in Discord's settings and in the PhoeCord window: built-in plugins, installed packages and the community's plugins in one list, each card with an icon that says which it is. It replaces the split from 1.6.25. The search's "In the catalog: N" hint went with it. The community's lists are read when you open the page.
 - The Plugins page has a **Source** choice (All sources, Built-in, Community) beside **Show**, an **All Tags** choice and a **Fixes Discord** tag in the tags filter, and no Theme tag: themes have their own page. In the window, **Show**, the source and the tags are new.
 
