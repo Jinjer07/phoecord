@@ -1622,3 +1622,16 @@ fn an_open_filter_list_is_over_the_other_row() {
     state.press(&Press::FilterMenu, true);
     assert_eq!(rows(&state), [true, false]);
 }
+
+#[test]
+fn escape_closes_an_open_filter_list_and_nothing_else() {
+    let mut state = State::default();
+    assert!(!state.dropdown_open());
+    for toggle in [Press::FilterMenu, Press::SourceMenu, Press::TagMenu] {
+        state.press(&toggle, true);
+        assert!(state.dropdown_open() && !state.modal_open(), "{toggle:?}");
+        assert!(state.escape(), "{toggle:?}: the list takes the Escape");
+        assert!(!state.dropdown_open(), "{toggle:?}");
+        assert!(!state.escape(), "{toggle:?}: the next one is Discord's");
+    }
+}

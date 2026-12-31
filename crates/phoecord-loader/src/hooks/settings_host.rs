@@ -595,8 +595,14 @@ impl Host {
         lock(&self.state).modal_open()
     }
 
-    /// Closes the page's modal (Escape, or the page gone from the screen while one was open);
-    /// whether one was.
+    /// Whether Escape has something of the page to close: a modal or a dropdown's list.
+    pub fn escapable(&self) -> bool {
+        let state = lock(&self.state);
+        state.modal_open() || state.dropdown_open()
+    }
+
+    /// Closes the page's open dropdown, else its modal (Escape, or the page gone from the screen
+    /// while a modal was open); whether anything was open.
     pub fn close_modal(&self) -> bool {
         let closed = lock(&self.state).escape();
         if closed {

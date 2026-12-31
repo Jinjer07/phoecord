@@ -792,8 +792,21 @@ impl State {
             || self.pending.is_some()
     }
 
-    /// Escape, or the page left while a modal was open: closes it. Whether one was.
+    /// Whether a dropdown's list is open on the page.
+    pub fn dropdown_open(&self) -> bool {
+        self.filter_open || self.source_open || self.tags_open || self.schedule_menu.is_some()
+    }
+
+    /// Escape, or the page left while a modal was open: closes an open dropdown's list alone,
+    /// else the modal. Whether anything was open.
     pub fn escape(&mut self) -> bool {
+        if self.dropdown_open() {
+            self.filter_open = false;
+            self.source_open = false;
+            self.tags_open = false;
+            self.schedule_menu = None;
+            return true;
+        }
         let was = self.modal_open();
         self.languages = Default::default();
         self.text_replace = Default::default();

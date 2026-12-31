@@ -69,7 +69,7 @@ pub fn redraw(app: usize) {
     }
 }
 
-/// The dismiss stack's closure: Escape with a modal of the page on top.
+/// The dismiss stack's closure: Escape with a modal or an open dropdown of the page on top.
 ///
 /// # Safety
 /// Called by the client alone, on its UI thread, with its own `&mut App`.
@@ -81,7 +81,7 @@ pub unsafe extern "C-unwind" fn on_dismiss(_closure: usize, _window: usize, app:
         || {
             // An entry lives until the next frame, so this may find no modal open.
             if state.page.host.close_modal() {
-                (state.log)("settings page: Escape closed the modal");
+                (state.log)("settings page: Escape closed the modal or the list");
                 redraw(app);
             }
         },
@@ -454,7 +454,7 @@ fn after_render(state: &State, sret: usize, this: usize, window: usize, cx: usiz
             if !LOGGED.swap(true, Ordering::Relaxed) {
                 (state.log)("settings page: PhoeCord's page drawn");
             }
-            if state.page.host.modal_open()
+            if state.page.host.escapable()
                 && let (Some(dismiss), Some(at)) = (&state.page.dismiss, at)
                 // SAFETY: this render is running on the client's UI thread with its own
                 // window and app.
