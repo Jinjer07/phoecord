@@ -321,6 +321,12 @@ fn arm64_builders(
     match builders[..] {
         [builder] => Ok(vec![builder]),
         [builder, copy] if alike(ix, builder, copy) => Ok(builders),
+        // macOS Canary 2.0.102295 has a third copy, for a fifth row.
+        [builder, ref copies @ ..]
+            if copies.len() == 2 && copies.iter().all(|&copy| alike(ix, builder, copy)) =>
+        {
+            Ok(builders)
+        }
         _ => Err(format!(
             "member name builder matched {} times",
             builders.len()
