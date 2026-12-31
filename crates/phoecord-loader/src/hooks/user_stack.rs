@@ -801,6 +801,112 @@ mod install {
             assert_eq!(BEGUN.load(Ordering::Acquire), out);
             assert_eq!(READ.load(Ordering::Acquire), 28);
         }
+
+        /// Runs the test `name` of this module again in a process of its own, as what it hooks is
+        /// kept in statics other tests set too. Whether this is that process.
+        #[cfg(target_os = "macos")]
+        fn alone(name: &str) -> bool {
+            const ALONE: &str = "PHOECORD_TEST_ALONE";
+            if std::env::var_os(ALONE).is_some() {
+                return true;
+            }
+            let module = module_path!().split_once("::").unwrap().1;
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &format!("{module}::{name}")])
+                .env(ALONE, "1")
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && said.contains("1 passed"), "{said}");
+            false
+        }
+
+        /// The client's functions in their arm64 shapes, where the render gives a node back.
+        #[cfg(target_os = "macos")]
+        mod node_client {
+            /// An element: returned through `x8`.
+            #[repr(C)]
+            #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+            pub struct Element(pub [usize; 4]);
+
+            #[inline(never)]
+            pub extern "C" fn into_any(node: usize) -> Element {
+                Element([node, node + 1, node + 2, 0])
+            }
+
+            #[inline(never)]
+            pub extern "C" fn render(a0: usize, a1: usize, a2: usize, a3: usize) -> usize {
+                std::hint::black_box(0x1000 * a0 + 0x100 * a1 + 0x10 * a2 + a3)
+            }
+
+            // The account panel's render: the stack's node, then its element.
+            std::arch::global_asm!(
+                ".section __TEXT,__text,regular,pure_instructions",
+                ".p2align 2",
+                ".globl _phoecord_test_node_panel",
+                ".globl _phoecord_test_node_call",
+                "_phoecord_test_node_panel:",
+                "stp x29, x30, [sp, #-32]!",
+                "mov x29, sp",
+                "str x19, [sp, #16]",
+                "mov x19, x8",
+                "bl {render}",
+                "mov x8, x19",
+                "_phoecord_test_node_call:",
+                "bl {into_any}",
+                "ldr x19, [sp, #16]",
+                "ldp x29, x30, [sp], #32",
+                "ret",
+                render = sym render,
+                into_any = sym into_any,
+            );
+
+            unsafe extern "C" {
+                #[link_name = "phoecord_test_node_panel"]
+                pub fn panel(a0: usize, a1: usize, a2: usize, a3: usize) -> Element;
+                #[link_name = "phoecord_test_node_call"]
+                pub fn call();
+            }
+        }
+
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn a_macos_node_stack_is_put_into_a_div_at_the_panels_call_alone() {
+            use crate::hooks::element::stand_in;
+            use node_client::Element;
+            type Panel = unsafe extern "C" fn(usize, usize, usize, usize) -> Element;
+            if !alone("a_macos_node_stack_is_put_into_a_div_at_the_panels_call_alone") {
+                return;
+            }
+            set_wrapper(stand_in::BUILDERS);
+            let mut set = HookSet::new();
+            // SAFETY: the stand-ins have the client's shapes.
+            set.install_new(|set| unsafe {
+                prepare_node_mac(
+                    set,
+                    node_client::render as *const () as usize,
+                    node_client::call as *const () as usize,
+                    node_client::into_any as *const () as usize,
+                )
+            })
+            .unwrap();
+            stand_in::take();
+            // Called through pointers the optimizer does not follow, as the client's code would.
+            let into_any = std::hint::black_box(node_client::into_any as extern "C" fn(usize) -> _);
+            assert_eq!(into_any(0x50), Element([0x50, 0x51, 0x52, 0]));
+            assert_eq!(stand_in::take(), [], "another node's element is left alone");
+            let panel = std::hint::black_box(node_client::panel as Panel);
+            // SAFETY: the stand-in reads none of its arguments' memory.
+            let _ = unsafe { panel(1, 2, 3, 4) };
+            let calls = stand_in::take();
+            assert!(
+                calls.iter().any(|call| matches!(
+                    call,
+                    stand_in::Call::Push { child, .. } if *child == [0x1234, 0x1235, 0x1236, 0]
+                )),
+                "the stack's element goes into a Div: {calls:?}"
+            );
+        }
     }
 }
 
@@ -1010,8 +1116,14 @@ mod tests {
         ));
     }
 
+    /// Held by the tests reading [`take_drawn`], which tells of any stack drawn on.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn the_wrap_draws_only_in_a_call_and_says_so_once() {
+        let _one = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         take_drawn();
         let (idle, lines) = drawing(None, stand_in::BUILDERS);
         // SAFETY: the stand-in builders over an address they only record.
@@ -1027,6 +1139,9 @@ mod tests {
 
     #[test]
     fn a_refusal_is_logged_once_and_leaves_the_overlay_to_draw() {
+        let _one = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         take_drawn();
         let plain = Builders {
             layout: false,

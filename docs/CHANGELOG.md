@@ -15,6 +15,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Fixed
 
+- macOS (Apple Silicon) Canary 2.0.102295 to 2.0.102307: PhoeCord finds the DM list's rows and the account panel again, both built another way there (#1657). What is tried with `PHOECORD_MAC_TRY` goes in there too: UserVoiceShow's badge in the DM list (`dm_name`), SpotifyControls' player (`spotify_player`), GameActivityToggle's button (`panel_buttons`) and CallTimer's time (`call_timer_stack`). Not tried live.
 - macOS (Apple Silicon) Canary 2.0.102307: PhoeCord finds how Discord colours a voice user's name again, for RoleColorEverywhere's `voiceUsers` and what else draws on that row (#1840). Not tried live.
 - Discord's settings, closed on one of PhoeCord's pages and opened again, showed Account while the sidebar still highlighted PhoeCord's page. The highlight now goes by the page that is shown.
 - Moving between PhoeCord's pages no longer opens or closes Accessibility's sub-pages in the sidebar, which could leave Accessibility highlighted while a PhoeCord page was open.
