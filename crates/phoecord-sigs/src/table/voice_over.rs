@@ -50,7 +50,13 @@ pub fn voice_row_over(ix: &Index<'_>) -> Found<VoiceRowOver> {
         ));
     }
     let code = code_of(ix, render)?;
-    let made = made_of(&code)
+    // Canary 2.0.102293 on: one branch makes the element of a UI node, with the call the user
+    // panel's stack has its element made by.
+    let node = locate::user_panel::user_panels(ix)
+        .ok()
+        .and_then(|panel| panel.node)
+        .map(|node| node.into_any);
+    let made = made_of(&code, node)
         .ok_or_else(|| format!("what makes the voice row's layer {render:#x} is not known"))?;
     let made = past_jump(ix, made);
     if !leaves_element(&code_of(ix, made)?) {
@@ -216,12 +222,18 @@ fn ids_beside(code: &[Instruction], names: &[u64]) -> Vec<u64> {
     found.into_iter().collect()
 }
 
-/// What `code` calls last with its own `out` as the first argument, when that is the one such call.
-fn made_of(code: &[Instruction]) -> Option<usize> {
+/// What `code` calls last with its own `out` as the first argument, when that is the one such call
+/// besides calls of `node`, which makes the element of a UI node.
+fn made_of(code: &[Instruction], node: Option<usize>) -> Option<usize> {
     let mut words = Words::new();
     let mut calls = Vec::new();
     for insn in code {
-        if insn.mnemonic() == Mnemonic::Call && words.reg(Register::RCX) == Some(Is::Out) {
+        if insn.mnemonic() == Mnemonic::Call
+            && words.reg(Register::RCX) == Some(Is::Out)
+            && !(node.is_some()
+                && insn.op0_kind() == OpKind::NearBranch64
+                && Some(insn.near_branch_target() as usize) == node)
+        {
             calls.push(insn);
         }
         words.step(insn, &[]);
@@ -320,12 +332,19 @@ mod tests {
     fn the_element_is_made_by_the_one_call_given_the_out_slot() {
         let code = render(&[]);
         let last = code.last().map(|call| call.near_branch_target() as usize);
-        assert_eq!(made_of(&code), last);
+        assert_eq!(made_of(&code, None), last);
         // mov rcx, rsi; call: a second one, so which makes the element is not known.
         let twice = render(&[0x48, 0x89, 0xf1, 0xe8, 0, 0, 0, 0]);
-        assert_eq!(made_of(&twice), None);
+        assert_eq!(made_of(&twice, None), None);
+        // Unless that one makes the element of a UI node.
+        let node = twice
+            .iter()
+            .filter(|insn| insn.mnemonic() == Mnemonic::Call)
+            .map(|insn| insn.near_branch_target() as usize)
+            .find(|&target| Some(target) != last);
+        assert_eq!(made_of(&twice, node), last);
         // mov esi, eax: `rsi` is no longer the slot.
-        assert_eq!(made_of(&render(&[0x89, 0xc6])), None);
+        assert_eq!(made_of(&render(&[0x89, 0xc6]), None), None);
     }
 
     #[test]
