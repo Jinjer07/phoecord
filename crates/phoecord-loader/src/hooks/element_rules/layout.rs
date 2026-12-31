@@ -537,6 +537,12 @@ fn holding(children: &[[usize; ANY_ELEMENT_WORDS]], div: *const u8) -> Option<us
         .map(|(index, _)| index)
 }
 
+/// Whether `child`, an element among a `Div`'s children, is a `Div` element as the client's
+/// builders make one (known once [`div_shape`] was learnt; `false` before).
+pub(crate) fn is_div_element(child: &[usize; ANY_ELEMENT_WORDS]) -> bool {
+    div_shape().is_some_and(|(vtable, _)| child[2] == vtable)
+}
+
 /// A `Div` element's vtable and where in its data the `Div` lies, learnt once on the UI thread
 /// during a layout from a `div` the client's builders make.
 fn div_shape() -> Option<(usize, usize)> {

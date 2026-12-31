@@ -559,6 +559,32 @@ pub(crate) fn kind_of(memory: &dyn Memory, data: usize) -> &'static str {
     }
 }
 
+/// The first type name (a `&str` of a Rust path, `a::b`) among the first `0x800` bytes of the
+/// element whose data is at `data`, for the log: what an element is that is no known one.
+pub(crate) fn type_name_in(memory: &dyn Memory, data: usize) -> Option<String> {
+    const WITHIN: usize = 0x800;
+    let mut raw = vec![0u8; WITHIN + 16];
+    if data == 0 || !memory.read(data, &mut raw) {
+        return None;
+    }
+    let word = |at: usize| u64::from_le_bytes(raw[at..at + 8].try_into().unwrap_or_default());
+    (0..WITHIN).step_by(8).find_map(|at| {
+        let (ptr, len) = (word(at) as usize, word(at + 8) as usize);
+        if !(6..=160).contains(&len) || ptr < 0x10000 {
+            return None;
+        }
+        let mut text = vec![0u8; len];
+        if !memory.read(ptr, &mut text) {
+            return None;
+        }
+        let path = text
+            .iter()
+            .all(|&c| c.is_ascii_alphanumeric() || b"_:<>, &'".contains(&c));
+        (path && text.windows(2).any(|w| w == b"::"))
+            .then(|| String::from_utf8_lossy(&text).into_owned())
+    })
+}
+
 /// The type name Mana's panel fill is made with (Stable 2.0.102170: kept as a `&str` in the
 /// component, `0x3c0` bytes into what its `into_any` boxes).
 const SURFACE_FILL: &[u8] = b"mana_gpui::gradient_theme::SurfaceFill";

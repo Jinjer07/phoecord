@@ -616,7 +616,7 @@ unsafe fn lay_out(
                         "profile backgrounds: the full profile's card lets its picture show through ({CLEAR_LEVELS} levels)"
                     )
                 });
-                say_cleared(chain, depth, stack);
+                say_cleared(chain, depth, stack, div);
                 return Asked::Clear;
             }
             return Asked::Nothing;
@@ -696,7 +696,7 @@ unsafe fn fill_inside(
         Some(true) => {
             // SAFETY: the caller's live `Div`.
             let fills = unsafe { fills_of(div) };
-            if fills == 0 || !may_draw {
+            if !may_draw {
                 return Some(Asked::Nothing);
             }
             // SAFETY: forwarded.
@@ -707,6 +707,29 @@ unsafe fn fill_inside(
         }
         Some(false) => None,
         None => {
+            // The container right under the card that holds its avatar: what paints the left
+            // card's panel (no `Div` background, live 2026-12-31) is the element that renders it,
+            // so the picture goes inside it, over that panel.
+            let avatar = stack
+                .names(
+                    depth
+                        .checked_sub(1)
+                        .map_or(0, |parent| chain[parent].id_len.min(stack.len())),
+                )
+                .any(|n| n == AVATAR || n == b"profile-avatar");
+            if avatar && depth > card_depth {
+                let inner = &chain[..=card_depth + 1];
+                let path = keys(inner, stack);
+                let _ = FILL.try_with(|f| *f.borrow_mut() = Some(path));
+                crate::hooks::element_rules::refresh::want_frame();
+                (shared.log)(&format!(
+                    "profile backgrounds: the full profile's picture goes into the container under the card that holds the avatar, from the next layout: {}; its children: [{}]",
+                    describe(inner, stack),
+                    // SAFETY: a live `Div` on the chain, whose layout is under way.
+                    unsafe { kinds_of(inner[card_depth + 1].div) }
+                ));
+                return None;
+            }
             let scans = FILL_SCANS
                 .try_with(|n| {
                     n.set(n.get() + 1);
@@ -758,15 +781,25 @@ unsafe fn kinds_of(div: usize) -> String {
         || "none read".into(),
         |kids| {
             kids.iter()
-                .map(|k| super::profile_background::kind_of(&memory, k[1]))
+                .map(|k| {
+                    let kind = super::profile_background::kind_of(&memory, k[1]);
+                    let div = crate::hooks::element_rules::layout::is_div_element(k);
+                    let name = super::profile_background::type_name_in(&memory, k[1])
+                        .unwrap_or_else(|| "no type name".into());
+                    format!(
+                        "{kind} {} vtable {:#x} ({name})",
+                        if div { "div" } else { "element" },
+                        k[2]
+                    )
+                })
                 .collect::<Vec<_>>()
-                .join(", ")
+                .join("; ")
         },
     )
 }
 
 /// Says each container inside the card whose background is cleared, once per path.
-fn say_cleared(chain: &[Frame], depth: usize, stack: Stack<'_>) {
+fn say_cleared(chain: &[Frame], depth: usize, stack: Stack<'_>, div: usize) {
     let Some(shared) = SHARED.get() else {
         return;
     };
@@ -783,8 +816,10 @@ fn say_cleared(chain: &[Frame], depth: usize, stack: Stack<'_>) {
         .unwrap_or(false);
     if new {
         (shared.log)(&format!(
-            "profile backgrounds: cleared in the full profile's card, {depth} deep: {}",
-            describe(chain, stack)
+            "profile backgrounds: cleared in the full profile's card, {depth} deep: {}; its children: [{}]",
+            describe(chain, stack),
+            // SAFETY: the live `Div` being laid out, its children not laid out yet.
+            unsafe { kinds_of(div) }
         ));
     }
 }
