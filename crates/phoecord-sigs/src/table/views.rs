@@ -1327,10 +1327,20 @@ pub struct DmName {
 /// where it returns to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DmEntries {
-    /// The row's renderer, with its props in the second argument.
+    /// The row's renderer, with its props in the argument [`DmEntries::props`].
     pub row: usize,
-    /// `Div::child::<AnyElement>`, the call's target.
+    /// `Div::child::<AnyElement>`, the call's target; on a row of nodes ([`DmName::node`]) the
+    /// same `child_node`.
     pub child: usize,
+    /// Which of the row's arguments past its return slot holds the props, from 0: the second (1)
+    /// on `Div` rows, the first (0) on macOS Canary 2.0.102295's row of nodes.
+    #[serde(default = "props_second")]
+    pub props: usize,
+}
+
+/// [`DmEntries::props`] where an older answer names none.
+const fn props_second() -> usize {
+    1
 }
 
 /// [`DmName`] where the DM row hands its frame to an island (Win64): the row's `Div::child` call
@@ -1367,7 +1377,7 @@ pub fn dm_name(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<DmName> {
 
 fn dm_name_arm64(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<DmName> {
     let row = locate::rows::dm_row(ix)?;
-    let locate::rows::Recipient::Props { child } = row.recipient else {
+    let locate::rows::Recipient::Props { child, arg } = row.recipient else {
         return Err("the DM row's recipient is not in its props".to_owned());
     };
     Ok(DmName {
@@ -1379,8 +1389,9 @@ fn dm_name_arm64(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<DmName> 
         entries: Some(DmEntries {
             row: rva(row.func),
             child: rva(child),
+            props: arg,
         }),
-        node: None,
+        node: row.node.map(rva),
     })
 }
 
