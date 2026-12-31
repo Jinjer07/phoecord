@@ -370,6 +370,9 @@ pub struct VoiceUserRow;
 #[derive(Debug, PartialEq, Eq)]
 pub struct UserPanel {
     pub wrap_rva: Option<u32>,
+    /// Where the render gives a UI node back (Canary 2.0.102293 on): the RVAs of its caller's
+    /// call making the element, and of the `into_any` it calls. Then there is no wrapper.
+    pub node: Option<(u32, u32)>,
 }
 /// The builder of a member list row (ForceOwnerCrown).
 #[derive(Debug, PartialEq, Eq)]
@@ -1281,6 +1284,12 @@ impl Scan<'_> {
             rva: self.rva(USER_PANEL_RENDER)?,
             target: UserPanel {
                 wrap_rva: self.rva(USER_PANEL_WRAP).ok(),
+                node: self
+                    .structural
+                    .and_then(|s| s.targets.user_panel_node.as_ref().ok())
+                    .and_then(|n| {
+                        Some((u32::try_from(n.call).ok()?, u32::try_from(n.into_any).ok()?))
+                    }),
             },
         })
     }

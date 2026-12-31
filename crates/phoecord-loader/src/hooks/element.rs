@@ -1514,6 +1514,50 @@ impl Builders {
         Ok(())
     }
 
+    /// Puts the element at `out` into a fresh `div` (a column as wide as its slot, where the
+    /// builders may style), hands that `div` to `draw` while it is still one, and makes the
+    /// element at `out` of it. What `draw` pushes onto or pins in it is laid out against the
+    /// element. On an error nothing was called and `out` is as it was.
+    ///
+    /// # Safety
+    /// As [`Builders::mark`]; `draw` uses the `div` only while it runs.
+    pub unsafe fn around(
+        &self,
+        mem: &dyn Memory,
+        out: usize,
+        draw: impl FnOnce(usize),
+    ) -> Result<(), ElementError> {
+        let mut original = AnySlot([0; 4]);
+        for (i, word) in original.0.iter_mut().enumerate() {
+            *word = mem.word(out + 8 * i).ok_or(ElementError::Unreadable)?;
+        }
+        let [arena, data, vtable, zero] = original.0;
+        if arena == 0 || data == 0 || vtable == 0 || zero != 0 {
+            return Err(ElementError::NotAnElement);
+        }
+        let location = (&raw const LOCATION) as usize;
+        // SAFETY: forwarded from the caller's contract. The `Div` is fresh; the original element
+        // is moved into it once, and the `Div` into `out` once, after `out` was read.
+        unsafe {
+            let mut root = DivSlot([0; DIV_ROOM]);
+            (self.div)(address(&mut root), location);
+            if let Some(styling) = self.styling.filter(|_| self.layout) {
+                style::write(
+                    (styling.style)(address(&mut root)) as *mut u8,
+                    &Style {
+                        flex: Some(style::Direction::Column),
+                        width: Some(style::Length::Fraction(1.0)),
+                        ..Style::default()
+                    },
+                );
+            }
+            (self.push_child)(address(&mut root) + CHILDREN, address(&mut original));
+            draw(address(&mut root));
+            (self.into_any)(out, address(&mut root));
+        }
+        Ok(())
+    }
+
     /// Replaces the element at `out` with a root `div` as `composed` says. A part that cannot be
     /// styled is left out: without styling there is no wrapper style, no group and nothing
     /// pinned (unpinned children would take the element's room), and the element is never hidden

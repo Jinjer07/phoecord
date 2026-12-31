@@ -932,20 +932,23 @@ fn prepare_mac_panel_stack(
         PANEL_STACK.store(2, Ordering::Release);
         return;
     }
-    let placed = scan
-        .user_panel()
-        .map_err(|e| e.to_string())
-        .and_then(|found| {
-            // SAFETY: both addresses are the unique matches of their locators in this image.
-            unsafe {
-                crate::hooks::user_stack::prepare(
-                    set,
-                    base + found.rva as usize,
-                    found.target.wrap_rva.map(|wrap| base + wrap as usize),
-                )
-            }
+    let placed =
+        scan.user_panel()
             .map_err(|e| e.to_string())
-        });
+            .and_then(|found| {
+                // SAFETY: both addresses are the unique matches of their locators in this image.
+                unsafe {
+                    crate::hooks::user_stack::prepare_located(
+                        set,
+                        base + found.rva as usize,
+                        found.target.wrap_rva.map(|wrap| base + wrap as usize),
+                        found.target.node.map(|(call, into_any)| {
+                            (base + call as usize, base + into_any as usize)
+                        }),
+                    )
+                }
+                .map_err(|e| e.to_string())
+            });
     match placed {
         Ok(()) => {
             log.log("panel stack: prepared");
@@ -6646,20 +6649,23 @@ fn prepare_linux_panel_stack(
         PANEL_STACK.store(2, Ordering::Release);
         return;
     }
-    let placed = scan
-        .user_panel()
-        .map_err(|e| e.to_string())
-        .and_then(|found| {
-            // SAFETY: both addresses are the unique matches of their locators in this image.
-            unsafe {
-                crate::hooks::user_stack::prepare(
-                    set,
-                    base + found.rva as usize,
-                    found.target.wrap_rva.map(|wrap| base + wrap as usize),
-                )
-            }
+    let placed =
+        scan.user_panel()
             .map_err(|e| e.to_string())
-        });
+            .and_then(|found| {
+                // SAFETY: both addresses are the unique matches of their locators in this image.
+                unsafe {
+                    crate::hooks::user_stack::prepare_located(
+                        set,
+                        base + found.rva as usize,
+                        found.target.wrap_rva.map(|wrap| base + wrap as usize),
+                        found.target.node.map(|(call, into_any)| {
+                            (base + call as usize, base + into_any as usize)
+                        }),
+                    )
+                }
+                .map_err(|e| e.to_string())
+            });
     match placed {
         // In only once the set is installed: `linux_panel_stack_installed` logs it then.
         Ok(()) => PANEL_STACK.store(3, Ordering::Release),
@@ -6719,8 +6725,10 @@ fn user_stack_hooks(scan: &crate::hooks::found::Scan<'_>, base: usize, log: &Log
         if crate::hooks::skip::skipped("call_timer_stack") {
             return false;
         }
-        let found = scan.user_panel().map(|f| (f.rva, f.target.wrap_rva));
-        let (render, wrap) = match found {
+        let found = scan
+            .user_panel()
+            .map(|f| (f.rva, f.target.wrap_rva, f.target.node));
+        let (render, wrap, node) = match found {
             Ok(found) => found,
             Err(e) => {
                 log.log(&format!("panel stack: no hook ({e})"));
@@ -6733,10 +6741,11 @@ fn user_stack_hooks(scan: &crate::hooks::found::Scan<'_>, base: usize, log: &Log
         };
         // SAFETY: both addresses are the unique matches of their locators in this image.
         let placed = set.install_new(|set| unsafe {
-            user_stack::prepare(
+            user_stack::prepare_located(
                 set,
                 base + render as usize,
                 wrap.map(|wrap| base + wrap as usize),
+                node.map(|(call, into_any)| (base + call as usize, base + into_any as usize)),
             )
         });
         match placed {
@@ -6779,6 +6788,8 @@ fn user_stack_surface(
         log.log("call timer: no panel stack hook, the overlay draws the time");
         return;
     }
+    #[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+    user_stack::set_wrapper(builders);
     user_stack::set_drawing(user_stack::Drawing::new(
         crate::hooks::ProcessMemory,
         builders,
@@ -6954,6 +6965,8 @@ pub fn spotify_player_surface(
         log.log("spotify player: off (no panel stack hook)");
         return;
     }
+    #[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+    crate::hooks::user_stack::set_wrapper(builders);
     // SAFETY: the functions are the client's own, and the hook goes on `PanelView`'s render and
     // the panel stack's wrapper only.
     let hook = unsafe {
@@ -7123,6 +7136,8 @@ pub fn panel_buttons_surface(
     if !buttons.route() {
         return log.log("panel buttons: off (the clicks are not routed)");
     }
+    #[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+    crate::hooks::user_stack::set_wrapper(builders);
     crate::hooks::user_stack::add_pin(buttons.clone());
     // The mute button's place is read live, and the name beside it makes room; without them the
     // buttons keep the fixed place of the default layout.
