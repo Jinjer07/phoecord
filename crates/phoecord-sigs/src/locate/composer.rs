@@ -84,19 +84,21 @@ pub fn composer_gift(ix: &Index<'_>) -> Found<CodePatch> {
         } => regs[index][usize::from(reg)] == Val::Imm(1),
         _ => false,
     };
-    let after = (at..steps.len().min(at + BLOCK).saturating_sub(1))
-        .find_map(|index| {
-            let next = steps[index + 1..]
-                .iter()
-                .take(GAP)
-                .find(|step| matches!(step.op, Op::Jump(_) | Op::Call(_) | Op::Branch(_)))?;
-            match next.op {
-                Op::Jump(after) if stores_one(index) => Some(after),
-                _ => None,
-            }
-        })
-        .ok_or("gift button stores no Some")?;
-    let none = none_store(ix, &steps, &regs, after)?;
+    let block = at..steps.len().min(at + BLOCK).saturating_sub(1);
+    let after = block.clone().find_map(|index| {
+        let next = steps[index + 1..]
+            .iter()
+            .take(GAP)
+            .find(|step| matches!(step.op, Op::Jump(_) | Op::Call(_) | Op::Branch(_)))?;
+        match next.op {
+            Op::Jump(after) if stores_one(index) => Some(after),
+            _ => None,
+        }
+    });
+    let none = match after {
+        Some(after) => none_store(ix, &steps, &regs, after)?,
+        None => joined_none_store(ix, &steps, &regs, block.filter(|&i| stores_one(i)), GAP)?,
+    };
     let (site, target) = steps
         .iter()
         .take_while(|step| step.at < none)
@@ -146,6 +148,37 @@ fn patchable_skip(ix: &Index<'_>, steps: &[Step], site: usize, target: usize) ->
                 && ix.image.read(step.at, 2) == Some(&[0x0F, 0x85][..])
         })
         .map(|step| step.at)
+}
+
+/// The `None` store where the `Some` branch (a store at one of `ones`) runs on
+/// into the code after both and the `None` branch jumps there instead (Canary
+/// 2.0.102307): a jump to one of the `gap` instructions after the `Some` store,
+/// the `None` store just before it ([`none_store`]).
+fn joined_none_store(
+    ix: &Index<'_>,
+    steps: &[Step],
+    regs: &[Regs],
+    ones: impl Iterator<Item = usize>,
+    gap: usize,
+) -> Found<usize> {
+    for one in ones {
+        let straight = steps[one + 1..]
+            .iter()
+            .take(gap)
+            .take_while(|step| !matches!(step.op, Op::Jump(_) | Op::Call(_) | Op::Branch(_)))
+            .map(|step| step.at)
+            .collect::<Vec<_>>();
+        let jumps = steps
+            .iter()
+            .filter(|step| matches!(step.op, Op::Jump(to) if straight.contains(&to)));
+        if let Some(none) = jumps
+            .filter_map(|jump| none_store(ix, steps, regs, jump.at).ok())
+            .next()
+        {
+            return Ok(none);
+        }
+    }
+    Err("gift button stores no Some".to_owned())
 }
 
 /// The `None` store, a zero stored to the stack, that ends just before the
