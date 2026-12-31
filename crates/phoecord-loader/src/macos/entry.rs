@@ -1231,6 +1231,7 @@ fn prepare_dm_badge(
         site: base + found.site,
         some: found.some,
         user: found.user,
+        props: entries.props,
     };
     let marks: dm_name::Marks = Box::new(|user| {
         IN_VOICE
@@ -1241,11 +1242,44 @@ fn prepare_dm_badge(
     });
     let hook_log = std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
     let before = set.len();
-    // SAFETY: the addresses and offsets are the structural locator's answer for this image, at
-    // `base`, and the builders are the client's own.
-    match unsafe { dm_name::prepare(set, at, builders, marks, hook_log) } {
+    // A row of UI nodes (Canary 2.0.102295 on): the marks are nodes too, made with the member
+    // list's functions.
+    let prepared = if found.node.is_some() {
+        let fns = match scan.structural.map(|s| &s.targets.layouts.member_nodes) {
+            Some(Ok(nodes)) => dm_name::NodeFns {
+                node_new: base + nodes.node_new,
+                text_color: base + nodes.text_color,
+                push_text: base + nodes.push_text,
+                style: nodes.style.map(|at| base + at),
+                svg: nodes
+                    .svg
+                    .map(|svg| [base + svg.new, base + svg.push, svg.color, svg.size]),
+            },
+            Some(Err(e)) => {
+                log.log(&format!("dm name: off (no node functions: {e})"));
+                return None;
+            }
+            None => {
+                log.log("dm name: off (no node functions)");
+                return None;
+            }
+        };
+        // SAFETY: the addresses and offsets are the structural locator's answer for this image,
+        // at `base`, and the node functions the client's own (the member list's).
+        unsafe { dm_name::prepare_nodes(set, at, fns, marks, hook_log) }
+    } else {
+        // SAFETY: the addresses and offsets are the structural locator's answer for this image,
+        // at `base`, and the builders are the client's own.
+        unsafe { dm_name::prepare(set, at, builders, marks, hook_log) }
+    };
+    let nodes = if found.node.is_some() {
+        ", as nodes"
+    } else {
+        ""
+    };
+    match prepared {
         Ok(()) => Some(format!(
-            "dm name: voice badges in the DM list (icons: {icons}), not run on a Mac before"
+            "dm name: voice badges in the DM list (icons: {icons}{nodes}), not run on a Mac before"
         )),
         Err(e) => {
             let _ = set.roll_back(before);
