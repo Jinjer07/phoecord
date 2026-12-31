@@ -436,6 +436,8 @@ pub struct Layouts {
     /// inlined (2.0.x): an RVA.
     #[serde(default = "not_decoded")]
     pub sidebar_list_call: Found<usize>,
+    /// What a settings search needs from the sidebar's render (Windows x86-64).
+    pub sidebar_search: Found<settings::Search>,
     /// What the view wraps read in the views (`hooks::view_layout::ViewLayout`), field by field.
     #[serde(default = "not_decoded")]
     pub view_layout: Found<views::ViewLayoutFound>,
@@ -646,6 +648,7 @@ impl Layouts {
             menu_submenu: Err(why.to_owned()),
             sidebar_captures: Err(why.to_owned()),
             sidebar_list_call: Err(why.to_owned()),
+            sidebar_search: Err(why.to_owned()),
             view_layout: Err(why.to_owned()),
             viewer_layout: Err(why.to_owned()),
             viewer_entries: Err(why.to_owned()),
@@ -729,6 +732,7 @@ impl Layouts {
             }),
             sidebar_captures: settings::captures(ix),
             sidebar_list_call: settings::list_call(ix).map(rva),
+            sidebar_search: settings::search(ix, &rva),
             view_layout: views::view_layout(ix),
             viewer_layout: views::viewer_layout(ix),
             viewer_entries: views::viewer_entries(ix),
@@ -880,6 +884,13 @@ impl Layouts {
                     .map_err(Clone::clone),
             ),
             ("sidebar list call", hex(&self.sidebar_list_call)),
+            (
+                "sidebar search",
+                self.sidebar_search
+                    .as_ref()
+                    .map(|s| format!("{s:x?}"))
+                    .map_err(Clone::clone),
+            ),
             (
                 "view layout",
                 self.view_layout

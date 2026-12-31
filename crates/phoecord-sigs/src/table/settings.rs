@@ -111,6 +111,146 @@ pub fn captures(ix: &Index<'_>) -> Found<Captures> {
     })
 }
 
+/// Where the sidebar's render (Windows x86-64) keeps what a settings search needs, as RVAs and
+/// offsets from its frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Search {
+    /// The render, from its first byte to past its last.
+    pub render: (usize, usize),
+    /// From `rbp`: the local holding the settings view.
+    pub view_slot: i32,
+    /// In the view: the search field's text, a `SharedString`.
+    pub query: u32,
+    /// The render's `call` that is told whether any section is listed (`dl`), made before the
+    /// list is handed on: without a match of the client's own it says no.
+    pub sections_call: usize,
+}
+
+/// The frame offset of the view and the query's offset in it, from the render's clone of the
+/// query: `mov rax, [rbp + view]; lea rdx, [rax + query]; cmp byte [rax + query], 0x19; je`.
+/// Every such clone in `code` must name the same two.
+fn query_of(code: &[u8]) -> Option<(i32, u32)> {
+    let word = |at: usize| Some(u32::from_le_bytes(code.get(at..at + 4)?.try_into().ok()?));
+    let mut found = None;
+    for at in 0..code.len().saturating_sub(23) {
+        let w = &code[at..];
+        if w[..3] != [0x48, 0x8B, 0x85]
+            || w[7..10] != [0x48, 0x8D, 0x90]
+            || w[14..16] != [0x80, 0xB8]
+            || w[20..23] != [0x19, 0x0F, 0x84]
+        {
+            continue;
+        }
+        let (view, query) = (word(at + 3)?.cast_signed(), word(at + 10)?);
+        if word(at + 16)? != query || found.is_some_and(|seen| seen != (view, query)) {
+            return None;
+        }
+        found = Some((view, query));
+    }
+    found
+}
+
+/// The index in `code`, a run of instructions each given as its bytes, of the first direct call
+/// after a `test r64, r64; setne dl`, with no other call or `setcc` between.
+fn sections_call_of(code: &[&[u8]]) -> Option<usize> {
+    let test =
+        |i: &[u8]| matches!(i, [0x48 | 0x4D, 0x85, m] if m & 0xC0 == 0xC0 && (m >> 3) & 7 == m & 7);
+    let at = code
+        .windows(2)
+        .position(|w| test(w[0]) && w[1] == [0x0F, 0x95, 0xC2])?;
+    code[at + 2..]
+        .iter()
+        .take(16)
+        .take_while(|i| {
+            !matches!(
+                i,
+                [0x0F, 0x90..=0x9F, ..] | [0x41, 0x0F, 0x90..=0x9F, ..] | [0xFF, ..]
+            )
+        })
+        .position(|i| matches!(i, [0xE8, _, _, _, _]))
+        .map(|call| at + 2 + call)
+}
+
+/// [`Search`] of this build's sidebar render.
+pub fn search(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<Search> {
+    if ix.isa == crate::index::Isa::Aarch64 {
+        return Err("the settings search is read on Windows x86-64 alone".to_owned());
+    }
+    let rows = rows(ix)?;
+    let render = ix.func(rows.sidebar)?;
+    let steps = render.flat_steps();
+    let bytes = |step: &Step| ix.image.read(step.at, usize::from(step.len));
+    let code = steps
+        .iter()
+        .map(|step| bytes(step).ok_or("the render cannot be read"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let whole: Vec<u8> = code.concat();
+    let (view_slot, query) =
+        query_of(&whole).ok_or("the render does not clone the search's text as expected")?;
+    let last_push = steps
+        .iter()
+        .rposition(|step| step.op == Op::Call(rows.push))
+        .ok_or("the render pushes no row")?;
+    let call = sections_call_of(&code[last_push + 1..])
+        .map(|at| last_push + 1 + at)
+        .ok_or("no call is told whether a section is listed")?;
+    let start = steps
+        .iter()
+        .map(|step| step.at)
+        .min()
+        .unwrap_or(render.start);
+    let end = steps
+        .iter()
+        .map(|step| step.at + usize::from(step.len))
+        .max()
+        .unwrap_or(render.start);
+    Ok(Search {
+        render: (rva(start), rva(end)),
+        view_slot,
+        query,
+        sections_call: rva(steps[call].at),
+    })
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::{query_of, sections_call_of};
+
+    /// The clone as in Stable 2.0.102170's render: the view at `rbp + 0x1d58`, the query at
+    /// `+0x198`.
+    const CLONE: [u8; 27] = [
+        0x48, 0x8B, 0x85, 0x58, 0x1D, 0, 0, 0x48, 0x8D, 0x90, 0x98, 0x01, 0, 0, 0x80, 0xB8, 0x98,
+        0x01, 0, 0, 0x19, 0x0F, 0x84, 1, 2, 3, 4,
+    ];
+
+    #[test]
+    fn the_searchs_text_is_read_off_its_clone() {
+        assert_eq!(query_of(&CLONE), Some((0x1d58, 0x198)));
+        let twice: Vec<u8> = [CLONE, CLONE].concat();
+        assert_eq!(query_of(&twice), Some((0x1d58, 0x198)));
+        let mut other = CLONE;
+        other[10] = 0xA0;
+        other[16] = 0xA0;
+        assert_eq!(query_of(&[CLONE, other].concat()), None, "two answers");
+        assert_eq!(query_of(&CLONE[..10]), None);
+    }
+
+    #[test]
+    fn the_call_told_of_the_sections_follows_their_test() {
+        let test: &[u8] = &[0x48, 0x85, 0xF6];
+        let setne: &[u8] = &[0x0F, 0x95, 0xC2];
+        let mov: &[u8] = &[0x4D, 0x89, 0xF8];
+        let call: &[u8] = &[0xE8, 0, 0, 0, 0];
+        let other_set: &[u8] = &[0x41, 0x0F, 0x95, 0xC0];
+        assert_eq!(
+            sections_call_of(&[mov, test, setne, mov, mov, call]),
+            Some(5)
+        );
+        assert_eq!(sections_call_of(&[test, setne, other_set, call]), None);
+        assert_eq!(sections_call_of(&[mov, setne, call]), None);
+    }
+}
+
 fn rows(ix: &Index<'_>) -> Found<SidebarRows> {
     let section = locate::settings::settings_section(ix)?;
     locate::settings::settings_sidebar_rows(ix, section.page_offset)
