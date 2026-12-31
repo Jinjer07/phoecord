@@ -742,3 +742,44 @@ fn the_searchs_text_is_read_from_the_view_the_render_holds() {
     let odd = shared(0x1a, b"", 0, 0);
     assert_eq!(shared_text(&ProcessMemory, odd.as_ptr() as usize), None);
 }
+
+/// The stub runs in the middle of the render, between its `setne dl` and a call: run it for
+/// real, with no section prepared (the hook then says no).
+#[cfg(all(windows, target_arch = "x86_64"))]
+#[test]
+fn the_sections_stub_tests_as_the_render_did_and_keeps_the_registers() {
+    // test rsi, rsi; setne dl
+    let code = [0x48, 0x85, 0xF6, 0x0F, 0x95, 0xC2];
+    let target = sections_entry as *const () as usize;
+    let body = sections_stub(code, target as u64);
+    let stub = alloc_near(target).expect("a page");
+    // SAFETY: a fresh read-write-execute page of ours, longer than the stub.
+    unsafe { std::ptr::copy_nonoverlapping(body.as_ptr(), stub as *mut u8, body.len()) };
+    for (sections, dl) in [(0u64, 0u64), (3, 1)] {
+        let (mut rax, mut rcx, mut rdx) = (0xA0u64, 0xC0u64, 0x1100u64);
+        let (mut r8, mut r9, mut r10, mut r11) = (8u64, 9u64, 10u64, 11u64);
+        let mut xmm0 = 1.5f64;
+        // SAFETY: the stub takes `rsi` and `rbp`, changes `dl` and the flags alone, and
+        // returns; an `asm!` block's stack is aligned as the render's is at the patch.
+        unsafe {
+            std::arch::asm!(
+                "call r15",
+                in("r15") stub,
+                in("rsi") sections,
+                inout("rax") rax,
+                inout("rcx") rcx,
+                inout("rdx") rdx,
+                inout("r8") r8,
+                inout("r9") r9,
+                inout("r10") r10,
+                inout("r11") r11,
+                inout("xmm0") xmm0,
+            );
+        }
+        assert_eq!(rdx, 0x1100 | dl);
+        assert_eq!(
+            (rax, rcx, r8, r9, r10, r11, xmm0.to_bits()),
+            (0xA0, 0xC0, 8, 9, 10, 11, 1.5f64.to_bits())
+        );
+    }
+}

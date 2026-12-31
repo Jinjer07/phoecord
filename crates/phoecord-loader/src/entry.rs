@@ -1939,7 +1939,7 @@ fn install_settings_page(
                         .map(|layouts| layouts.sidebar_search.clone())
                         .unwrap_or_else(|| Err("the build's layouts were not located".to_owned()));
                     let installed = found.and_then(|search| {
-                        let site = base + search.sections_call;
+                        let site = base + search.sections_test;
                         let at = settings_sidebar::SearchAt {
                             render: (base + search.render.0, base + search.render.1),
                             view_slot: search.view_slot as isize,

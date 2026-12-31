@@ -1416,62 +1416,90 @@ extern "C" fn on_list(list: usize, frame: usize, from: usize) {
 }
 
 #[cfg(windows)]
-static SECTIONS_TARGET: AtomicUsize = AtomicUsize::new(0);
-
-#[cfg(windows)]
-/// Points the render's call at `site`, which is told in `dl` whether any section is listed, to a
-/// stub that says yes where a search leaves none of the client's and matches one of PhoeCord's.
-/// Without that the sidebar shows "No search results found" over the rows.
+/// Replaces the render's `test reg, reg; setne dl` at `site`, which says in `dl` whether any
+/// section is listed, with a call of a stub: the same two instructions, then
+/// [`sections_entry`], which says yes where a search leaves none of the client's and matches one
+/// of PhoeCord's. Without that the sidebar shows "No search results found" over the rows.
 ///
 /// # Safety
-/// `site` must be that call of this running client's sidebar render, `at` its search
+/// `site` must be that pair of this running client's sidebar render, `at` its search
 /// ([`phoecord_sigs::table::settings::Search`]), and the section's state prepared.
 pub unsafe fn install_search(site: usize, at: SearchAt) -> Result<(), HookError> {
     let _ = SEARCH.set(at);
-    let mut code = [0u8; 5];
-    if !ProcessMemory.read(site, &mut code) || code[0] != 0xE8 {
+    let mut code = [0u8; 6];
+    if !ProcessMemory.read(site, &mut code)
+        || !matches!(code, [0x48 | 0x4D, 0x85, _, 0x0F, 0x95, 0xC2])
+    {
         return Err(HookError::Detour(
-            "the sections' call is not a call rel32".into(),
+            "the sections' test is not test, setne dl".into(),
         ));
     }
-    let rel = i32::from_le_bytes([code[1], code[2], code[3], code[4]]) as isize;
-    let target = (site + 5)
-        .checked_add_signed(rel)
-        .ok_or_else(|| HookError::Detour("the sections' call leaves the image".into()))?;
-    SECTIONS_TARGET.store(target, Ordering::Release);
-    let stub = stub_near(site, sections_entry as *const () as usize)?;
+    let stub = alloc_near(site)
+        .ok_or_else(|| HookError::Detour("no memory within reach of the test".into()))?;
+    let body = sections_stub(code, sections_entry as *const () as u64);
+    // SAFETY: `stub` is a fresh read-write-execute page of ours, longer than `body`.
+    unsafe { std::ptr::copy_nonoverlapping(body.as_ptr(), stub as *mut u8, body.len()) };
     let patch = call_patch(site, stub)
         .ok_or_else(|| HookError::Detour("the stub is out of a call's reach".into()))?;
-    // SAFETY: forwarded from the caller's contract; the five bytes of the call, which `call
-    // rel32` and no `nop` fill.
-    unsafe { write_code(site, &patch[..5]) }
+    // SAFETY: forwarded from the caller's contract; the six bytes of the two instructions.
+    unsafe { write_code(site, &patch) }
 }
 
 #[cfg(windows)]
-/// Where the redirected call lands: the four argument registers are kept, `dl` set where the
-/// hook says so, and the function it was to reach is jumped to with the stack as it was.
+/// The stub of [`install_search`]: the client's two instructions `code`, then
+/// `jmp qword ptr [rip + 0]` to `target`, which returns for them. No register is used.
+fn sections_stub(code: [u8; 6], target: u64) -> [u8; 20] {
+    let mut out = [0u8; 20];
+    out[..6].copy_from_slice(&code);
+    out[6..12].copy_from_slice(&[0xFF, 0x25, 0, 0, 0, 0]);
+    out[12..].copy_from_slice(&target.to_le_bytes());
+    out
+}
+
+#[cfg(windows)]
+/// Where [`sections_stub`] jumps to, in the middle of the render: nothing is touched where `dl`
+/// already says yes. Else every register a call may change is kept (the render still holds
+/// values in them), and the low byte of the saved `rdx` takes the hook's answer. The patched
+/// `call` leaves the stack 8 off; seven pushes and `sub rsp, 0x80` align it.
 #[unsafe(naked)]
 unsafe extern "C" fn sections_entry() {
     std::arch::naked_asm!(
+        "test dl, dl",
+        "jnz 2f",
+        "push rax",
         "push rcx",
         "push rdx",
         "push r8",
         "push r9",
-        "sub rsp, 0x28",
+        "push r10",
+        "push r11",
+        "sub rsp, 0x80",
+        "movups [rsp + 0x20], xmm0",
+        "movups [rsp + 0x30], xmm1",
+        "movups [rsp + 0x40], xmm2",
+        "movups [rsp + 0x50], xmm3",
+        "movups [rsp + 0x60], xmm4",
+        "movups [rsp + 0x70], xmm5",
         "mov rcx, rbp",
         "call {hook}",
-        "add rsp, 0x28",
+        "mov byte ptr [rsp + 0xa0], al",
+        "movups xmm0, [rsp + 0x20]",
+        "movups xmm1, [rsp + 0x30]",
+        "movups xmm2, [rsp + 0x40]",
+        "movups xmm3, [rsp + 0x50]",
+        "movups xmm4, [rsp + 0x60]",
+        "movups xmm5, [rsp + 0x70]",
+        "add rsp, 0x80",
+        "pop r11",
+        "pop r10",
         "pop r9",
         "pop r8",
         "pop rdx",
         "pop rcx",
-        "test al, al",
-        "jz 2f",
-        "mov dl, 1",
+        "pop rax",
         "2:",
-        "jmp qword ptr [rip + {target}]",
+        "ret",
         hook = sym on_sections,
-        target = sym SECTIONS_TARGET,
     );
 }
 

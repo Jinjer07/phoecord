@@ -121,9 +121,9 @@ pub struct Search {
     pub view_slot: i32,
     /// In the view: the search field's text, a `SharedString`.
     pub query: u32,
-    /// The render's `call` that is told whether any section is listed (`dl`), made before the
-    /// list is handed on: without a match of the client's own it says no.
-    pub sections_call: usize,
+    /// The render's `test reg, reg; setne dl`, six bytes: what it tells the empty state, whether
+    /// any section is listed. Without a match of the client's own it says no.
+    pub sections_test: usize,
 }
 
 /// The frame offset of the view and the query's offset in it, from the render's clone of the
@@ -150,25 +150,19 @@ fn query_of(code: &[u8]) -> Option<(i32, u32)> {
     found
 }
 
-/// The index in `code`, a run of instructions each given as its bytes, of the first direct call
-/// after a `test r64, r64; setne dl`, with no other call or `setcc` between.
-fn sections_call_of(code: &[&[u8]]) -> Option<usize> {
+/// The index in `code`, a run of instructions each given as its bytes, of its one
+/// `test r64, r64; setne dl` pair with no second `test` after it. The render's other such pairs
+/// are comparisons of two options, `setne` and then a `test` of the other one.
+fn sections_test_of(code: &[&[u8]]) -> Option<usize> {
     let test =
         |i: &[u8]| matches!(i, [0x48 | 0x4D, 0x85, m] if m & 0xC0 == 0xC0 && (m >> 3) & 7 == m & 7);
-    let at = code
-        .windows(2)
-        .position(|w| test(w[0]) && w[1] == [0x0F, 0x95, 0xC2])?;
-    code[at + 2..]
-        .iter()
-        .take(16)
-        .take_while(|i| {
-            !matches!(
-                i,
-                [0x0F, 0x90..=0x9F, ..] | [0x41, 0x0F, 0x90..=0x9F, ..] | [0xFF, ..]
-            )
-        })
-        .position(|i| matches!(i, [0xE8, _, _, _, _]))
-        .map(|call| at + 2 + call)
+    let mut pairs = code.windows(2).enumerate().filter(|(at, w)| {
+        test(w[0])
+            && w[1] == [0x0F, 0x95, 0xC2]
+            && !matches!(code.get(at + 2), Some([0x48..=0x4F, 0x85, ..]))
+    });
+    let (at, _) = pairs.next()?;
+    pairs.next().is_none().then_some(at)
 }
 
 /// [`Search`] of this build's sidebar render.
@@ -191,9 +185,9 @@ pub fn search(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<Search> {
         .iter()
         .rposition(|step| step.op == Op::Call(rows.push))
         .ok_or("the render pushes no row")?;
-    let call = sections_call_of(&code[last_push + 1..])
+    let test = sections_test_of(&code[last_push + 1..])
         .map(|at| last_push + 1 + at)
-        .ok_or("no call is told whether a section is listed")?;
+        .ok_or("no one test says whether a section is listed")?;
     let start = steps
         .iter()
         .map(|step| step.at)
@@ -208,13 +202,13 @@ pub fn search(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<Search> {
         render: (rva(start), rva(end)),
         view_slot,
         query,
-        sections_call: rva(steps[call].at),
+        sections_test: rva(steps[test].at),
     })
 }
 
 #[cfg(test)]
 mod search_tests {
-    use super::{query_of, sections_call_of};
+    use super::{query_of, sections_test_of};
 
     /// The clone as in Stable 2.0.102170's render: the view at `rbp + 0x1d58`, the query at
     /// `+0x198`.
@@ -236,18 +230,17 @@ mod search_tests {
     }
 
     #[test]
-    fn the_call_told_of_the_sections_follows_their_test() {
+    fn the_sections_test_is_the_one_pair() {
         let test: &[u8] = &[0x48, 0x85, 0xF6];
         let setne: &[u8] = &[0x0F, 0x95, 0xC2];
-        let mov: &[u8] = &[0x4D, 0x89, 0xF8];
-        let call: &[u8] = &[0xE8, 0, 0, 0, 0];
-        let other_set: &[u8] = &[0x41, 0x0F, 0x95, 0xC0];
-        assert_eq!(
-            sections_call_of(&[mov, test, setne, mov, mov, call]),
-            Some(5)
-        );
-        assert_eq!(sections_call_of(&[test, setne, other_set, call]), None);
-        assert_eq!(sections_call_of(&[mov, setne, call]), None);
+        let other: &[u8] = &[0xB1, 0x01];
+        assert_eq!(sections_test_of(&[other, test, setne, other]), Some(1));
+        // `test rax, rcx` is no test for a value, and two pairs name none.
+        let two: &[u8] = &[0x48, 0x85, 0xC8];
+        assert_eq!(sections_test_of(&[two, setne]), None);
+        assert_eq!(sections_test_of(&[test, setne, other, test, setne]), None);
+        // A pair before another test compares two options.
+        assert_eq!(sections_test_of(&[test, setne, test, test, setne]), Some(3));
     }
 }
 
