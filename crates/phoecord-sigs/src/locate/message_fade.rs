@@ -151,11 +151,25 @@ fn answer_x86(site: usize, got: bool, after: &[u8]) -> (usize, &'static [u8]) {
 /// The one hookable call to `target` in `func` whose boolean result is branched on right after.
 fn call_site(ix: &Index<'_>, func: &Func<'_>, target: usize, what: &str) -> Found<usize> {
     let steps = func.steps();
+    // macOS Canary 2.0.102295's deleted row reaches the check through a branch island, a lone
+    // `b check` linked near it.
+    let reaches = |op: Op| match op {
+        Op::Call(called) => {
+            called == target
+                || ix.isa == Isa::Aarch64
+                    && ix.image.read_u32(called).is_some_and(|word| {
+                        let delta = (((word & 0x03FF_FFFF) << 6).cast_signed() >> 6) as isize * 4;
+                        word & 0xFC00_0000 == 0x1400_0000
+                            && called.wrapping_add_signed(delta) == target
+                    })
+        }
+        _ => false,
+    };
     let sites = steps
         .iter()
         .enumerate()
         .filter_map(|(at, step)| {
-            (step.op == Op::Call(target)
+            (reaches(step.op)
                 && super::rows::hookable(ix, step)
                 && steps[at + 1..]
                     .iter()
