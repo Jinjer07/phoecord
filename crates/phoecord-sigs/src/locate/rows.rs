@@ -1224,7 +1224,6 @@ fn dm_node_row(ix: &Index<'_>, row: &Func<'_>, status: &[usize]) -> Found<DmRow>
         }
         let (arg, (some, user)) = [0, 1]
             .into_iter()
-            .map(Reg::from)
             .find_map(|arg| Some((arg, dm_props(ix.isa, &steps, arg)?)))
             .ok_or_else(|| format!("DM recipient props not decoded in {:#x}", row.start))?;
         return Ok(DmRow {
