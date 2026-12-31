@@ -1856,6 +1856,14 @@ pub fn optimistic_delete<'ix>(ix: &'ix Index<'ix>, handler: Func<'ix>) -> Found<
                 .is_ok_and(|func| delete_ids(ix, &func).takes_message())
         });
     }
+    if found.len() > 1 && ix.isa == crate::index::Isa::Aarch64 {
+        // macOS Canary 2.0.102295 has a second pair beside the handler's callees; only the
+        // store's sibling takes a message's ids.
+        found.retain(|&(sibling, _)| {
+            ix.func(sibling)
+                .is_ok_and(|func| delete_ids(ix, &func).takes_message())
+        });
+    }
     let (sibling, deletes) = match found.as_slice() {
         [(sibling, deletes)] => (*sibling, deletes),
         _ => {
