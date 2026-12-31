@@ -743,29 +743,38 @@ fn the_searchs_text_is_read_from_the_view_the_render_holds() {
     assert_eq!(shared_text(&ProcessMemory, odd.as_ptr() as usize), None);
 }
 
-/// The stub runs in the middle of the render, between its `setne dl` and a call: run it for
-/// real, with no section prepared (the hook then says no).
+/// The stub runs in the middle of the render: run it for real, with no section prepared (the
+/// hook then says no).
 #[cfg(all(windows, target_arch = "x86_64"))]
 #[test]
-fn the_sections_stub_tests_as_the_render_did_and_keeps_the_registers() {
-    // test rsi, rsi; setne dl
-    let code = [0x48, 0x85, 0xF6, 0x0F, 0x95, 0xC2];
-    let target = sections_entry as *const () as usize;
-    let body = sections_stub(code, target as u64);
-    let stub = alloc_near(target).expect("a page");
-    // SAFETY: a fresh read-write-execute page of ours, longer than the stub.
-    unsafe { std::ptr::copy_nonoverlapping(body.as_ptr(), stub as *mut u8, body.len()) };
-    for (sections, dl) in [(0u64, 0u64), (3, 1)] {
-        let (mut rax, mut rcx, mut rdx) = (0xA0u64, 0xC0u64, 0x1100u64);
+fn the_empty_states_stub_goes_where_the_check_said_and_keeps_the_registers() {
+    let page = alloc_near(empty_entry as *const () as usize).expect("a page");
+    // `mov r13d, imm32; ret`: where the client's jump and its empty state would be.
+    let place = |at: usize, mark: u8| {
+        let code = [0x41, 0xBD, mark, 0, 0, 0, 0xC3];
+        // SAFETY: inside a fresh read-write-execute page of ours.
+        unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), (page + at) as *mut u8, code.len()) };
+        (page + at) as u64
+    };
+    let (taken, next) = (place(128, 1), place(160, 2));
+    let body = empty_stub(taken, next, empty_entry as *const () as u64);
+    // SAFETY: the same page, below the two places.
+    unsafe { std::ptr::copy_nonoverlapping(body.as_ptr(), page as *mut u8, body.len()) };
+    // What the check read: a zero takes the client's jump.
+    for (flag, went) in [(0u8, 1u64), (1, 2)] {
+        let (mut rax, mut rcx, mut rdx) = (0xA0u64, 0xC0u64, 0xD0u64);
         let (mut r8, mut r9, mut r10, mut r11) = (8u64, 9u64, 10u64, 11u64);
         let mut xmm0 = 1.5f64;
-        // SAFETY: the stub takes `rsi` and `rbp`, changes `dl` and the flags alone, and
-        // returns; an `asm!` block's stack is aligned as the render's is at the patch.
+        let r13: u64;
+        // SAFETY: the stub takes the flags and `rbp`, goes to one of the two places above,
+        // which write `r13` and return; an `asm!` block's stack is aligned as the render's is.
         unsafe {
             std::arch::asm!(
+                "cmp {flag}, 0",
                 "call r15",
-                in("r15") stub,
-                in("rsi") sections,
+                flag = in(reg_byte) flag,
+                in("r15") page,
+                out("r13") r13,
                 inout("rax") rax,
                 inout("rcx") rcx,
                 inout("rdx") rdx,
@@ -776,10 +785,10 @@ fn the_sections_stub_tests_as_the_render_did_and_keeps_the_registers() {
                 inout("xmm0") xmm0,
             );
         }
-        assert_eq!(rdx, 0x1100 | dl);
+        assert_eq!(r13, went);
         assert_eq!(
-            (rax, rcx, r8, r9, r10, r11, xmm0.to_bits()),
-            (0xA0, 0xC0, 8, 9, 10, 11, 1.5f64.to_bits())
+            (rax, rcx, rdx, r8, r9, r10, r11, xmm0.to_bits()),
+            (0xA0, 0xC0, 0xD0, 8, 9, 10, 11, 1.5f64.to_bits())
         );
     }
 }

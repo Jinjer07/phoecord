@@ -121,9 +121,9 @@ pub struct Search {
     pub view_slot: i32,
     /// In the view: the search field's text, a `SharedString`.
     pub query: u32,
-    /// The render's `test reg, reg; setne dl`, six bytes: what it tells the empty state, whether
-    /// any section is listed. Without a match of the client's own it says no.
-    pub sections_test: usize,
+    /// The `je rel32` with which the render leaves out its "No search results found" item,
+    /// after `cmp byte ptr [..], 0` of what its search found.
+    pub empty_jump: usize,
 }
 
 /// The frame offset of the view and the query's offset in it, from the render's clone of the
@@ -150,19 +150,22 @@ fn query_of(code: &[u8]) -> Option<(i32, u32)> {
     found
 }
 
-/// The index in `code`, a run of instructions each given as its bytes, of its one
-/// `test r64, r64; setne dl` pair with no second `test` after it. The render's other such pairs
-/// are comparisons of two options, `setne` and then a `test` of the other one.
-fn sections_test_of(code: &[&[u8]]) -> Option<usize> {
-    let test =
-        |i: &[u8]| matches!(i, [0x48 | 0x4D, 0x85, m] if m & 0xC0 == 0xC0 && (m >> 3) & 7 == m & 7);
-    let mut pairs = code.windows(2).enumerate().filter(|(at, w)| {
-        test(w[0])
-            && w[1] == [0x0F, 0x95, 0xC2]
-            && !matches!(code.get(at + 2), Some([0x48..=0x4F, 0x85, ..]))
-    });
-    let (at, _) = pairs.next()?;
-    pairs.next().is_none().then_some(at)
+/// The most instructions between the empty state's check and the call that builds it.
+const EMPTY_REACH: usize = 24;
+
+/// The index in `code`, a run of instructions each given as its bytes, of the last
+/// `cmp byte ptr [..], 0; je rel32` before the call at `call`: the index of the `je`.
+fn empty_jump_of(code: &[&[u8]], call: usize) -> Option<usize> {
+    let cmp = |i: &[u8]| {
+        let i = match i {
+            [0x40..=0x4F, rest @ ..] => rest,
+            _ => i,
+        };
+        matches!(i, [0x80, m, .., 0] if m >> 3 & 7 == 7 && m >> 6 != 3)
+    };
+    (call.saturating_sub(EMPTY_REACH).max(1)..call)
+        .rev()
+        .find(|&at| matches!(code[at], [0x0F, 0x84, _, _, _, _]) && cmp(code[at - 1]))
 }
 
 /// [`Search`] of this build's sidebar render.
@@ -181,13 +184,13 @@ pub fn search(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<Search> {
     let whole: Vec<u8> = code.concat();
     let (view_slot, query) =
         query_of(&whole).ok_or("the render does not clone the search's text as expected")?;
-    let last_push = steps
+    // What builds the item: the function of the render's that names its title.
+    let empties = ix.literal(b"USER_SETTINGS_NO_SEARCH_RESULTS_TITLE");
+    let call = steps
         .iter()
-        .rposition(|step| step.op == Op::Call(rows.push))
-        .ok_or("the render pushes no row")?;
-    let test = sections_test_of(&code[last_push + 1..])
-        .map(|at| last_push + 1 + at)
-        .ok_or("no one test says whether a section is listed")?;
+        .position(|step| matches!(step.op, Op::Call(to) if empties.iter().any(|f| f.start == to)))
+        .ok_or("the render builds no empty search state")?;
+    let jump = empty_jump_of(&code, call).ok_or("the empty search state has no check")?;
     let start = steps
         .iter()
         .map(|step| step.at)
@@ -202,13 +205,13 @@ pub fn search(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<Search> {
         render: (rva(start), rva(end)),
         view_slot,
         query,
-        sections_test: rva(steps[test].at),
+        empty_jump: rva(steps[jump].at),
     })
 }
 
 #[cfg(test)]
 mod search_tests {
-    use super::{query_of, sections_test_of};
+    use super::{empty_jump_of, query_of};
 
     /// The clone as in Stable 2.0.102170's render: the view at `rbp + 0x1d58`, the query at
     /// `+0x198`.
@@ -230,17 +233,22 @@ mod search_tests {
     }
 
     #[test]
-    fn the_sections_test_is_the_one_pair() {
-        let test: &[u8] = &[0x48, 0x85, 0xF6];
-        let setne: &[u8] = &[0x0F, 0x95, 0xC2];
-        let other: &[u8] = &[0xB1, 0x01];
-        assert_eq!(sections_test_of(&[other, test, setne, other]), Some(1));
-        // `test rax, rcx` is no test for a value, and two pairs name none.
-        let two: &[u8] = &[0x48, 0x85, 0xC8];
-        assert_eq!(sections_test_of(&[two, setne]), None);
-        assert_eq!(sections_test_of(&[test, setne, other, test, setne]), None);
-        // A pair before another test compares two options.
-        assert_eq!(sections_test_of(&[test, setne, test, test, setne]), Some(3));
+    fn the_empty_states_jump_follows_the_last_check_before_its_builder() {
+        let by_frame: &[u8] = &[0x80, 0xBD, 0x19, 0x14, 0, 0, 0];
+        let by_result: &[u8] = &[0x80, 0x78, 0x71, 0];
+        let je: &[u8] = &[0x0F, 0x84, 1, 0, 0, 0];
+        let call: &[u8] = &[0xE8, 0, 0, 0, 0];
+        for cmp in [by_frame, by_result] {
+            assert_eq!(empty_jump_of(&[cmp, je, call, call], 3), Some(1));
+        }
+        assert_eq!(
+            empty_jump_of(&[by_frame, je, by_result, je, call], 4),
+            Some(3)
+        );
+        // A test against another value, or of a register, is not the check.
+        let other: &[u8] = &[0x80, 0xBD, 0x19, 0x14, 0, 0, 0x19];
+        let register: &[u8] = &[0x80, 0xF9, 0];
+        assert_eq!(empty_jump_of(&[other, je, register, je, call], 4), None);
     }
 }
 

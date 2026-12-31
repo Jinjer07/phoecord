@@ -1420,57 +1420,79 @@ extern "C" fn on_list(list: usize, frame: usize, from: usize) {
     entered(list, query.as_deref());
 }
 
-/// Replaces the render's `test reg, reg; setne dl` at `site`, which says in `dl` whether any
-/// section is listed, with a call of a stub: the same two instructions, then
-/// [`sections_entry`], which says yes where a search leaves none of the client's and matches one
-/// of PhoeCord's. Without that the sidebar shows "No search results found" over the rows.
+#[cfg(windows)]
+/// Replaces the render's `je` at `site`, which leaves out its "No search results found" item,
+/// with a `jmp` to a stub that also leaves it out where the search matches a page of
+/// PhoeCord's.
 ///
 /// # Safety
-/// `site` must be that pair of this running client's sidebar render, `at` its search
+/// `site` must be that jump of this running client's sidebar render, `at` its search
 /// ([`phoecord_sigs::table::settings::Search`]), and the section's state prepared.
-#[cfg(windows)]
 pub unsafe fn install_search(site: usize, at: SearchAt) -> Result<(), HookError> {
     let _ = SEARCH.set(at);
     let mut code = [0u8; 6];
-    if !ProcessMemory.read(site, &mut code)
-        || !matches!(code, [0x48 | 0x4D, 0x85, _, 0x0F, 0x95, 0xC2])
-    {
+    let [0x0F, 0x84, a, b, c, d] = (if ProcessMemory.read(site, &mut code) {
+        code
+    } else {
+        [0; 6]
+    }) else {
         return Err(HookError::Detour(
-            "the sections' test is not test, setne dl".into(),
+            "the empty state's jump is not a je rel32".into(),
         ));
-    }
+    };
+    let taken = (site + 6)
+        .checked_add_signed(i32::from_le_bytes([a, b, c, d]) as isize)
+        .ok_or_else(|| HookError::Detour("the empty state's jump leaves the image".into()))?;
     let stub = alloc_near(site)
-        .ok_or_else(|| HookError::Detour("no memory within reach of the test".into()))?;
-    let body = sections_stub(code, sections_entry as *const () as u64);
+        .ok_or_else(|| HookError::Detour("no memory within reach of the jump".into()))?;
+    let body = empty_stub(
+        taken as u64,
+        (site + 6) as u64,
+        empty_entry as *const () as u64,
+    );
     // SAFETY: `stub` is a fresh read-write-execute page of ours, longer than `body`.
     unsafe { std::ptr::copy_nonoverlapping(body.as_ptr(), stub as *mut u8, body.len()) };
-    let patch = call_patch(site, stub)
-        .ok_or_else(|| HookError::Detour("the stub is out of a call's reach".into()))?;
-    // SAFETY: forwarded from the caller's contract; the six bytes of the two instructions.
+    let mut patch = call_patch(site, stub)
+        .ok_or_else(|| HookError::Detour("the stub is out of a jump's reach".into()))?;
+    // `jmp rel32`, as far as the `call rel32` it was made for.
+    patch[0] = 0xE9;
+    // SAFETY: forwarded from the caller's contract; the six bytes of the jump.
     unsafe { write_code(site, &patch) }
 }
 
-/// The stub of [`install_search`]: the client's two instructions `code`, then
-/// `jmp qword ptr [rip + 0]` to `target`, which returns for them. No register is used.
+/// The stub of [`install_search`], entered with the flags of the render's check. Where it said
+/// there are results, on to `taken` as the client's `je` did. Else `hook` is called: it returns
+/// with the zero flag set for a match of PhoeCord's, which goes to `taken` too; the rest goes
+/// on to `next`, where the empty state is built. No register is used.
 #[cfg(windows)]
-fn sections_stub(code: [u8; 6], target: u64) -> [u8; 20] {
-    let mut out = [0u8; 20];
-    out[..6].copy_from_slice(&code);
-    out[6..12].copy_from_slice(&[0xFF, 0x25, 0, 0, 0, 0]);
-    out[12..].copy_from_slice(&target.to_le_bytes());
+fn empty_stub(taken: u64, next: u64, hook: u64) -> [u8; 62] {
+    // `jmp qword ptr [rip + 0]` and its address.
+    let jump = |to: u64| {
+        let mut out = [0xFF, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        out[6..].copy_from_slice(&to.to_le_bytes());
+        out
+    };
+    let mut out = [0u8; 62];
+    // jnz past the first jump.
+    out[..2].copy_from_slice(&[0x75, 0x0E]);
+    out[2..16].copy_from_slice(&jump(taken));
+    // call qword ptr [rip + 2]; jmp past the hook's address.
+    out[16..24].copy_from_slice(&[0xFF, 0x15, 2, 0, 0, 0, 0xEB, 0x08]);
+    out[24..32].copy_from_slice(&hook.to_le_bytes());
+    // jnz to the last jump.
+    out[32..34].copy_from_slice(&[0x75, 0x0E]);
+    out[34..48].copy_from_slice(&jump(taken));
+    out[48..].copy_from_slice(&jump(next));
     out
 }
 
-/// Where [`sections_stub`] jumps to, in the middle of the render: nothing is touched where `dl`
-/// already says yes. Else every register a call may change is kept (the render still holds
-/// values in them), and the low byte of the saved `rdx` takes the hook's answer. The patched
-/// `call` leaves the stack 8 off; seven pushes and `sub rsp, 0x80` align it.
 #[cfg(windows)]
+/// What [`empty_stub`] calls, in the middle of the render: every register a call may change is
+/// kept, and the zero flag says whether the hook matched. The call leaves the stack 8 off;
+/// seven pushes and `sub rsp, 0x80` align it. `pop` changes no flag.
 #[unsafe(naked)]
-unsafe extern "C" fn sections_entry() {
+unsafe extern "C" fn empty_entry() {
     std::arch::naked_asm!(
-        "test dl, dl",
-        "jnz 2f",
         "push rax",
         "push rcx",
         "push rdx",
@@ -1487,7 +1509,6 @@ unsafe extern "C" fn sections_entry() {
         "movups [rsp + 0x70], xmm5",
         "mov rcx, rbp",
         "call {hook}",
-        "mov byte ptr [rsp + 0xa0], al",
         "movups xmm0, [rsp + 0x20]",
         "movups xmm1, [rsp + 0x30]",
         "movups xmm2, [rsp + 0x40]",
@@ -1495,6 +1516,7 @@ unsafe extern "C" fn sections_entry() {
         "movups xmm4, [rsp + 0x60]",
         "movups xmm5, [rsp + 0x70]",
         "add rsp, 0x80",
+        "cmp al, 1",
         "pop r11",
         "pop r10",
         "pop r9",
@@ -1502,15 +1524,14 @@ unsafe extern "C" fn sections_entry() {
         "pop rdx",
         "pop rcx",
         "pop rax",
-        "2:",
         "ret",
-        hook = sym on_sections,
+        hook = sym on_empty,
     );
 }
 
 /// 1 where a search matches a page of PhoeCord's that can be listed.
 #[cfg(windows)]
-extern "C" fn on_sections(frame: usize) -> u8 {
+extern "C" fn on_empty(frame: usize) -> u8 {
     let (Some(state), Some(at)) = (STATE.get(), SEARCH.get()) else {
         return 0;
     };
