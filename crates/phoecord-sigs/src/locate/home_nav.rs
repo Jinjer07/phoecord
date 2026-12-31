@@ -25,6 +25,9 @@ pub const SLOT_RENDER: usize = 0x8;
 /// The slot's size.
 pub const SLOT_SIZE: usize = 0x30;
 const SLOT_HEIGHT: usize = 0x28;
+/// What a row's miss says where the build has no such row at all: Canary 2.0.102299 dropped the
+/// "In case you missed it" page, its row with it. There is nothing to hide then.
+pub const GONE: &str = "the build has no such row";
 const SLOT_ORDER: usize = 0x2c;
 
 /// One row's slot: its address and the `visible` function it holds, `0` for none.
@@ -63,6 +66,14 @@ impl Row {
         }
     }
 
+    /// A name only the row's own page has, where the row may be gone from a build.
+    fn page(self) -> Option<&'static [u8]> {
+        match self {
+            Row::Icymi => Some(b"discord_desktop_inbox::nav::icymi::"),
+            _ => None,
+        }
+    }
+
     fn mark(self) -> Mark {
         match self {
             Row::Nitro => Mark::Text(b"dm-nitro-row-anchor"),
@@ -85,6 +96,9 @@ pub fn nav_slot(ix: &Index<'_>, row: Row) -> Found<NavSlot> {
         Mark::Source(file) => ix.source(file).iter().map(|f| f.start).collect(),
     };
     if renders.is_empty() {
+        if row.page().is_some_and(|page| ix.text(page).is_empty()) {
+            return Err(format!("{}: {GONE}", row.name()));
+        }
         return Err(format!("{}: its render was not found", row.name()));
     }
     let image = ix.image;

@@ -387,7 +387,8 @@ pub fn runtime(image: &Image<'_>, targets: &Targets) -> Runtime {
     {
         let elsewhere = elsewhere(name, abi, elf);
         // A build from before the new channel list has no voice name view.
-        let older = matches!(&found, Err(e) if e == crate::locate::voice_name_view::NO_VIEW);
+        let older = matches!(&found, Err(e) if e == crate::locate::voice_name_view::NO_VIEW
+            || e.ends_with(crate::locate::home_nav::GONE));
         let line = (format!("plugin {name}"), found);
         if elsewhere || older {
             optional.push(line);
