@@ -502,10 +502,24 @@ fn are_copies(ix: &Index<'_>, found: &[(usize, usize)]) -> bool {
 /// The vtable `schedule` gives its closure, and the closure's `call_once`.
 fn frame_closure<'ix>(ix: &'ix Index<'_>, schedule: usize) -> Found<(usize, Func<'ix>)> {
     let image = ix.image;
-    let vtables = ix
-        .func(schedule)?
-        .loads()
-        .into_iter()
+    let func = ix.func(schedule)?;
+    // A Mach-O `adrp` alone names only a page; macOS Canary 2.0.102295 has a vtable of the same
+    // shape at the start of the page its panic `Location` sits on, so that page is no load here.
+    let bare_page = |step: &Step| {
+        image.format == crate::image::Format::MachO
+            && matches!(
+                step.native,
+                crate::index::Native::Arm64(crate::arm64::Insn::Adrp { .. })
+            )
+    };
+    let vtables = func
+        .steps()
+        .iter()
+        .filter(|step| !bare_page(step))
+        .filter_map(|step| match step.op {
+            Op::Addr { target, .. } | Op::Global { target, .. } => Some(target),
+            _ => None,
+        })
         .filter(|&vtable| {
             let read = |at: usize| image.read_usize(vtable.checked_add(at)?);
             read(8) == Some(0x10)
