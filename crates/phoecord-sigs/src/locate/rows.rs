@@ -217,7 +217,18 @@ fn name_builder(ix: &Index<'_>, anchors: &[usize]) -> Found<MemberRow> {
     let builders = if ix.isa == Isa::Aarch64 {
         arm64_builders(ix, &rows, anchors, &starts, first)?
     } else {
-        vec![most_handed(NEAR, false).or_else(|err| most_handed(ID_REACH, true).map_err(|_| err))?]
+        let handed =
+            most_handed(NEAR, false).or_else(|err| most_handed(ID_REACH, true).map_err(|_| err));
+        // Linux Canary 2.0.102293 on hands the id to a string helper of many callers more often
+        // than to the builder: there the one function naming the name group that the rows alone
+        // call, and hand the id, is taken.
+        match handed {
+            Ok(builder) if names_group(ix, builder) => vec![builder],
+            handed => match named_builder(ix, &rows, anchors, &starts, first) {
+                Some(named) => vec![named],
+                None => vec![handed?],
+            },
+        }
     };
     let (builder, copies) = (builders[0], builders[1..].to_vec());
     let func = ix.func(builder)?;
@@ -332,6 +343,44 @@ fn arm64_builders(
             builders.len()
         )),
     }
+}
+
+/// On x86-64, the function naming [`NAME_GROUP`] that the rows alone call and hand the id, where
+/// one is handed it by more rows than any other (Linux Canary 2.0.102293: three rows, beside two
+/// helpers of one row each).
+fn named_builder(
+    ix: &Index<'_>,
+    rows: &[Func<'_>],
+    anchors: &[usize],
+    formatters: &[usize],
+    first: Reg,
+) -> Option<usize> {
+    let handed = rows
+        .iter()
+        .flat_map(|row| handed_id(ix, row, anchors, formatters, first, ID_REACH))
+        .collect::<Vec<_>>();
+    let mut named = loaders(ix, &ix.literal_bases(NAME_GROUP))
+        .iter()
+        .map(|func| {
+            let given = handed.iter().filter(|&&to| to == func.start).count();
+            (given, func.start, func.flat_call_sites().len())
+        })
+        .filter(|&(given, _, calls)| given > 0 && given == calls)
+        .collect::<Vec<_>>();
+    named.sort_unstable_by_key(|&(given, start, _)| (std::cmp::Reverse(given), start));
+    match named[..] {
+        [(most, builder, _), ref rest @ ..] if most >= 2 && rest.iter().all(|r| r.0 < most) => {
+            Some(builder)
+        }
+        _ => None,
+    }
+}
+
+/// Whether `builder` loads [`NAME_GROUP`].
+fn names_group(ix: &Index<'_>, builder: usize) -> bool {
+    loaders(ix, &ix.literal_bases(NAME_GROUP))
+        .iter()
+        .any(|func| func.start == builder)
 }
 
 /// Whether two arm64 functions run the same instructions, whatever addresses those reach: a copy's
