@@ -3999,7 +3999,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "phoecord-android-bridge"
-version = "1.6.25"
+version = "1.6.26"
 dependencies = [
  "anyhow",
  "memchr",
@@ -4015,7 +4015,7 @@ dependencies = [
 
 [[package]]
 name = "phoecord-android-check"
-version = "1.6.25"
+version = "1.6.26"
 dependencies = [
  "anyhow",
  "memchr",
@@ -4028,7 +4028,7 @@ dependencies = [
 
 [[package]]
 name = "phoecord-android-install"
-version = "1.6.25"
+version = "1.6.26"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.4",
@@ -4047,7 +4047,7 @@ dependencies = [
 
 [[package]]
 name = "phoecord-android-patcher"
-version = "1.6.25"
+version = "1.6.26"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -4066,14 +4066,14 @@ dependencies = [
 
 [[package]]
 name = "phoecord-android-ui"
-version = "1.6.25"
+version = "1.6.26"
 dependencies = [
  "memchr",
 ]
 
 [[package]]
 name = "phoecord-android-web"
-version = "1.6.25"
+version = "1.6.26"
 dependencies = [
  "anyhow",
  "js-sys",
@@ -4084,7 +4084,7 @@ dependencies = [
 
 [[package]]
 name = "phoecord-bypass"
-version = "1.6.25"
+version = "1.6.26"
 dependencies = [
  "serde",
  "serde_json",
@@ -4093,7 +4093,7 @@ dependencies = [
 
 [[package]]
 name = "phoecord-catalog"
-version = "1.6.25"
+version = "1.6.26"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -4117,7 +4117,7 @@ dependencies = [
 
 [[package]]
 name = "phoecord-cli"
-version = "1.6.25"
+version = "1.6.26"
 dependencies = [
  "anyhow",
  "clap",
@@ -4152,7 +4152,7 @@ dependencies = [
 
 [[package]]
 name = "phoecord-core"
-version = "1.6.25"
+version = "1.6.26"
 dependencies = [
  "anyhow",
  "flate2",
@@ -4162,7 +4162,7 @@ dependencies = [
 
 [[package]]
 name = "phoecord-flow"
-version = "1.6.25"
+version = "1.6.26"
 dependencies = [
  "base64 0.23.1",
  "blake2",
@@ -4180,7 +4180,7 @@ dependencies = [
 
 [[package]]
 name = "phoecord-i18n"
-version = "1.6.25"
+version = "1.6.26"
 dependencies = [
  "fluent-bundle",
  "sys-locale",
@@ -4190,7 +4190,7 @@ dependencies = [
 
 [[package]]
 name = "phoecord-installer"
-version = "1.6.25"
+version = "1.6.26"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -4222,7 +4222,7 @@ dependencies = [
 
 [[package]]
 name = "phoecord-installer-gui"
-version = "1.6.25"
+version = "1.6.26"
 dependencies = [
  "anyhow",
  "dirs",
@@ -4252,7 +4252,7 @@ dependencies = [
 
 [[package]]
 name = "phoecord-loader"
-version = "1.6.25"
+version = "1.6.26"
 dependencies = [
  "base64 0.23.1",
  "iced-x86",
@@ -4282,7 +4282,7 @@ dependencies = [
 
 [[package]]
 name = "phoecord-loader-android"
-version = "1.6.25"
+version = "1.6.26"
 dependencies = [
  "anyhow",
  "jni-sys 0.4.1",
@@ -4301,7 +4301,7 @@ dependencies = [
 
 [[package]]
 name = "phoecord-plugin-runtime"
-version = "1.6.25"
+version = "1.6.26"
 dependencies = [
  "notify",
  "phoecord-core",
@@ -4318,7 +4318,7 @@ dependencies = [
 
 [[package]]
 name = "phoecord-plugin-sdk"
-version = "1.6.25"
+version = "1.6.26"
 dependencies = [
  "phoecord-plugin-sdk-macros",
  "wit-bindgen 0.64.1",
@@ -4326,11 +4326,11 @@ dependencies = [
 
 [[package]]
 name = "phoecord-plugin-sdk-macros"
-version = "1.6.25"
+version = "1.6.26"
 
 [[package]]
 name = "phoecord-plugins"
-version = "1.6.25"
+version = "1.6.26"
 dependencies = [
  "image",
  "jiff",
@@ -4348,7 +4348,7 @@ dependencies = [
 
 [[package]]
 name = "phoecord-proxy"
-version = "1.6.25"
+version = "1.6.26"
 dependencies = [
  "anyhow",
  "bytes",
@@ -4387,7 +4387,7 @@ dependencies = [
 
 [[package]]
 name = "phoecord-root-module"
-version = "1.6.25"
+version = "1.6.26"
 dependencies = [
  "jni-sys 0.4.1",
  "libc",
@@ -4395,7 +4395,7 @@ dependencies = [
 
 [[package]]
 name = "phoecord-sigs"
-version = "1.6.25"
+version = "1.6.26"
 dependencies = [
  "iced-x86",
  "memchr",
@@ -4405,7 +4405,7 @@ dependencies = [
 
 [[package]]
 name = "phoecord-transport"
-version = "1.6.25"
+version = "1.6.26"
 dependencies = [
  "anyhow",
  "dirs",
