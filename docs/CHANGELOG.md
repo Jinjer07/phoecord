@@ -6,7 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
-- macOS: SuperReactionTweaks can open the reaction picker with Super Reaction on, to try with `PHOECORD_MAC_TRY=super_reaction` (#1657). It needs Nitro. Without the variable the picker opens as before; `alwaysSuper` works either way. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
+- macOS: SuperReactionTweaks can open the reaction picker with Super Reaction on, to try with `PHOECORD_MAC_TRY=super_reaction` (#1657). It needs Nitro. Without the variable the picker opens as before; `alwaysSuper` works either way. Found in the files of Stable 2.0.102170 and Canary 2.0.102275 to 2.0.102307, not tried live.
 - macOS: SoundboardToVoice can be tried with `PHOECORD_MAC_TRY=soundboard_to_voice` (#1657): a soundboard click plays the sound into your microphone. The place is found in the voice engine of Stable 2.0.102170 and Canary 2.0.102275. Not where Discord runs its voice engine in a process of its own. Not tried live.
 - macOS: MessageLogger's red text and earlier versions can be put inside the message's own text with `PHOECORD_MAC_TRY=message_body` (#1657). Without it they stay on the row, as before. Found in the files of Stable 2.0.102170 and Canary 2.0.102275, not tried live.
 - macOS: BetterFolders can be tried with `PHOECORD_MAC_TRY=better_folders` (#1657): on Stable 2.0.102170 an open folder's column, `serverColumns` and the settings that open and close folders (`closeOthers` and the others). On Canary 2.0.102275 only those settings: there is no column there, as on Windows and Linux (#1646). From Canary 2.0.102293 on it does nothing yet, as the server list's render gives a UI node there. Not tried live.
@@ -16,6 +16,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Fixed
 
+- macOS (Apple Silicon) Canary 2.0.102297 to 2.0.102307: PhoeCord finds what gives the server list's entries their tooltips again, in the client's files. No plugin uses it on a Mac yet.
 - macOS (Apple Silicon) Canary 2.0.102295 to 2.0.102307: PhoeCord finds the DM list's rows and the account panel again, both built another way there (#1657). What is tried with `PHOECORD_MAC_TRY` goes in there too: UserVoiceShow's badge in the DM list (`dm_name`), SpotifyControls' player (`spotify_player`), GameActivityToggle's button (`panel_buttons`) and CallTimer's time (`call_timer_stack`). Not tried live.
 - macOS (Apple Silicon) Canary 2.0.102307: PhoeCord finds how Discord colours a voice user's name again, for RoleColorEverywhere's `voiceUsers` and what else draws on that row (#1840). Not tried live.
 - Discord's settings, closed on one of PhoeCord's pages and opened again, showed Account while the sidebar still highlighted PhoeCord's page. The highlight now goes by the page that is shown.
@@ -187,7 +188,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Fixed
 
-- macOS: the check for Go Live in HD is found on Canary 2.0.102275 again, in the client's files; Stable 2.0.102170 had it already. Not tried live.
+- macOS: the check for Go Live in HD is found on Canary 2.0.102275 to 2.0.102307 again, in the client's files; Stable 2.0.102170 had it already. Not tried live.
 
 ## [1.6.24] - 2026-12-30
 

@@ -177,9 +177,11 @@ const COPY_MOST: u64 = 0x200;
 
 /// The calls of the tooltip's builder in `func` whose settings, in `func`'s frame, have the
 /// placement `RIGHT`: `func` stores it into a byte of its frame and copies that on with
-/// `memcpy(dst, src, len)` until a call takes a pointer into the last copy.
+/// `memcpy(dst, src, len)`, on arm64 through `q` registers (macOS Canary 2.0.102297), until a call
+/// takes a pointer into the last copy.
 fn settings_right(ix: &Index<'_>, func: &Func<'_>) -> Vec<Tooltip> {
-    if !matches!(ix.isa, Isa::X86_64 { .. }) {
+    let arm64 = ix.isa == Isa::Aarch64;
+    if !arm64 && !matches!(ix.isa, Isa::X86_64 { .. }) {
         return Vec::new();
     }
     let arg = |regs: &flow::Regs, at: usize| {
@@ -191,8 +193,33 @@ fn settings_right(ix: &Index<'_>, func: &Func<'_>) -> Vec<Tooltip> {
     };
     // Where in the frame `RIGHT` was stored or copied to, the latest last.
     let mut right: Vec<isize> = Vec::new();
+    // On arm64, where in each `q` register it is.
+    let mut quads = [None; 32];
     let mut found = Vec::new();
-    flow::walk(ix.isa, &framed_steps(func), |_, step, regs| match step.op {
+    let steps = framed_steps(func);
+    flow::walk(ix.isa, &steps, |index, step, regs| match step.op {
+        _ if arm64 && quad_move(word(ix, step.at)).is_some() => {
+            let Some(moved) = quad_move(word(ix, step.at)) else {
+                return;
+            };
+            let base = match regs[usize::from(moved.base)] {
+                Val::Stack(base) => Some(base),
+                _ => None,
+            };
+            for (quad, offset) in moved.quads.into_iter().flatten() {
+                let at = base.map(|base| base + offset);
+                if !moved.store {
+                    quads[quad] = at.and_then(|at| {
+                        let mut kept = right.iter().rev();
+                        kept.find(|&&kept| (at..at + QUAD).contains(&kept))
+                            .map(|kept| kept - at)
+                    });
+                } else if let Some(at) = at {
+                    right.retain(|kept| !(at..at + QUAD).contains(kept));
+                    right.extend(quads[quad].map(|within| at + within));
+                }
+            }
+        }
         Op::Store {
             value,
             base,
@@ -235,19 +262,27 @@ fn settings_right(ix: &Index<'_>, func: &Func<'_>) -> Vec<Tooltip> {
                 .filter_map(|at| Some((at, arg(regs, at)?)))
                 .filter(|&(_, start)| start <= last && last < start + SETTINGS)
                 .max_by_key(|&(_, start)| start);
+            // Through a branch island the step is the island's `b`: the `bl` follows the step before.
+            let calls_at = |at| word(ix, at) >> 26 == 0b10_0101;
+            let site = match index.checked_sub(1).map(|before| steps[before].at + 4) {
+                Some(next) if arm64 && !calls_at(step.at) => next,
+                _ => step.at,
+            };
             // A call the loader can point elsewhere: `call rel32`, or on Linux also
             // `call [rip + slot]`.
             let call = match (step.op, ix.image.read(step.at, 2)) {
                 (Op::Call(target), Some([0xE8, _])) => ix.func(target).is_ok(),
                 (_, Some([0xFF, 0x15])) => ix.isa == Isa::X86_64 { win64: false },
+                (Op::Call(_), _) => arm64 && calls_at(site),
                 _ => false,
             };
             if let Some((at, start)) = settings
                 && call
             {
                 found.push(Tooltip {
-                    entry: step.at,
-                    placement: at - 1,
+                    entry: site,
+                    // Past the return slot, which arm64 passes beside the arguments.
+                    placement: if arm64 { at } else { at - 1 },
                     field: usize::try_from(last - start).ok(),
                 });
                 right.clear();
@@ -256,6 +291,53 @@ fn settings_right(ix: &Index<'_>, func: &Func<'_>) -> Vec<Tooltip> {
         _ => {}
     });
     found
+}
+
+/// How many bytes a `q` register holds.
+const QUAD: isize = 16;
+
+/// A load or store of one or two whole `q` registers.
+struct QuadMove {
+    store: bool,
+    base: Reg,
+    /// Each register with its offset from `base`.
+    quads: [Option<(usize, isize)>; 2],
+}
+
+/// The instruction at `at`, 0 where there is none.
+fn word(ix: &Index<'_>, at: usize) -> u32 {
+    let bytes = ix.image.read(at, 4).and_then(|b| b.try_into().ok());
+    bytes.map_or(0, u32::from_le_bytes)
+}
+
+/// Reads `ldp`, `stp`, `ldr`, `str`, `ldur` and `stur` of `q` registers without writeback.
+fn quad_move(word: u32) -> Option<QuadMove> {
+    let field = |low: u32, bits: u32| (word >> low) & ((1 << bits) - 1);
+    let signed = |low: u32, bits: u32| {
+        let value = field(low, bits) as isize;
+        value - ((value >> (bits - 1)) << bits)
+    };
+    let first = field(0, 5) as usize;
+    let (store, quads) = match (word & 0xFFC0_0000, word & 0xFFE0_0C00) {
+        (pair @ (0xAD40_0000 | 0xAD00_0000), _) => {
+            let at = signed(15, 7) * QUAD;
+            let second = (field(10, 5) as usize, at + QUAD);
+            (pair == 0xAD00_0000, [Some((first, at)), Some(second)])
+        }
+        (one @ (0x3DC0_0000 | 0x3D80_0000), _) => {
+            let at = field(10, 12) as isize * QUAD;
+            (one == 0x3D80_0000, [Some((first, at)), None])
+        }
+        (_, one @ (0x3CC0_0000 | 0x3C80_0000)) => {
+            (one == 0x3C80_0000, [Some((first, signed(12, 9))), None])
+        }
+        _ => return None,
+    };
+    Some(QuadMove {
+        store,
+        base: field(5, 5) as Reg,
+        quads,
+    })
 }
 
 /// Whether every caller of `entry` has it put the tooltip at the right.
@@ -1710,6 +1792,64 @@ mod tests {
             assert_eq!(tip.entry, site);
         }
         found
+    }
+
+    /// macOS Canary 2.0.102297's helper, cut short: the side stored into the settings, copied on
+    /// through a `q` register, and the builder called through a branch island.
+    #[test]
+    fn arm64_follows_the_side_through_q_registers_to_the_builders_call() {
+        use crate::index::test_image::arm64_functions;
+        let read = |side: u32, load: u32| {
+            let code = [
+                0xD110_03FF,               // sub sp, sp, #0x400
+                0x5280_0008 | (side << 5), // mov w8, #side
+                0x3902_CBE8,               // strb w8, [sp, #0xb2]
+                load,
+                0x3D80_AFE1, // str q1, [sp, #0x2b0]
+                0x9100_43E8, // add x8, sp, #0x10
+                0x9107_43E0, // add x0, sp, #0x1d0
+                0x9107_83E1, // add x1, sp, #0x1e0
+                0x9108_23E2, // add x2, sp, #0x208
+                0x9400_0003, // bl the island
+                0x9110_03FF, // add sp, sp, #0x400
+                0xD65F_03C0, // ret
+                0x1400_0001, // b the builder
+                0xB400_0020, // the builder: cbz x0, +4
+                0xD65F_03C0, // ret
+            ];
+            arm64_functions(&code, &[0, 12, 13], |ix| {
+                settings_right(ix, &ix.func(BASE).unwrap())
+            })
+        };
+        let copied = 0x3DC0_2FE1; // ldr q1, [sp, #0xb0]
+        assert_eq!(
+            read(3, copied),
+            [Tooltip {
+                entry: BASE + 4 * 9,
+                placement: 2,
+                field: Some(0xAA),
+            }]
+        );
+        // Another side, and a copy of what is beside it.
+        assert!(read(1, copied).is_empty());
+        assert!(read(3, 0x3DC0_33E1).is_empty()); // ldr q1, [sp, #0xc0]
+    }
+
+    #[test]
+    fn whole_q_registers_are_read_as_copies() {
+        let read = |word| quad_move(word).map(|m| (m.store, m.base, m.quads));
+        // stp q1, q2, [x22, #0x340]
+        let pair = 0xAD00_0000 | (52 << 15) | (2 << 10) | (22 << 5) | 1;
+        assert_eq!(
+            read(pair),
+            Some((true, 22, [Some((1, 0x340)), Some((2, 0x350))]))
+        );
+        assert_eq!(
+            read(0x3CDF_03A0),
+            Some((false, 29, [Some((0, -0x10)), None]))
+        ); // ldur q0, [x29, #-0x10]
+        assert_eq!(read(0xF940_0000), None); // ldr x0, [x0]
+        assert_eq!(read(0x3D40_0000), None); // ldr b0, [x0]
     }
 
     #[test]
