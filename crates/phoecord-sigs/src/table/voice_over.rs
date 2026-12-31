@@ -342,7 +342,8 @@ mod tests {
             .filter(|insn| insn.mnemonic() == Mnemonic::Call)
             .map(|insn| insn.near_branch_target() as usize)
             .nth(1);
-        assert_eq!(made_of(&twice, node), last);
+        let twice_last = twice.last().map(|call| call.near_branch_target() as usize);
+        assert_eq!(made_of(&twice, node), twice_last);
         // mov esi, eax: `rsi` is no longer the slot.
         assert_eq!(made_of(&render(&[0x89, 0xc6]), None), None);
     }
