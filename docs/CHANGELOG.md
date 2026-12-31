@@ -25,6 +25,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 - Discord's settings search finds PhoeCord's pages on Linux too, and on Windows Canary 2.0.102293 and 2.0.102295, where the client keeps the settings view in a register (#1819, #1820, #1824, #1800, #1801). Typing "Plugins", "Themes" or "PhoeCord" lists the rows that match, also when nothing of Discord's matches. Found in the files of Windows Stable 2.0.102170, Linux Stable 2.0.102204 and Canary 2.0.102280 to 2.0.102307, not seen live. macOS still keeps all rows or none.
 - Canary 2.0.102307 (Windows and Linux): the chat bar's gift button that HideComposerButtons hides is found again (#1838, #1839), and the build is on the list of supported Canary builds. Found in the files of the build, not tried live.
+- Canary 2.0.102310 (Windows): InstantScreenshare can start Go Live with a camera or a capture card as the source again, where the Go Live window keeps its settings in another place (#1846), and the build is on the list of supported Canary builds (Linux finds everything as it was). Found in the files of the build, not tried live.
 
 ## [1.6.26] - 2026-12-31
 
