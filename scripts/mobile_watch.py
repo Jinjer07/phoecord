@@ -122,7 +122,7 @@ def report(p, version, known):
             f"{p['store'][0].upper()}{p['store'][1:]} has Discord {version} for {p['name']}. "
             f"PhoeCord has not been tried on it.\n\n{p['check']}"
             f"If it works, add the version to `signatures/{p['tried']}` and close this issue as completed: "
-            "#discord-apk-builds is told then. If it does not, write here what is missing."
+            "#discord-builds is told then. If it does not, write here what is missing."
         )
     return {"name": p["name"], "prefix": prefix, "title": f"{prefix}: {state}", "body": body,
             "tried": known, "works": p["works"]}
