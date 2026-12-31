@@ -37,6 +37,8 @@ const ALL: &[u8] = b"ALL_TAB_LABEL";
 const FRIEND: u64 = 1;
 /// The largest function that gathers the rows or one row of them.
 const GATHER: usize = 0x800;
+/// The largest function the list hands its key and rows to.
+const CACHE: usize = 0x2000;
 /// The largest function that gives a tab its text, and the most tabs it may have.
 const LABEL: usize = 0x600;
 const TABS: usize = 16;
@@ -80,8 +82,15 @@ pub fn friends_page(ix: &Index<'_>) -> Found<FriendsPage> {
     if keys.is_empty() && ix.isa == Isa::Aarch64 {
         keys = offset_cache_key(&steps);
     }
-    let (kept, key) = only(keys, "friends page cache key")?;
     let mut callees = list.calls();
+    let (kept, key) = match only(keys, "friends page cache key") {
+        Ok(found) => found,
+        Err(why) => {
+            let (helper, found) = cache_helper(ix, &list).ok_or(why)?;
+            callees.extend(helper.calls());
+            found
+        }
+    };
     callees.sort_unstable();
     callees.dedup();
     let callees = callees
@@ -148,6 +157,65 @@ pub fn friends_page(ix: &Index<'_>) -> Found<FriendsPage> {
         relationship,
         label: tab_label(ix),
     })
+}
+
+/// The function the list hands its page to first, which compares the page's key and gathers the
+/// rows when it differs (Canary 2.0.102299 on), with the key's place in the page.
+fn cache_helper<'ix>(ix: &'ix Index<'ix>, list: &Func<'ix>) -> Option<(Func<'ix>, (isize, isize))> {
+    let page = ix.isa.arg(1)?;
+    let first = ix.isa.arg(0)?;
+    let steps = crate::locate::seeded_steps(ix, list.steps(), &[(page, 0)]);
+    let regs = crate::locate::regs_of(ix, &steps);
+    // Handed the page itself, or (where the list keeps the page in its frame, Linux) a function
+    // only the list calls.
+    let mut helpers = steps
+        .iter()
+        .enumerate()
+        .filter_map(|(n, step)| match step.op {
+            Op::Call(callee) => {
+                let handed = crate::locate::arg_offset(regs[n][usize::from(first)]) == Some(0);
+                let only_list = || {
+                    ix.func(callee).is_ok_and(|func| {
+                        let callers = func.flat_callers();
+                        !callers.iter().any(|caller| caller.start != list.start)
+                    })
+                };
+                (handed || only_list()).then_some(callee)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    helpers.sort_unstable();
+    helpers.dedup();
+    let found = helpers
+        .into_iter()
+        .filter_map(|at| ix.func(at).ok())
+        .filter(|func| func.size() <= CACHE)
+        .filter_map(|func| {
+            let steps = crate::locate::fold_compares(func.steps());
+            let key = only(cache_key(&steps), "friends page cache key").ok()?;
+            // The key is the page's own: the first argument the helper is handed.
+            let seeded = crate::locate::seeded_steps(ix, steps, &[(first, 0)]);
+            let regs = crate::locate::regs_of(ix, &seeded);
+            let own = seeded.iter().enumerate().any(|(n, step)| match step.op {
+                Op::CmpMem {
+                    base,
+                    offset,
+                    size: 8,
+                    value: u64::MAX,
+                } => {
+                    offset == key.0
+                        && crate::locate::arg_offset(regs[n][usize::from(base)]) == Some(0)
+                }
+                _ => false,
+            });
+            own.then_some((func, key))
+        })
+        .collect::<Vec<_>>();
+    match <[_; 1]>::try_from(found) {
+        Ok([one]) => Some(one),
+        Err(_) => None,
+    }
 }
 
 /// The one function of at most `size` bytes that loads the text `needle`.
