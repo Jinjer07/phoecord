@@ -336,12 +336,12 @@ mod tests {
         // mov rcx, rsi; call: a second one, so which makes the element is not known.
         let twice = render(&[0x48, 0x89, 0xf1, 0xe8, 0, 0, 0, 0]);
         assert_eq!(made_of(&twice, None), None);
-        // Unless that one makes the element of a UI node.
+        // Unless that one (the second call of all) makes the element of a UI node.
         let node = twice
             .iter()
             .filter(|insn| insn.mnemonic() == Mnemonic::Call)
             .map(|insn| insn.near_branch_target() as usize)
-            .find(|&target| Some(target) != last);
+            .nth(1);
         assert_eq!(made_of(&twice, node), last);
         // mov esi, eax: `rsi` is no longer the slot.
         assert_eq!(made_of(&render(&[0x89, 0xc6]), None), None);
