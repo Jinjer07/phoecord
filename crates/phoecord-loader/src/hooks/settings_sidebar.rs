@@ -855,6 +855,38 @@ impl Sidebar {
         }
     }
 
+    /// The page of PhoeCord's to show as open in `list`: `selection`'s, unless the list
+    /// highlights a row of the client's that is not the carrier's. Then the client is on a page
+    /// of its own (the settings closed and opened again, which lands on Account), and the
+    /// selection is dropped. The list is kept by the client until its view changes, so this
+    /// cannot wait for the section's render, which comes after it ([`Selection::shown`]).
+    ///
+    /// # Safety
+    /// As [`Sidebar::extend`], and called before it: it clears the rows' highlight.
+    pub unsafe fn follow(
+        &self,
+        mem: &dyn Memory,
+        list: usize,
+        selection: &Selection,
+        query: Option<&str>,
+    ) -> Option<PhoeCordPage> {
+        let page = selection.current()?;
+        let searching = query.is_some_and(|query| !query.trim().is_empty());
+        let elsewhere = self.page_rows(mem, list, searching).is_ok_and(|rows| {
+            rows.iter().any(|row| {
+                let mut selected = [0];
+                row.page != carrier()
+                    && mem.read(row.item + ROW_SELECTED, &mut selected)
+                    && selected[0] != 0
+            })
+        });
+        if elsewhere {
+            selection.select(None);
+            return None;
+        }
+        Some(page)
+    }
+
     /// The client's page rows of `list`, in order.
     /// A list with nothing in it is the sidebar's only while `searching`.
     fn page_rows(
@@ -1613,14 +1645,12 @@ fn add_section(state: &State, list: usize, query: Option<&str>) {
     // SAFETY: forwarded from `prepare`'s contract. This is the client's UI thread, inside the
     // sidebar's render, and the list has not been given to the original yet.
     let added = unsafe {
-        state.sidebar.extend(
-            &ProcessMemory,
-            list,
-            &labels,
-            &pages,
-            SELECTION.current(),
-            query,
-        )
+        let selected = state
+            .sidebar
+            .follow(&ProcessMemory, list, &SELECTION, query);
+        state
+            .sidebar
+            .extend(&ProcessMemory, list, &labels, &pages, selected, query)
     };
     if !LOGGED.swap(true, Ordering::Relaxed) {
         (state.log)(&match added {

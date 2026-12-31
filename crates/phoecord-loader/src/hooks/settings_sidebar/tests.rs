@@ -205,6 +205,47 @@ fn an_item_of_kind_5_without_a_page_row_in_its_box_is_left_alone() {
     assert_eq!(list.items()[5].word(0x50), 0x10);
 }
 
+/// What the sidebar's render does with `selection` for `list`: the page it keeps open.
+fn follow(list: &mut List, selection: &Selection) -> Option<PhoeCordPage> {
+    // SAFETY: the list is a stand-in one, not extended yet.
+    unsafe { sidebar().follow(&ProcessMemory, list.address(), selection, None) }
+}
+
+/// The settings closed on a page of PhoeCord's and opened again: the client is on Account, and
+/// the list is built before the section's render, with the selection still standing.
+#[test]
+fn the_selection_goes_when_the_list_shows_a_page_of_the_clients() {
+    let selection = Selection::new();
+    selection.select(Some(PhoeCordPage::Themes));
+    let mut list = list();
+    assert_eq!(follow(&mut list, &selection), None);
+    assert_eq!(selection.current(), None);
+    assert_eq!(extend(&mut list, None), Ok(()));
+    assert_eq!(list.items()[1].byte(0xa2), 1, "Account keeps its highlight");
+
+    // The open row boxed with its sub-pages says the same.
+    let mut list = List::new();
+    list.push_open_row(1, 100);
+    list.push_row(CARRIER, 116, false);
+    selection.select(Some(PhoeCordPage::Themes));
+    assert_eq!(follow(&mut list, &selection), None);
+}
+
+#[test]
+fn the_selection_stays_while_the_client_is_on_the_carrier_page() {
+    let selection = Selection::new();
+    selection.select(Some(PhoeCordPage::Plugins));
+    let mut list = List::new();
+    list.push_row(1, 100, false);
+    list.push_open_row(CARRIER, 116);
+    assert_eq!(follow(&mut list, &selection), Some(PhoeCordPage::Plugins));
+    // No row highlighted (the carrier's accordion closing, a search) says nothing.
+    let mut list = List::new();
+    list.push_row(1, 100, false);
+    assert_eq!(follow(&mut list, &selection), Some(PhoeCordPage::Plugins));
+    assert_eq!(selection.current(), Some(PhoeCordPage::Plugins));
+}
+
 #[test]
 fn with_nothing_selected_the_clients_highlight_stays() {
     let mut list = list();
