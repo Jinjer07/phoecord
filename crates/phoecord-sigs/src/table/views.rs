@@ -1315,6 +1315,11 @@ pub struct DmName {
     /// arm64, where the recipient is read from the row's props.
     #[serde(default)]
     pub entries: Option<DmEntries>,
+    /// Where the row is built of UI nodes (Canary 2.0.102293 on): `site` adds the name box's node
+    /// to its parent with this `child_node(parent, child) -> parent`, as an RVA. The marks are
+    /// then nodes too, made with the member list's node functions (`MemberNodes`).
+    #[serde(default)]
+    pub node: Option<usize>,
 }
 
 /// The two functions `hooks::dm_name` hooks on arm64, as RVAs. The row's props name the
@@ -1356,6 +1361,7 @@ pub fn dm_name(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<DmName> {
         user: row.user,
         children: div_children(ix)?,
         entries: None,
+        node: row.node.map(rva),
     })
 }
 
@@ -1374,6 +1380,7 @@ fn dm_name_arm64(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<DmName> 
             row: rva(row.func),
             child: rva(child),
         }),
+        node: None,
     })
 }
 

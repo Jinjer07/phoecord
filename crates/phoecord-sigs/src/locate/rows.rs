@@ -91,6 +91,10 @@ pub struct DmRow {
     pub recipient: Recipient,
     /// x86 offset of the Window spill in the frame handed to the name hook.
     pub window: Option<usize>,
+    /// Where the row is built of UI nodes (Canary 2.0.102293 on): `site` is then the call adding
+    /// the name box's node to its parent, `child_node(parent, child) -> parent`, and this the
+    /// function it calls.
+    pub node: Option<usize>,
 }
 
 /// What [`DmRow`]'s `some` and `user` are offsets into.
@@ -1094,6 +1098,11 @@ fn dm_render<'ix>(ix: &'ix Index<'_>) -> Found<DmRender<'ix>> {
     })
 }
 
+/// The DM row's renderer: the function loading `dm-status`.
+pub(super) fn dm_row_func<'ix>(ix: &'ix Index<'_>) -> Found<Func<'ix>> {
+    dm_render(ix).map(|render| render.row)
+}
+
 pub(super) fn dm_app_accessor(ix: &Index<'_>) -> Option<usize> {
     super::gpui::context_app_accessor(ix, &dm_render(ix).ok()?.row)
 }
@@ -1124,7 +1133,7 @@ pub fn dm_row(ix: &Index<'_>) -> Found<DmRow> {
             }
         })
         .ok_or("DM name box not found in its row")?;
-    let (call, child) = (anchor + 1..code.steps.len().min(anchor + 1 + CHILD_REACH))
+    let child = (anchor + 1..code.steps.len().min(anchor + 1 + CHILD_REACH))
         .find_map(|at| {
             let target = callee(&code.steps[at])?;
             returned_into(ix, &code, anchor, at, code.stack(at, element, 0)?, false)?;
@@ -1139,7 +1148,11 @@ pub fn dm_row(ix: &Index<'_>) -> Found<DmRow> {
                 .any(|other| other == target || same_code(ix, other, target));
             (in_box && is_child(ix, target)).then_some((at, target))
         })
-        .ok_or("DM name child call not found")?;
+        .ok_or("DM name child call not found");
+    let (call, child) = match child {
+        Ok(found) => found,
+        Err(why) => return dm_node_row(ix, &row, &status).map_err(|node| format!("{why}; {node}")),
+    };
     let in_row = |step: &&Step| (row.start..row.end).contains(&step.at);
     let site = match Some(&code.steps[call]).filter(in_row) {
         Some(step) => step.at,
@@ -1180,7 +1193,189 @@ pub fn dm_row(ix: &Index<'_>) -> Found<DmRow> {
         user,
         recipient,
         window,
+        node: None,
     })
+}
+
+/// [`DmRow`] where the row is built of UI nodes: the name box is a node with the `dm-name-box` id,
+/// built on by calls that take it first and give it back, until a `child_node` call adds it to
+/// its parent ([`node_site`]). The recipient is read from the frame as on the `Div` rows.
+fn dm_node_row(ix: &Index<'_>, row: &Func<'_>, status: &[usize]) -> Found<DmRow> {
+    let Isa::X86_64 { win64 } = ix.isa else {
+        return Err("a DM row of nodes is read on x86-64 only".to_owned());
+    };
+    let steps = row.flat_steps();
+    let (at, child_node) = node_site(ix, &steps)?;
+    let step = &steps[at];
+    if !(row.start..row.end).contains(&step.at) || !hookable(ix, step) {
+        return Err("the DM name box's add cannot be hooked".to_owned());
+    }
+    let (base, frame) = x86_frame(win64);
+    let anchor = steps.iter().position(|step| status.contains(&step.at));
+    let (some, user) = anchor
+        .and_then(|anchor| option_user(ix, &steps, anchor, base))
+        .ok_or_else(|| format!("DM recipient slots not decoded in {:#x}", row.start))?;
+    Ok(DmRow {
+        func: row.start,
+        site: step.at,
+        some,
+        user,
+        recipient: Recipient::Frame(frame),
+        window: None,
+        node: Some(child_node),
+    })
+}
+
+/// The id of the DM row's name box, a node from Canary 2.0.102293 on.
+const DM_NAME_BOX_ID: &[u8] = b"dm-name-box";
+/// `ElementId::NamedInteger`'s tag.
+const NAMED_INTEGER: u64 = 5;
+/// How many steps past the name box's id the call adding the box may be.
+const NODE_REACH: usize = 600;
+
+/// The step of the `child_node` call that adds the DM name box to its parent, and its callee.
+fn node_site(ix: &Index<'_>, steps: &[Step]) -> Found<(usize, usize)> {
+    let regs = regs_of(ix, steps);
+    let addr = |at: usize, base: Reg, offset: isize| match regs[at][usize::from(base)] {
+        Val::Stack(slot) => Some(slot + offset),
+        _ => None,
+    };
+    let names = ix.text(DM_NAME_BOX_ID);
+    let ret = ix.isa.ret();
+    let (first, second) = (
+        ix.isa.arg(0).ok_or("no argument registers")?,
+        ix.isa.arg(1).ok_or("no argument registers")?,
+    );
+    let saved = callee_saved(ix.isa);
+    let mut found = Vec::new();
+    for (at, step) in steps.iter().enumerate() {
+        let Op::Addr { reg, target } = step.op else {
+            continue;
+        };
+        if !names.contains(&target) {
+            continue;
+        }
+        // The id `(name, integer)`: its name's pointer at `+0x18`, its tag at `+0`.
+        let Some(id) = steps[at + 1..steps.len().min(at + NEAR)]
+            .iter()
+            .enumerate()
+            .find_map(|(n, step)| match step.op {
+                Op::Store {
+                    value: Value::Reg(value),
+                    base,
+                    offset,
+                    size: 8,
+                } if value == reg => addr(at + 1 + n, base, offset - 0x18),
+                _ => None,
+            })
+        else {
+            continue;
+        };
+        let tagged = steps[at.saturating_sub(NEAR)..steps.len().min(at + NEAR)]
+            .iter()
+            .enumerate()
+            .any(|(n, step)| match step.op {
+                Op::Store {
+                    value,
+                    base,
+                    offset,
+                    size: 1,
+                } => {
+                    let n = at.saturating_sub(NEAR) + n;
+                    addr(n, base, offset) == Some(id)
+                        && flow::imm_of(value, &regs[n]) == Some(NAMED_INTEGER)
+                }
+                _ => false,
+            });
+        if !tagged {
+            continue;
+        }
+        // The call taking the node and that id gives the box back.
+        let end = steps.len().min(at + NODE_REACH);
+        let Some(named) = (at + 1..end).find(|&n| {
+            flow::calls(&steps[n])
+                && matches!(regs[n][usize::from(second)], Val::Stack(slot) if slot == id)
+        }) else {
+            continue;
+        };
+        let mut regs_held: u32 = 1 << ret;
+        let mut slots: Vec<isize> = Vec::new();
+        for (n, step) in steps.iter().enumerate().take(end).skip(named + 1) {
+            let held = |reg: Reg| regs_held & 1 << reg != 0;
+            if flow::calls(step) {
+                if held(second)
+                    && let Op::Call(callee) = step.op
+                    && super::header::is_child_node(ix, callee)
+                {
+                    found.push((n, callee));
+                    break;
+                }
+                let gives_back = held(first);
+                regs_held &= saved;
+                if gives_back {
+                    regs_held |= 1 << ret;
+                }
+                continue;
+            }
+            match step.op {
+                Op::Move { dst, src } => {
+                    if held(src) {
+                        regs_held |= 1 << dst;
+                    } else {
+                        regs_held &= !(1 << dst);
+                    }
+                }
+                Op::Load {
+                    reg,
+                    base,
+                    offset,
+                    size: 8,
+                } => {
+                    if addr(n, base, offset).is_some_and(|slot| slots.contains(&slot)) {
+                        regs_held |= 1 << reg;
+                    } else {
+                        regs_held &= !(1 << reg);
+                    }
+                }
+                Op::Store {
+                    value,
+                    base,
+                    offset,
+                    ..
+                } => {
+                    if let Some(slot) = addr(n, base, offset) {
+                        let from = matches!(value, Value::Reg(reg) if held(reg));
+                        slots.retain(|&s| s != slot);
+                        if from {
+                            slots.push(slot);
+                        }
+                    }
+                    regs_held &= !step.writes;
+                }
+                _ => regs_held &= !step.writes,
+            }
+        }
+    }
+    found.sort_unstable();
+    found.dedup();
+    match found.as_slice() {
+        [one] => Ok(*one),
+        [] => Err("the DM name box's node is added nowhere".to_owned()),
+        many => Err(format!(
+            "the DM name box's node is added {} times",
+            many.len()
+        )),
+    }
+}
+
+/// The registers a call keeps, a bit per [`Reg`]: `rbx`, `rbp`, `r12` to `r15`, and on Win64
+/// `rsi` and `rdi`.
+const fn callee_saved(isa: Isa) -> u32 {
+    let common = 1 << 3 | 1 << 5 | 1 << 12 | 1 << 13 | 1 << 14 | 1 << 15;
+    match isa {
+        Isa::X86_64 { win64: true } => common | 1 << 6 | 1 << 7,
+        _ => common,
+    }
 }
 
 /// Whether `target` can be `Div::child::<AnyElement>`, which on arm64 keeps
@@ -1224,17 +1419,18 @@ fn option_user(ix: &Index<'_>, steps: &[Step], anchor: usize, base: Reg) -> Opti
         .iter()
         .position(|step| frame_slot(store(step)).is_some_and(|(_, at)| at == user))?;
     let (user_reg, _) = frame_slot(store(&steps[at]))?;
-    let (id, from, 8) = load(steps.get(at.checked_sub(1)?)?)? else {
-        return None;
-    };
+    // The id is the option's second word: at `+8` of the props up to Canary 2.0.102280, deeper in
+    // them where the row is built of nodes (`+0x40`, Canary 2.0.102293).
+    let (id, from, id_at) = load(steps.get(at.checked_sub(1)?)?)?;
+    let tag_offset = id_at.checked_sub(8).filter(|&offset| offset >= 0)?;
     if id != user_reg {
         return None;
     }
     // The tag's load from the props sits just above the id's; 2.0.3 keeps it
     // in a callee-saved register and spills it to the frame later.
-    let tag_at = (at.saturating_sub(NEAR)..at - 1)
-        .rev()
-        .find(|&before| matches!(load(&steps[before]), Some((_, base, 0)) if base == from))?;
+    let tag_at = (at.saturating_sub(NEAR)..at - 1).rev().find(|&before| {
+        matches!(load(&steps[before]), Some((_, base, offset)) if base == from && offset == tag_offset)
+    })?;
     let (tag, props, _) = load(&steps[tag_at])?;
     let spill = steps[tag_at + 1..]
         .iter()
