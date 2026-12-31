@@ -418,8 +418,8 @@ mod install {
 
     /// One detour per call adding a name, as each may call its own copy of `add`.
     const ADDS: usize = 4;
-    /// The builder, and the copy of it macOS keeps.
-    const BUILDERS: usize = 2;
+    /// The builder, and the copies of it macOS keeps (two on Canary 2.0.102295).
+    const BUILDERS: usize = 3;
     /// The most builder calls hooked.
     #[cfg(windows)]
     const SITES: usize = 8;
@@ -526,7 +526,7 @@ mod install {
         // SAFETY: the caller's contract for `fns`.
         unsafe {
             keep(
-                [Some(builder_fn), None],
+                [Some(builder_fn), None, None],
                 originals,
                 fns,
                 decorate,
@@ -607,7 +607,11 @@ mod install {
             svg.new = crate::macos::call::sret_thunk(svg.new)?;
         }
         let mut names = [None; BUILDERS];
-        let detours: [BuilderFn; BUILDERS] = [builder_detour::<0>, builder_detour::<1>];
+        let detours: [BuilderFn; BUILDERS] = [
+            builder_detour::<0>,
+            builder_detour::<1>,
+            builder_detour::<2>,
+        ];
         for ((slot, &at), detour) in names.iter_mut().zip(builders).zip(detours) {
             // SAFETY: the caller's contract; the detour has the builder's ABI, and what the hook
             // gives back is called as the builder.
