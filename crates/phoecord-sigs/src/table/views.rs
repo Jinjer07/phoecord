@@ -974,9 +974,13 @@ pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found
         ),
         (
             "user_panel_wrap".to_owned(),
-            panel.and_then(|p| match p.wrap {
-                Some(wrap) => Ok(rva(wrap.wrapper)),
-                None => Err(
+            panel.and_then(|p| match (p.wrap, p.node) {
+                (Some(wrap), _) => Ok(rva(wrap.wrapper)),
+                (None, Some(node)) => Err(format!(
+                    "the render gives a UI node: drawn on where the call at {:#x} makes its element",
+                    rva(node.call)
+                )),
+                (None, None) => Err(
                     "the render returns the stack itself: drawn on once the render is back"
                         .to_owned(),
                 ),

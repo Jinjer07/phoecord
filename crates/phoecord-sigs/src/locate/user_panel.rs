@@ -14,6 +14,12 @@
 //! to wrap, and the stack is reached in the slot once the render is back. So do macOS builds
 //! (seen on 2.0.102170, 2.0.102253 and 2.0.102263), whose render takes `x0` to `x5` and the slot
 //! in `x8`.
+//!
+//! Canary 2.0.102293 on (Windows and Linux) builds the stack of UI nodes: the render (the one
+//! loading `user-panels-host`) takes no return slot and gives a node back, which its one caller,
+//! the account panel's render, turns into an element with the next call, `into_any(out, node) ->
+//! out`. That call is where the runtime reaches the stack ([`NodeCall`]): it wraps the element in
+//! a `Div` of its own and draws on that.
 
 use crate::{
     Found,
@@ -28,7 +34,25 @@ pub struct UserPanel {
     /// The call that wraps the finished stack, or `None` when the render
     /// returns the stack `Div` as it is.
     pub wrap: Option<Wrap>,
+    /// Where the render gives a UI node back: the call making an element of it.
+    #[serde(default)]
+    pub node: Option<NodeCall>,
 }
+
+/// The call in the render's one caller that makes the element of the node the render gave back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct NodeCall {
+    /// The `call` itself (a `call rel32`, or on Linux `call [rip + slot]`), which the runtime
+    /// redirects.
+    pub call: usize,
+    /// What it reaches: `into_any(out: &mut AnyElement, node) -> out`.
+    pub into_any: usize,
+}
+
+/// The literal only the stack's render loads.
+const HOST: &[u8] = b"user-panels-host";
+/// How many steps after the render's call the caller makes the element.
+const NODE_REACH: usize = 6;
 
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Wrap {
@@ -55,7 +79,11 @@ pub fn user_panels(ix: &Index<'_>) -> Found<UserPanel> {
     for render in loaders.iter() {
         match render_parts(ix, render) {
             Ok(panel) => found.push(panel),
-            Err(err) => why.push(err),
+            Err(err) => match node_parts(ix, render) {
+                Ok(Some(panel)) => found.push(panel),
+                Ok(None) => why.push(err),
+                Err(node) => why.push(format!("{err}; as a node: {node}")),
+            },
         }
     }
     match found[..] {
@@ -99,7 +127,71 @@ fn render_parts(ix: &Index<'_>, render: &Func<'_>) -> Found<UserPanel> {
     Ok(UserPanel {
         render: render.start,
         wrap: (!returned).then_some(Wrap { call, wrapper }),
+        node: None,
     })
+}
+
+/// The render as it gives a node back, if `render` loads [`HOST`] (`Ok(None)` when it does not):
+/// its one caller's next call takes a local's address first and the node the render returned
+/// second, set up right before it.
+fn node_parts(ix: &Index<'_>, render: &Func<'_>) -> Found<Option<UserPanel>> {
+    if ix.isa == Isa::Aarch64 || !ix.literal(HOST).iter().any(|f| f.start == render.start) {
+        return Ok(None);
+    }
+    let caller = render.callers().one("user panel render's caller")?;
+    let steps = caller.steps();
+    let at = steps
+        .iter()
+        .position(|step| step.op == Op::Call(render.start))
+        .ok_or("the caller's call of the render is outlined")?;
+    let (Some(out), Some(node)) = (ix.isa.arg(0), ix.isa.arg(1)) else {
+        return Err("no argument registers".to_owned());
+    };
+    let ret = ix.isa.ret();
+    let next = steps[at + 1..]
+        .iter()
+        .take(NODE_REACH)
+        .position(|step| matches!(step.op, Op::Call(_)))
+        .map(|i| at + 1 + i)
+        .ok_or("no call makes an element of the node")?;
+    let setup = &steps[at + 1..next];
+    let last = |reg: Reg| {
+        setup
+            .iter()
+            .rfind(|step| step.writes & 1 << reg != 0)
+            .map(|step| step.op)
+    };
+    let local =
+        matches!(last(out), Some(Op::Offset { base, .. }) if base == RBP || base == ix.isa.sp());
+    let given = last(node)
+        == Some(Op::Move {
+            dst: node,
+            src: ret,
+        })
+        && !setup.iter().any(|step| step.writes & 1 << ret != 0);
+    let Op::Call(into_any) = steps[next].op else {
+        unreachable!("found as a call");
+    };
+    if !(local && given) {
+        return Err(format!(
+            "the call at {:#x} after the render is not into_any(local, node)",
+            steps[next].at
+        ));
+    }
+    if !CALL_LENS.contains(&steps[next].len) {
+        return Err(format!(
+            "the call at {:#x} cannot be redirected",
+            steps[next].at
+        ));
+    }
+    Ok(Some(UserPanel {
+        render: render.start,
+        wrap: None,
+        node: Some(NodeCall {
+            call: steps[next].at,
+            into_any,
+        }),
+    }))
 }
 
 /// Where a `Div` keeps its children.

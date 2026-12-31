@@ -382,6 +382,11 @@ pub struct Targets {
     /// [`Targets::report`] like `element_ids`.
     #[serde(default = "panel_height_not_run")]
     pub panel_height: Found<PanelHeight>,
+    /// Where the user panel's stack render gives a UI node back (Canary 2.0.102293 on): the call
+    /// making its element (`locate::user_panel::NodeCall`), both as RVAs. The table's
+    /// `user_panel_render` is the render then and `user_panel_wrap` misses.
+    #[serde(default = "user_panel_node_not_run")]
+    pub user_panel_node: Found<crate::locate::user_panel::NodeCall>,
     /// GPUI's `TaffyLayoutEngine::layout_bounds` RVA (`locate::elements::layout_bounds`): the
     /// element ID recorder reads each container's laid-out bounds from what it returns. Kept apart
     /// from [`Targets::report`] like `element_ids`.
@@ -438,6 +443,10 @@ fn middle_press_not_run() -> Found<crate::locate::middle_paste::MiddlePress> {
 }
 
 fn panel_height_not_run() -> Found<PanelHeight> {
+    Err("not located by this locator code".to_owned())
+}
+
+fn user_panel_node_not_run() -> Found<crate::locate::user_panel::NodeCall> {
     Err("not located by this locator code".to_owned())
 }
 
@@ -1534,6 +1543,7 @@ impl Targets {
             name_font: Err(not_x86()),
             window_refresh: Err(not_x86()),
             panel_height: Err(not_x86()),
+            user_panel_node: Err(not_x86()),
             layout_bounds: Err(not_x86()),
             read_from_primary: Err(not_x86()),
             middle_press: Err(not_x86()),
@@ -1927,6 +1937,14 @@ impl Targets {
                     scale_key: rva(p.scale_key),
                     ..p
                 }),
+            user_panel_node: crate::locate::user_panel::user_panels(ix).and_then(|p| {
+                p.node
+                    .map(|node| crate::locate::user_panel::NodeCall {
+                        call: rva(node.call),
+                        into_any: rva(node.into_any),
+                    })
+                    .ok_or_else(|| "the render does not give a UI node".to_owned())
+            }),
             layout_bounds: crate::locate::elements::layout_bounds(ix).map(rva),
             read_from_primary: crate::locate::middle_paste::read_from_primary(ix).map(rva),
             middle_press: crate::locate::middle_paste::middle_press(ix.image).map(|p| {
