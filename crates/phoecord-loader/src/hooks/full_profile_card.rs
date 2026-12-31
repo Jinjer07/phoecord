@@ -66,6 +66,21 @@ pub const CARD_SIDE: [&[u8]; 3] = [AVATAR, b"profile-header", b"profile-buttons"
 /// The names that mark the tabs' side: `profile-tabs` (the tab bar's element id) and the open
 /// tab's body.
 pub const TABS_SIDE: [&[u8]; 2] = [TABS, b"profile-tabs"];
+/// The names of what the full profile's card holds, from its avatar down to the note field:
+/// the deepest container under the view that holds all of them met is the card, where the tabs
+/// are laid out apart from it (Stable 2.0.102170, live 2026-12-31: the tab body comes in a layout
+/// of its own, and the view's first container wraps the whole window's content).
+pub const CARD_CONTENT: [&[u8]; 9] = [
+    AVATAR,
+    b"profile-avatar",
+    b"profile-header",
+    b"profile-buttons",
+    b"prof-msg",
+    b"prof-rel",
+    b"prof-more",
+    b"mana-field",
+    b"rich-text-caret",
+];
 /// How many chains of the card's side one layout keeps: the popout's and the panel's cards have
 /// a `profile-header` too, and the full profile's is the one closest to its tabs.
 const CARD_CHAINS: usize = 8;
@@ -237,6 +252,9 @@ thread_local! {
     /// The card with a picture being laid out: its frame's depth and its `Div`.
     static INSIDE: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
     static WATCH: RefCell<Watch> = RefCell::default();
+    /// The learned card came from the names under the view, not from the tabs: a later render
+    /// may find it better.
+    static FROM_VIEW: Cell<bool> = const { Cell::new(false) };
 }
 
 /// What the layouts after one render of the full profile's view met, for the log: the next
@@ -260,6 +278,12 @@ struct Watch {
     /// The path of the first container laid out under the view, the card where the view holds
     /// the card and not the tabs ([`say_watch`]).
     root: Option<Vec<Key>>,
+    /// The deepest chain every container with a name of [`CARD_CONTENT`] under the view is in:
+    /// `Div`s and keys, outermost first, and how it reads for the log.
+    common: Option<Vec<(usize, Key)>>,
+    common_said: String,
+    /// The names of [`CARD_CONTENT`] met under the view.
+    content: Vec<&'static [u8]>,
     /// A name of [`CARD_SIDE`] was met under the view.
     card_in_view: bool,
 }
@@ -290,6 +314,36 @@ fn watch_container(chain: &[Frame], depth: usize, stack: Stack<'_>) {
         let since = depth
             .checked_sub(1)
             .map_or(0, |parent| chain[parent].id_len.min(stack.len()));
+        let mut content = false;
+        for name in stack.names(since) {
+            if let Some(known) = CARD_CONTENT.iter().find(|&&n| n == name) {
+                content = true;
+                if !watch.content.contains(known) {
+                    watch.content.push(known);
+                }
+            }
+        }
+        if content {
+            let own: Vec<(usize, Key)> = chain[..=depth]
+                .iter()
+                .map(|f| f.div)
+                .zip(keys(&chain[..=depth], stack))
+                .collect();
+            let common = match watch.common.take() {
+                None => own,
+                Some(mut common) => {
+                    let shared = common
+                        .iter()
+                        .zip(&own)
+                        .take_while(|((a, _), (b, _))| a == b)
+                        .count();
+                    common.truncate(shared);
+                    common
+                }
+            };
+            watch.common_said = describe(&chain[..common.len().min(depth + 1)], stack);
+            watch.common = Some(common);
+        }
         for name in stack.names(since) {
             if watch.names.len() >= SAID_NAMES {
                 break;
@@ -369,6 +423,30 @@ fn say_watch(user: u64) {
         .try_with(|l| l.borrow().as_ref().map(Vec::len))
         .ok()
         .flatten();
+    // A card taken from the names under the view follows them as they change.
+    if learned.is_some()
+        && FROM_VIEW.try_with(Cell::get).unwrap_or(false)
+        && let Some((path, said_how)) = common_card(&watch)
+    {
+        let changed = LEARNED
+            .try_with(|l| {
+                let mut l = l.borrow_mut();
+                let changed = l.as_ref() != Some(&path);
+                *l = Some(path.clone());
+                changed
+            })
+            .unwrap_or(false);
+        if changed {
+            crate::hooks::element_rules::refresh::want_frame();
+            if let Some(shared) = SHARED.get() {
+                (shared.log)(&format!(
+                    "profile backgrounds: the full profile's card moved to the deepest container holding its names ({said_how}), {} containers deep: {}",
+                    path.len(),
+                    watch.common_said
+                ));
+            }
+        }
+    }
     match learned {
         None => {
             let Some(shared) = SHARED.get() else {
@@ -394,9 +472,21 @@ fn say_watch(user: u64) {
                     ));
                 }
             }
-            // The view holds the card and no tabs were split from it: the view's own first
-            // container is the card.
-            if let (true, Some(root)) = (watch.card_in_view, watch.root) {
+            // The view holds the card and no tabs were split from it: the deepest container
+            // holding all the card's names met under the view is the card, else the view's own
+            // first container.
+            if let Some((path, said_how)) = common_card(&watch) {
+                let len = path.len();
+                let _ = LEARNED.try_with(|l| *l.borrow_mut() = Some(path));
+                let _ = FROM_VIEW.try_with(|f| f.set(true));
+                crate::hooks::element_rules::refresh::want_frame();
+                said(SAID_CARD, || {
+                    format!(
+                        "profile backgrounds: the full profile's card taken as the deepest container holding its names ({said_how}), {len} containers deep: {}",
+                        watch.common_said
+                    )
+                });
+            } else if let (true, Some(root)) = (watch.card_in_view, watch.root) {
                 let len = root.len();
                 let _ = LEARNED.try_with(|l| *l.borrow_mut() = Some(root));
                 crate::hooks::element_rules::refresh::want_frame();
@@ -414,6 +504,21 @@ fn say_watch(user: u64) {
         }),
         Some(_) => {}
     }
+}
+
+/// The card the names under the view make: the deepest container holding every container with
+/// a name of [`CARD_CONTENT`], once two of them were met, deeper than the view's first
+/// container. Its path and the names, for the log.
+fn common_card(watch: &Watch) -> Option<(Vec<Key>, String)> {
+    let common = watch.common.as_ref()?;
+    let root = watch.root.as_ref().map_or(0, Vec::len);
+    if watch.content.len() < 2 || common.len() <= root {
+        return None;
+    }
+    Some((
+        common.iter().map(|&(_, k)| k).collect(),
+        names(&watch.content),
+    ))
 }
 
 /// `names` for the log.
@@ -629,6 +734,7 @@ fn note(chain: &[Frame], depth: usize, stack: Stack<'_>) {
     let Ok(Some((path, how))) = learned else {
         return;
     };
+    let _ = FROM_VIEW.try_with(|f| f.set(false));
     let changed = LEARNED
         .try_with(|l| {
             let mut l = l.borrow_mut();
@@ -944,6 +1050,31 @@ mod tests {
         assert_eq!(closest(&[vec![1, 7]], &tabs), None);
         assert_eq!(closest(&[], &tabs), None);
         assert_eq!(closest(&[panel], &tabs), Some((0, 1)));
+    }
+
+    #[test]
+    fn the_card_from_the_view_is_deeper_than_its_first_container_and_needs_two_names() {
+        let key = |n| Key {
+            place: Some((n, 2)),
+            name: None,
+        };
+        let root: Vec<Key> = (0..7).map(key).collect();
+        let deeper: Vec<(usize, Key)> = (0..9).map(|n| (n as usize, key(n))).collect();
+        let mut watch = Watch {
+            root: Some(root),
+            common: Some(deeper.clone()),
+            content: vec![AVATAR],
+            ..Watch::default()
+        };
+        // One name alone is a single container, not the card.
+        assert!(common_card(&watch).is_none());
+        watch.content.push(b"prof-msg");
+        let (path, said) = common_card(&watch).unwrap();
+        assert_eq!(path.len(), 9);
+        assert!(said.contains("prof-msg"));
+        // No deeper than the view's first container: the view's own fallback is used instead.
+        watch.common = Some(deeper[..7].to_vec());
+        assert!(common_card(&watch).is_none());
     }
 
     #[test]
