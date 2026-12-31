@@ -76,7 +76,11 @@ pub fn friends_page(ix: &Index<'_>) -> Found<FriendsPage> {
     let list = loader(ix, RESULTS, usize::MAX)?;
     super::floats::no_floats(ix, list.start)?;
     let steps = crate::locate::fold_compares(list.steps());
-    let (kept, key) = only(cache_key(&steps), "friends page cache key")?;
+    let mut keys = cache_key(&steps);
+    if keys.is_empty() && ix.isa == Isa::Aarch64 {
+        keys = offset_cache_key(&steps);
+    }
+    let (kept, key) = only(keys, "friends page cache key")?;
     let mut callees = list.calls();
     callees.sort_unstable();
     callees.dedup();
@@ -84,19 +88,44 @@ pub fn friends_page(ix: &Index<'_>) -> Found<FriendsPage> {
         .into_iter()
         .filter_map(|at| ix.func(at).ok())
         .collect::<Vec<_>>();
-    let (row_size, user, relationship) = only(
-        callees
+    let ids_in = |funcs: &[Func<'_>]| {
+        funcs
             .iter()
             .flat_map(|func| friend_ids(&crate::locate::fold_compares(func.steps())))
-            .collect(),
-        "friends page row",
-    )?;
-    let gathers = callees
-        .iter()
-        .filter(|func| func.size() <= GATHER)
-        .filter(|func| gathers(ix, func, row_size))
-        .map(|func| func.start)
-        .collect::<Vec<_>>();
+            .collect::<Vec<_>>()
+    };
+    // macOS Canary 2.0.102299 picks the friends and gathers the rows one call further down, or
+    // in the list itself.
+    let deeper = || {
+        let mut deeper = callees
+            .iter()
+            .flat_map(|func| func.calls())
+            .collect::<Vec<_>>();
+        deeper.sort_unstable();
+        deeper.dedup();
+        let mut funcs = vec![list];
+        funcs.extend(deeper.into_iter().filter_map(|at| ix.func(at).ok()));
+        funcs
+    };
+    let mut rows = ids_in(&callees);
+    if rows.is_empty() && ix.isa == Isa::Aarch64 {
+        rows = ids_in(&deeper());
+    }
+    let (row_size, user, relationship) = only(rows, "friends page row")?;
+    let gathers_in = |funcs: &[Func<'_>]| {
+        funcs
+            .iter()
+            .filter(|func| func.size() <= GATHER)
+            .filter(|func| gathers(ix, func, row_size))
+            .map(|func| func.start)
+            .collect::<Vec<_>>()
+    };
+    let mut gathers = gathers_in(&callees);
+    if gathers.is_empty() && ix.isa == Isa::Aarch64 {
+        gathers = gathers_in(&deeper());
+        gathers.sort_unstable();
+        gathers.dedup();
+    }
     let gather = one("friends page rows", &gathers)?;
     super::floats::no_floats(ix, gather)?;
     let field = |offset: isize| usize::try_from(offset).map_err(|e| e.to_string());
@@ -153,6 +182,59 @@ fn cache_key(steps: &[Step]) -> Vec<(isize, isize)> {
             else {
                 return None;
             };
+            steps[n + 1..]
+                .iter()
+                .take(NEXT)
+                .find_map(|step| match step.op {
+                    Op::Load {
+                        base,
+                        offset,
+                        size: 1,
+                        ..
+                    } if base == page && (kept + 8..kept + KEY).contains(&offset) => {
+                        Some((kept, offset))
+                    }
+                    _ => None,
+                })
+        })
+        .collect()
+}
+
+/// [`cache_key`] where the word is read through its address, `add a, page, #kept; ..; ldr w, [a];
+/// cmn w, #1` (macOS Canary 2.0.102299).
+fn offset_cache_key(steps: &[Step]) -> Vec<(isize, isize)> {
+    /// How far before the comparison the address is made.
+    const BEFORE: usize = 12;
+    const NEXT: usize = 6;
+    const KEY: isize = 0x40;
+    steps
+        .iter()
+        .enumerate()
+        .filter_map(|(n, step)| {
+            let Op::CmpMem {
+                base: at,
+                offset: 0,
+                size: 8,
+                value: u64::MAX,
+            } = step.op
+            else {
+                return None;
+            };
+            let (page, kept) = steps[n.saturating_sub(BEFORE)..n]
+                .iter()
+                .rev()
+                // The load the comparison folds stays in front of it.
+                .filter(|step| {
+                    !matches!(step.op, Op::Load { reg, base, offset: 0, size: 8 }
+                        if reg == at && base == at)
+                })
+                .find(|step| step.writes & (1 << at) != 0)
+                .and_then(|step| match step.op {
+                    Op::Offset { reg, base, offset } if reg == at && base != at => {
+                        Some((base, offset))
+                    }
+                    _ => None,
+                })?;
             steps[n + 1..]
                 .iter()
                 .take(NEXT)
