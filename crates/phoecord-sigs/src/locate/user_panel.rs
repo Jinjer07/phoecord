@@ -19,7 +19,8 @@
 //! loading `user-panels-host`) takes no return slot and gives a node back, which its one caller,
 //! the account panel's render, turns into an element with the next call, `into_any(out, node) ->
 //! out`. That call is where the runtime reaches the stack ([`NodeCall`]): it wraps the element in
-//! a `Div` of its own and draws on that.
+//! a `Div` of its own and draws on that. macOS Canary 2.0.102295 on does the same on arm64: the
+//! node comes back in `x0` and `into_any` makes the element through `x8`.
 
 use crate::{
     Found,
@@ -43,9 +44,10 @@ pub struct UserPanel {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct NodeCall {
     /// The `call` itself (a `call rel32`, or on Linux `call [rip + slot]`), which the runtime
-    /// redirects.
+    /// redirects; on arm64 the `bl`, whose return address tells it at `into_any`'s entry.
     pub call: usize,
-    /// What it reaches: `into_any(out: &mut AnyElement, node) -> out`.
+    /// What it reaches: `into_any(out: &mut AnyElement, node) -> out`; on arm64 past a branch
+    /// island, `out` in `x8` and the node in `x0`.
     pub into_any: usize,
 }
 
@@ -135,8 +137,11 @@ fn render_parts(ix: &Index<'_>, render: &Func<'_>) -> Found<UserPanel> {
 /// its one caller's next call takes a local's address first and the node the render returned
 /// second, set up right before it.
 fn node_parts(ix: &Index<'_>, render: &Func<'_>) -> Found<Option<UserPanel>> {
-    if ix.isa == Isa::Aarch64 || !ix.literal(HOST).iter().any(|f| f.start == render.start) {
+    if !ix.literal(HOST).iter().any(|f| f.start == render.start) {
         return Ok(None);
+    }
+    if ix.isa == Isa::Aarch64 {
+        return node_parts_arm64(ix, render).map(Some);
     }
     let caller = render.callers().one("user panel render's caller")?;
     let steps = caller.steps();
@@ -193,6 +198,74 @@ fn node_parts(ix: &Index<'_>, render: &Func<'_>) -> Found<Option<UserPanel>> {
         }),
     }))
 }
+
+/// [`node_parts`] on arm64 (macOS Canary 2.0.102295 on): the render gives the node back in `x0`,
+/// and the caller's next call makes the element of it through `x8`, `into_any(node) -> x8`, with
+/// `x0` left as the render gave it and `x8` a local's address. [`NodeCall::into_any`] is then the
+/// function that call reaches past a branch island, whose entry the runtime hooks and tells this
+/// call from the others by where it returns to.
+fn node_parts_arm64(ix: &Index<'_>, render: &Func<'_>) -> Found<UserPanel> {
+    let caller = render.callers().one("user panel render's caller")?;
+    let steps = caller.steps();
+    let at = steps
+        .iter()
+        .position(|step| step.op == Op::Call(render.start))
+        .ok_or("the caller's call of the render is outlined")?;
+    let (Some(out), Some(node)) = (ix.isa.slot(), ix.isa.arg(0)) else {
+        return Err("no argument registers".to_owned());
+    };
+    let next = steps[at + 1..]
+        .iter()
+        .take(NODE_REACH)
+        .position(|step| matches!(step.op, Op::Call(_)))
+        .map(|i| at + 1 + i)
+        .ok_or("no call makes an element of the node")?;
+    let setup = &steps[at + 1..next];
+    let local = matches!(
+        setup.iter().rfind(|step| step.writes & 1 << out != 0).map(|step| step.op),
+        Some(Op::Offset { base, .. }) if base == ix.isa.sp() || base == FP
+    );
+    let given = !setup.iter().any(|step| step.writes & 1 << node != 0);
+    let Op::Call(target) = steps[next].op else {
+        unreachable!("found as a call");
+    };
+    if !(local && given) {
+        return Err(format!(
+            "the call at {:#x} after the render is not into_any(node) -> local",
+            steps[next].at
+        ));
+    }
+    let into_any = past_islands(ix, target)
+        .ok_or_else(|| format!("the call at {:#x} reaches no function", steps[next].at))?;
+    Ok(UserPanel {
+        render: render.start,
+        wrap: None,
+        node: Some(NodeCall {
+            call: steps[next].at,
+            into_any,
+        }),
+    })
+}
+
+/// The function `target` reaches past lone `b` branch islands (two on macOS Canary 2.0.102295),
+/// `None` past [`ISLANDS`] of them.
+fn past_islands(ix: &Index<'_>, mut target: usize) -> Option<usize> {
+    for _ in 0..ISLANDS {
+        let head = crate::index::op::decode_head(ix.image, ix.isa, target, target + 4, 1);
+        match head.first().map(|step| step.op) {
+            Some(Op::Jump(next)) if next != target => target = next,
+            Some(_) => return Some(target),
+            None => return None,
+        }
+    }
+    None
+}
+
+/// How many branch islands [`past_islands`] follows.
+const ISLANDS: usize = 4;
+
+/// arm64's frame pointer.
+const FP: Reg = 29;
 
 /// Where a `Div` keeps its children.
 const CHILDREN: isize = 0x40;

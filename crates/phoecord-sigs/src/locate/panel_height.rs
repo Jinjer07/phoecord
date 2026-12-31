@@ -99,9 +99,6 @@ pub fn panel_height(ix: &Index<'_>, render: usize) -> Found<PanelHeight> {
 /// 2.0.102293 on, x86-64): its first argument holds the shared height's `Rc`, and the state may
 /// come in an argument register, which Windows spills to the frame.
 pub fn panel_height_of_node(ix: &Index<'_>, render: usize) -> Found<PanelHeight> {
-    if ix.isa == Isa::Aarch64 {
-        return Err("a render of nodes is read on x86-64 only".to_owned());
-    }
     read_render(ix, render, true)
 }
 
@@ -661,7 +658,9 @@ mod arm64 {
     }
 
     /// Whether `s` belongs to an opening: registers saved in pairs, the frame pointer set, the
-    /// stack pointer moved down and each new page touched (`ldr xzr, [sp]`).
+    /// stack pointer moved down and each new page touched (`ldr xzr, [sp]`; macOS Canary
+    /// 2.0.102295's node render moves down the rest of the frame with the last touch, `ldr xzr,
+    /// [sp], #-n`).
     fn opens(s: &Step) -> bool {
         let pair_store = s.word & 0x3A00_0000 == 0x2800_0000 && (s.word >> 22) & 1 == 0;
         pair_store && rn(s.word) == SP
@@ -673,6 +672,11 @@ mod arm64 {
                     rt: SP,
                     rn: SP,
                     offset: 0,
+                    ..
+                } | Insn::Writeback {
+                    rt: SP,
+                    rn: SP,
+                    load: true,
                     ..
                 }
             )
