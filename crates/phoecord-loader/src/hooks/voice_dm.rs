@@ -3,9 +3,12 @@
 //! in voice, as Vencord's UserVoiceShow badges the DM list.
 //!
 //! The row's channel id and element are the ones PinDMs' pin reads ([`crate::hooks::lists`],
-//! 2.3.19, seen live on 0.1.0.2208). On 0.1.0.2498 the element's place was read live (2.4.21) and
-//! the channel id's was not: an id that names no known DM draws nothing. Pinned at the row's
-//! bottom-right, under the pin's place, so both can show. Not run on Phoenix (2.5.1).
+//! 2.3.19, seen live on 0.1.0.2208). Where the structural locators run, the channel id is read
+//! where they found it (`phoecord_sigs::locate::dm_channel`: `+0x168` on Stable 2.0.102170,
+//! `+0x1a0` from Canary 2.0.102293 on), and the icon stays off where they found none. On
+//! 0.1.0.2498 the element's place was read live (2.4.21) and the channel id's was not: an id that
+//! names no known DM draws nothing. Pinned at the row's bottom-right, under the pin's place, so
+//! both can show.
 
 use crate::found::View;
 use crate::hooks::abi::Memory;

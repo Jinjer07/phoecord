@@ -404,16 +404,40 @@ const AT: Placement = Placement {
     from_left: false,
 };
 
-/// The DM row's channel id at 0.1.0.2208's offset, if it reads.
+/// Where a `DmRowView` keeps its channel id on this build: 0.1.0.2208's offset until the structural
+/// locator says otherwise ([`set_dm_channel`]), [`NOT_LOCATED`] where it looked and found none.
+static DM_CHANNEL: AtomicUsize = AtomicUsize::new(DM_ROW_CHANNEL);
+/// Whether [`DM_CHANNEL`] was located on this build (`phoecord_sigs::locate::dm_channel`).
+static DM_CHANNEL_LOCATED: AtomicBool = AtomicBool::new(false);
+/// [`DM_CHANNEL`] where the locator found no offset.
+const NOT_LOCATED: usize = usize::MAX;
+
+/// Says where this build's `DmRowView` keeps its channel id: `Some` as located, `None` where the
+/// locator found none. Call before the DM row's hooks run.
+pub fn set_dm_channel(offset: Option<usize>) {
+    DM_CHANNEL.store(offset.unwrap_or(NOT_LOCATED), Ordering::Release);
+    DM_CHANNEL_LOCATED.store(offset.is_some(), Ordering::Release);
+}
+
+/// The DM row's channel id, if it reads: at the located offset ([`set_dm_channel`]), else at
+/// 0.1.0.2208's. `None` on a build where the locator found no offset.
 pub fn dm_row_channel(mem: &dyn Memory, state: usize) -> Option<u64> {
-    let at = state.checked_add(DM_ROW_CHANNEL)?;
+    let offset = DM_CHANNEL.load(Ordering::Acquire);
+    if offset == NOT_LOCATED {
+        return None;
+    }
+    let at = state.checked_add(offset)?;
     mem.word(at).map(|w| w as u64).filter(|&id| id != 0)
 }
 
-/// The pinned channel id the DM row's state holds, if any.
+/// The pinned channel id the DM row's state holds, if any: the located channel id where there is
+/// one, else any word of the row's first [`DM_ROW_STATE`] bytes that names a pinned channel.
 pub fn pinned_row(mem: &dyn Memory, state: usize, pinned: &[u64]) -> Option<u64> {
     if pinned.is_empty() {
         return None;
+    }
+    if DM_CHANNEL_LOCATED.load(Ordering::Acquire) {
+        return dm_row_channel(mem, state).filter(|id| pinned.contains(id));
     }
     (0..DM_ROW_STATE)
         .step_by(8)

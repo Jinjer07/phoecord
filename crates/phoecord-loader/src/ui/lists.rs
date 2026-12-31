@@ -22,8 +22,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 /// The most DMs reordered; a longer list is left as it is.
 pub const MAX_ENTRIES: usize = 4096;
-/// Where 0.1.0.2208's `DmRowView` holds its channel id (live runs 9 and 12). Only UserVoiceShow's
-/// icon (archived) still reads it.
+/// Where 0.1.0.2208's `DmRowView` holds its channel id (live runs 9 and 12): read on a build the
+/// structural locators do not run on. Elsewhere the id is read where they found it
+/// (`hooks::lists::set_dm_channel`).
 pub const DM_ROW_CHANNEL: usize = 0x60;
 /// How much of a `DmRowView` is searched for a pinned channel id. Where the id sits differs
 /// between builds (`+0x60` on 0.1.0.2208, not read there by 0.1.0.2498's render), and a channel
