@@ -3535,6 +3535,57 @@ mod tests {
         }
     }
 
+    /// A node stack's element (Canary 2.0.102293) goes into a fresh `div` first; what is drawn
+    /// onto that `div` comes after it, and the `div` becomes the element at `out`.
+    #[test]
+    fn around_puts_the_element_first_into_a_fresh_div_and_makes_out_of_it() {
+        let mut out = ORIGINAL;
+        let at = (&raw mut out) as usize;
+        let mem = Words {
+            at,
+            words: ORIGINAL,
+        };
+        stand_in::take();
+        let mut seen = 0;
+        // SAFETY: the builders are the stand-ins and `out` is four writable words.
+        let done = unsafe {
+            stand_in::BUILDERS.around(&mem, at, |div| {
+                seen = div;
+                // SAFETY: as above; the `div` is the fresh one being drawn onto.
+                unsafe { stand_in::BUILDERS.push_into(div, Child::EmptyDiv) }.unwrap();
+            })
+        };
+        assert_eq!(done, Ok(()));
+        let calls = stand_in::take();
+        let Some(stand_in::Call::Div { out: root, .. }) = calls.first() else {
+            panic!("a div first: {calls:?}");
+        };
+        assert_eq!(*root, seen);
+        assert!(calls.contains(&stand_in::Call::Push {
+            children: seen + CHILDREN,
+            child: ORIGINAL,
+        }));
+        let first_push = calls
+            .iter()
+            .position(|c| matches!(c, stand_in::Call::Push { .. }))
+            .unwrap();
+        assert!(matches!(
+            calls[first_push],
+            stand_in::Call::Push { child, .. } if child == ORIGINAL
+        ));
+        assert_eq!(
+            calls.last(),
+            Some(&stand_in::Call::IntoAny { out: at, div: seen })
+        );
+        // Nothing in `out` is no element: left alone.
+        let empty = Words { at, words: [0; 4] };
+        assert_eq!(
+            // SAFETY: as above.
+            unsafe { stand_in::BUILDERS.around(&empty, at, |_| {}) },
+            Err(ElementError::NotAnElement)
+        );
+    }
+
     #[test]
     fn a_placement_from_the_bottom_sets_the_bottom_inset_not_the_top() {
         let mut out = ORIGINAL;
