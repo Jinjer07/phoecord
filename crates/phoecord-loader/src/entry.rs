@@ -1941,8 +1941,8 @@ fn install_settings_page(
                     let installed = found.and_then(|search| {
                         let site = base + search.empty_jump;
                         let at = settings_sidebar::SearchAt {
-                            render: (base + search.render.0, base + search.render.1),
-                            view_slot: search.view_slot as isize,
+                            view_reg: search.view_reg,
+                            view_slot: search.view_slot,
                             query: search.query as usize,
                         };
                         // SAFETY: found in this process's own code by the sidebar render's

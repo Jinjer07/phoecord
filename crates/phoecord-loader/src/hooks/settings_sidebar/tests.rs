@@ -774,34 +774,60 @@ fn the_searchs_text_is_read_from_the_view_the_render_holds() {
             "a search longer than the inline form",
         ),
     ];
-    let at = SearchAt {
-        render: (0x1000, 0x2000),
-        view_slot: 8,
-        query: 16,
-    };
     for (value, text) in forms {
         let mut view = [0u8; 48];
         view[16..40].copy_from_slice(&value);
-        let frame = [0usize, view.as_ptr() as usize];
-        let frame = frame.as_ptr() as usize;
         assert_eq!(
-            query_at(&ProcessMemory, &at, frame, 0x1800).as_deref(),
+            shared_text(&ProcessMemory, view.as_ptr() as usize + 16).as_deref(),
             Some(text)
         );
-        // Not called by the render: the frame is another function's.
-        assert_eq!(query_at(&ProcessMemory, &at, frame, 0x2000), None);
     }
     assert_eq!(shared_text(&ProcessMemory, 0x10), None);
     let odd = shared(0x1a, b"", 0, 0);
     assert_eq!(shared_text(&ProcessMemory, odd.as_ptr() as usize), None);
 }
 
-/// The stub runs in the middle of the render: run it for real, with no section prepared (the
-/// hook then says no).
-#[cfg(all(windows, target_arch = "x86_64"))]
 #[test]
-fn the_empty_states_stub_goes_where_the_check_said_and_keeps_the_registers() {
-    let page = alloc_near(empty_entry as *const () as usize).expect("a page");
+fn the_list_hook_takes_the_search_of_its_own_render_once() {
+    *lock(&QUERY) = Some("plug".to_owned());
+    assert_eq!(take_query().as_deref(), Some("plug"));
+    assert_eq!(take_query(), None);
+}
+
+#[test]
+fn the_stub_reads_the_view_where_the_clone_does() {
+    // A register: `mov rax, r15`; `mov rax, rbx`.
+    assert_eq!(load_view(15, None), Some(vec![0x4C, 0x89, 0xF8]));
+    assert_eq!(load_view(3, None), Some(vec![0x48, 0x89, 0xD8]));
+    // A frame slot off `rbp`, and off `rsp` past the stub's own push.
+    assert_eq!(
+        load_view(5, Some(0x1d58)),
+        Some(vec![0x48, 0x8B, 0x85, 0x58, 0x1D, 0, 0])
+    );
+    assert_eq!(
+        load_view(4, Some(0x18)),
+        Some(vec![0x48, 0x8B, 0x84, 0x24, 0x20, 0, 0, 0])
+    );
+    // Nothing else is read.
+    assert_eq!(load_view(4, None), None);
+    assert_eq!(load_view(3, Some(8)), None);
+    assert_eq!(load_view(16, None), None);
+    let at = SearchAt {
+        view_reg: 15,
+        view_slot: None,
+        query: 0x198,
+    };
+    let stub = search_stub(&at, 0x1111, 0x2222, 0x3333).expect("a stub");
+    assert_eq!(stub[..4], [0x50, 0x4C, 0x89, 0xF8]);
+    assert_eq!(stub.len(), 1 + 3 + 16 + 3 + 28);
+}
+
+/// The stub runs in the middle of the render: run it for real, with no section prepared (the
+/// hook then goes where the client's check said).
+#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+#[test]
+fn the_search_stub_goes_where_the_check_said_and_keeps_the_registers() {
+    let page = test_page();
     // `mov r13d, imm32; ret`: where the client's jump and its empty state would be.
     let place = |at: usize, mark: u8| {
         let code = [0x41, 0xBD, mark, 0, 0, 0, 0xC3];
@@ -810,27 +836,37 @@ fn the_empty_states_stub_goes_where_the_check_said_and_keeps_the_registers() {
         (page + at) as u64
     };
     let (taken, next) = (place(128, 1), place(160, 2));
-    let body = empty_stub(taken, next, empty_entry as *const () as u64);
+    let at = SearchAt {
+        view_reg: 12,
+        view_slot: None,
+        query: 0x10,
+    };
+    let body = search_stub(&at, taken, next, search_entry as *const () as u64).expect("a stub");
     // SAFETY: the same page, below the two places.
     unsafe { std::ptr::copy_nonoverlapping(body.as_ptr(), page as *mut u8, body.len()) };
     // What the check read: a zero takes the client's jump.
     for (flag, went) in [(0u8, 1u64), (1, 2)] {
         let (mut rax, mut rcx, mut rdx) = (0xA0u64, 0xC0u64, 0xD0u64);
+        let (mut rsi, mut rdi) = (0x51u64, 0xD1u64);
         let (mut r8, mut r9, mut r10, mut r11) = (8u64, 9u64, 10u64, 11u64);
         let mut xmm0 = 1.5f64;
         let r13: u64;
-        // SAFETY: the stub takes the flags and `rbp`, goes to one of the two places above,
-        // which write `r13` and return; an `asm!` block's stack is aligned as the render's is.
+        // SAFETY: the stub takes the flags and `r12` (no view: nothing is read), goes to one of
+        // the two places above, which write `r13` and return; an `asm!` block's stack is
+        // aligned as the render's is.
         unsafe {
             std::arch::asm!(
                 "cmp {flag}, 0",
                 "call r15",
                 flag = in(reg_byte) flag,
                 in("r15") page,
+                in("r12") 0u64,
                 out("r13") r13,
                 inout("rax") rax,
                 inout("rcx") rcx,
                 inout("rdx") rdx,
+                inout("rsi") rsi,
+                inout("rdi") rdi,
                 inout("r8") r8,
                 inout("r9") r9,
                 inout("r10") r10,
@@ -840,8 +876,31 @@ fn the_empty_states_stub_goes_where_the_check_said_and_keeps_the_registers() {
         }
         assert_eq!(r13, went);
         assert_eq!(
-            (rax, rcx, rdx, r8, r9, r10, r11, xmm0.to_bits()),
-            (0xA0, 0xC0, 0xD0, 8, 9, 10, 11, 1.5f64.to_bits())
+            (rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11, xmm0.to_bits()),
+            (0xA0, 0xC0, 0xD0, 0x51, 0xD1, 8, 9, 10, 11, 1.5f64.to_bits())
         );
     }
+}
+
+/// A read-write-execute page of the test's own.
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn test_page() -> usize {
+    alloc_near(search_entry as *const () as usize).expect("a page")
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn test_page() -> usize {
+    // SAFETY: a fresh anonymous mapping of ours.
+    let page = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            4096,
+            libc::PROT_READ | libc::PROT_WRITE | libc::PROT_EXEC,
+            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+            -1,
+            0,
+        )
+    };
+    assert_ne!(page, libc::MAP_FAILED);
+    page as usize
 }

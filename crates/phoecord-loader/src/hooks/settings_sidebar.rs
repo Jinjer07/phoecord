@@ -392,12 +392,12 @@ pub fn matching(pages: &[PhoeCordPage], labels: &Labels, query: &str) -> Vec<Pho
 }
 
 /// The longest search text that is read.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 const QUERY_MAX: usize = 256;
 
 /// The `SharedString` at `at`: inline with its length first, or a pointer and a length, past the
 /// two counts where the text is on the heap. `None` for what is not one.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 fn shared_text(mem: &dyn Memory, at: usize) -> Option<String> {
     let mut value = [0u8; 24];
     if !mem.read(at, &mut value) {
@@ -613,7 +613,7 @@ impl Sidebar {
 
     /// Whether a click of a client row is kept, without which a search with no match of the
     /// client's own gets no rows.
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, target_os = "linux", test))]
     fn keeps_a_click(&self) -> bool {
         lock(&self.kept).is_some()
     }
@@ -1367,9 +1367,6 @@ unsafe extern "C" fn list_call_entry() {
         "push r9",
         "sub rsp, 0x20",
         "mov rcx, qword ptr [rsp + 0x70]",
-        // The caller's frame and where it was called from.
-        "mov rdx, rbp",
-        "mov r8, qword ptr [rsp + 0x48]",
         "call {hook}",
         "add rsp, 0x20",
         "pop r9",
@@ -1379,7 +1376,7 @@ unsafe extern "C" fn list_call_entry() {
         "pop rax",
         "mov r11, qword ptr [rip + {slot}]",
         "jmp qword ptr [r11]",
-        hook = sym on_list,
+        hook = sym on_entry,
         slot = sym LIST_SLOT,
     );
 }
@@ -1427,9 +1424,6 @@ unsafe extern "C" fn entry() {
         "push r9",
         "sub rsp, 0x28",
         "mov rcx, r9",
-        // The caller's frame and where it was called from.
-        "mov rdx, rbp",
-        "mov r8, qword ptr [rsp + 0x48]",
         "call {hook}",
         "add rsp, 0x28",
         "pop r9",
@@ -1437,125 +1431,179 @@ unsafe extern "C" fn entry() {
         "pop rdx",
         "pop rcx",
         "jmp qword ptr [rip + {original}]",
-        hook = sym on_list,
+        hook = sym on_entry,
         original = sym ORIGINAL,
     );
 }
 
-/// What a settings search needs from the sidebar's render, as addresses of this process.
+/// What a settings search needs from the sidebar's render
+/// ([`phoecord_sigs::table::settings::Search`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SearchAt {
-    /// The render, from its first byte to past its last.
-    pub render: (usize, usize),
-    /// From the render's `rbp`: the local holding the settings view.
-    pub view_slot: isize,
+    /// The register the view is read through at the empty state's jump, 0 = `rax` .. 15 = `r15`.
+    pub view_reg: u8,
+    /// The view is the word at this offset from `view_reg` (a frame slot), or the register itself.
+    pub view_slot: Option<i32>,
     /// In the view: the search field's text.
     pub query: usize,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 static SEARCH: OnceLock<SearchAt> = OnceLock::new();
 
-/// The search's text, read from the render's frame `frame`. `from` is where the hooked function
-/// was called from: only a call of the render's own has its frame in `rbp`.
-#[cfg(any(windows, test))]
-fn query_at(mem: &dyn Memory, at: &SearchAt, frame: usize, from: usize) -> Option<String> {
-    if from < at.render.0 || from >= at.render.1 {
-        return None;
+/// The search's text the render's last check of its empty state read, for the list's hook that
+/// comes after it in the same render. Taken by the hook, so a render that does not pass the check
+/// filters nothing.
+#[cfg(any(windows, target_os = "linux", test))]
+static QUERY: Mutex<Option<String>> = Mutex::new(None);
+
+/// The search's text the list's hook filters by: the one read in the same render, once.
+fn take_query() -> Option<String> {
+    #[cfg(any(windows, target_os = "linux", test))]
+    {
+        lock(&QUERY).take()
     }
-    let view = mem.word(frame.checked_add_signed(at.view_slot)?)?;
-    shared_text(mem, view.checked_add(at.query)?)
+    #[cfg(not(any(windows, target_os = "linux", test)))]
+    {
+        None
+    }
 }
 
-/// [`on_entry`] where the render's frame and the caller are known, for a settings search.
-#[cfg(windows)]
-extern "C" fn on_list(list: usize, frame: usize, from: usize) {
-    let query = SEARCH
-        .get()
-        .and_then(|at| query_at(&ProcessMemory, at, frame, from));
+/// [`entered`] with the search's text of the same render, where it was read.
+extern "C" fn on_entry(list: usize) {
+    let query = take_query();
     entered(list, query.as_deref());
 }
 
-#[cfg(windows)]
-/// Replaces the render's `je` at `site`, which leaves out its "No search results found" item,
-/// with a `jmp` to a stub that also leaves it out where the search matches a page of
-/// PhoeCord's.
-///
-/// # Safety
-/// `site` must be that jump of this running client's sidebar render, `at` its search
-/// ([`phoecord_sigs::table::settings::Search`]), and the section's state prepared.
-pub unsafe fn install_search(site: usize, at: SearchAt) -> Result<(), HookError> {
-    let _ = SEARCH.set(at);
-    let mut code = [0u8; 6];
-    let [0x0F, 0x84, a, b, c, d] = (if ProcessMemory.read(site, &mut code) {
-        code
-    } else {
-        [0; 6]
-    }) else {
+/// The bytes that load the view into `rax` at the empty state's jump, after the stub's
+/// `push rax` (which moves `rsp` by 8). `None` for a place the stub cannot read.
+#[cfg(any(windows, target_os = "linux", test))]
+fn load_view(reg: u8, slot: Option<i32>) -> Option<Vec<u8>> {
+    const RSP: u8 = 4;
+    const RBP: u8 = 5;
+    match slot {
+        // mov rax, reg
+        None if reg < 16 && reg != RSP => Some(vec![
+            0x48 | ((reg >> 3) << 2),
+            0x89,
+            0xC0 | ((reg & 7) << 3),
+        ]),
+        // mov rax, qword ptr [rbp + disp32]
+        Some(slot) if reg == RBP => Some([&[0x48, 0x8B, 0x85][..], &slot.to_le_bytes()].concat()),
+        // mov rax, qword ptr [rsp + disp32]
+        Some(slot) if reg == RSP => Some(
+            [
+                &[0x48, 0x8B, 0x84, 0x24][..],
+                &slot.checked_add(8)?.to_le_bytes(),
+            ]
+            .concat(),
+        ),
+        _ => None,
+    }
+}
+
+/// The stub of [`install_search`], entered with the flags of the render's check: it keeps `rax`,
+/// loads the view into it ([`load_view`]) and calls `hook` (no other register changes; the zero
+/// flag comes back set for the client's jump), then goes to `taken` as the client's `je` did, or
+/// on to `next`, where the empty state is built.
+#[cfg(any(windows, target_os = "linux", test))]
+fn search_stub(at: &SearchAt, taken: u64, next: u64, hook: u64) -> Option<Vec<u8>> {
+    // `jmp qword ptr [rip + 0]` and its address.
+    let jump = |to: u64| [&[0xFF, 0x25, 0, 0, 0, 0][..], &to.to_le_bytes()].concat();
+    let mut out = vec![0x50];
+    out.extend(load_view(at.view_reg, at.view_slot)?);
+    // call qword ptr [rip + 2]; jmp past the hook's address.
+    out.extend([0xFF, 0x15, 2, 0, 0, 0, 0xEB, 0x08]);
+    out.extend(hook.to_le_bytes());
+    // pop rax; jnz past the first jump.
+    out.extend([0x58, 0x75, 0x0E]);
+    out.extend(jump(taken));
+    out.extend(jump(next));
+    Some(out)
+}
+
+/// The `je rel32` at `site`'s target, from its six bytes.
+#[cfg(any(windows, target_os = "linux"))]
+fn je_target(site: usize, code: [u8; 6]) -> Result<usize, HookError> {
+    let [0x0F, 0x84, a, b, c, d] = code else {
         return Err(HookError::Detour(
             "the empty state's jump is not a je rel32".into(),
         ));
     };
-    let taken = (site + 6)
+    (site + 6)
         .checked_add_signed(i32::from_le_bytes([a, b, c, d]) as isize)
-        .ok_or_else(|| HookError::Detour("the empty state's jump leaves the image".into()))?;
-    let stub = alloc_near(site)
-        .ok_or_else(|| HookError::Detour("no memory within reach of the jump".into()))?;
-    let body = empty_stub(
+        .ok_or_else(|| HookError::Detour("the empty state's jump leaves the image".into()))
+}
+
+/// Replaces the render's `je` at `site`, which leaves out its "No search results found" item,
+/// with a `jmp` to a stub that reads the search's text (for the list's hook after it) and also
+/// leaves the item out where the search matches a page of PhoeCord's.
+///
+/// # Safety
+/// `site` must be that jump of this running client's sidebar render, `at` its search
+/// ([`phoecord_sigs::table::settings::Search`]), and the section's state prepared.
+#[cfg(any(windows, target_os = "linux"))]
+pub unsafe fn install_search(site: usize, at: SearchAt) -> Result<(), HookError> {
+    let mut code = [0u8; 6];
+    if !ProcessMemory.read(site, &mut code) {
+        return Err(HookError::Detour(
+            "the empty state's jump cannot be read".into(),
+        ));
+    }
+    let taken = je_target(site, code)?;
+    let body = search_stub(
+        &at,
         taken as u64,
         (site + 6) as u64,
-        empty_entry as *const () as u64,
-    );
-    // SAFETY: `stub` is a fresh read-write-execute page of ours, longer than `body`.
-    unsafe { std::ptr::copy_nonoverlapping(body.as_ptr(), stub as *mut u8, body.len()) };
+        search_entry as *const () as u64,
+    )
+    .ok_or_else(|| HookError::Detour(format!("the view cannot be read from {at:?}")))?;
+    let _ = SEARCH.set(at);
+    #[cfg(windows)]
+    let stub = {
+        let stub = alloc_near(site)
+            .ok_or_else(|| HookError::Detour("no memory within reach of the jump".into()))?;
+        // SAFETY: `stub` is a fresh read-write-execute page of ours, longer than `body`.
+        unsafe { std::ptr::copy_nonoverlapping(body.as_ptr(), stub as *mut u8, body.len()) };
+        stub
+    };
+    #[cfg(target_os = "linux")]
+    let stub = crate::linux::detour::near_page(site, &body, libc::PROT_READ | libc::PROT_EXEC)?;
     let mut patch = call_patch(site, stub)
         .ok_or_else(|| HookError::Detour("the stub is out of a jump's reach".into()))?;
     // `jmp rel32`, as far as the `call rel32` it was made for.
     patch[0] = 0xE9;
+    #[cfg(windows)]
     // SAFETY: forwarded from the caller's contract; the six bytes of the jump.
-    unsafe { write_code(site, &patch) }
+    unsafe {
+        write_code(site, &patch)
+    }
+    #[cfg(target_os = "linux")]
+    // SAFETY: forwarded from the caller's contract; the jump is one whole instruction, replaced
+    // by a `jmp` and a `nop` of the same length.
+    unsafe {
+        crate::linux::detour::patch_code(site, site, &patch)
+    }
 }
 
-/// The stub of [`install_search`], entered with the flags of the render's check. Where it said
-/// there are results, on to `taken` as the client's `je` did. Else `hook` is called: it returns
-/// with the zero flag set for a match of PhoeCord's, which goes to `taken` too; the rest goes
-/// on to `next`, where the empty state is built. No register is used.
+/// What [`search_stub`] calls, in the middle of the render, with the view in `rax` (which the
+/// stub keeps) and the check's flags: every other register a call may change is kept, and the
+/// zero flag says whether to take the client's jump. The flags are pushed first; then the stack
+/// is aligned for the call. `pop`, `lea` and the vector moves change no flag.
 #[cfg(windows)]
-fn empty_stub(taken: u64, next: u64, hook: u64) -> [u8; 62] {
-    // `jmp qword ptr [rip + 0]` and its address.
-    let jump = |to: u64| {
-        let mut out = [0xFF, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-        out[6..].copy_from_slice(&to.to_le_bytes());
-        out
-    };
-    let mut out = [0u8; 62];
-    // jnz past the first jump.
-    out[..2].copy_from_slice(&[0x75, 0x0E]);
-    out[2..16].copy_from_slice(&jump(taken));
-    // call qword ptr [rip + 2]; jmp past the hook's address.
-    out[16..24].copy_from_slice(&[0xFF, 0x15, 2, 0, 0, 0, 0xEB, 0x08]);
-    out[24..32].copy_from_slice(&hook.to_le_bytes());
-    // jnz to the last jump.
-    out[32..34].copy_from_slice(&[0x75, 0x0E]);
-    out[34..48].copy_from_slice(&jump(taken));
-    out[48..].copy_from_slice(&jump(next));
-    out
-}
-
-#[cfg(windows)]
-/// What [`empty_stub`] calls, in the middle of the render: every register a call may change is
-/// kept, and the zero flag says whether the hook matched. The call leaves the stack 8 off;
-/// seven pushes and `sub rsp, 0x80` align it. `pop` changes no flag.
 #[unsafe(naked)]
-unsafe extern "C" fn empty_entry() {
+unsafe extern "C" fn search_entry() {
     std::arch::naked_asm!(
-        "push rax",
+        "pushfq",
+        "push rbp",
+        "mov rbp, rsp",
         "push rcx",
         "push rdx",
         "push r8",
         "push r9",
         "push r10",
         "push r11",
+        "and rsp, -16",
         "sub rsp, 0x80",
         "movups [rsp + 0x20], xmm0",
         "movups [rsp + 0x30], xmm1",
@@ -1563,7 +1611,8 @@ unsafe extern "C" fn empty_entry() {
         "movups [rsp + 0x50], xmm3",
         "movups [rsp + 0x60], xmm4",
         "movups [rsp + 0x70], xmm5",
-        "mov rcx, rbp",
+        "mov rcx, rax",
+        "mov rdx, qword ptr [rbp + 8]",
         "call {hook}",
         "movups xmm0, [rsp + 0x20]",
         "movups xmm1, [rsp + 0x30]",
@@ -1571,41 +1620,122 @@ unsafe extern "C" fn empty_entry() {
         "movups xmm3, [rsp + 0x50]",
         "movups xmm4, [rsp + 0x60]",
         "movups xmm5, [rsp + 0x70]",
-        "add rsp, 0x80",
-        "cmp al, 1",
+        "lea rsp, [rbp - 0x30]",
         "pop r11",
         "pop r10",
         "pop r9",
         "pop r8",
         "pop rdx",
         "pop rcx",
-        "pop rax",
+        "pop rbp",
+        "lea rsp, [rsp + 8]",
+        "cmp al, 1",
         "ret",
-        hook = sym on_empty,
+        hook = sym on_search,
     );
 }
 
-/// 1 where a search matches a page of PhoeCord's that can be listed.
-#[cfg(windows)]
-extern "C" fn on_empty(frame: usize) -> u8 {
+/// [`search_entry`] for System V: every vector register is the caller's to lose there.
+#[cfg(target_os = "linux")]
+#[unsafe(naked)]
+unsafe extern "C" fn search_entry() {
+    std::arch::naked_asm!(
+        "pushfq",
+        "push rbp",
+        "mov rbp, rsp",
+        "push rdi",
+        "push rsi",
+        "push rdx",
+        "push rcx",
+        "push r8",
+        "push r9",
+        "push r10",
+        "push r11",
+        "and rsp, -16",
+        "sub rsp, 0x100",
+        "movdqu [rsp], xmm0",
+        "movdqu [rsp + 0x10], xmm1",
+        "movdqu [rsp + 0x20], xmm2",
+        "movdqu [rsp + 0x30], xmm3",
+        "movdqu [rsp + 0x40], xmm4",
+        "movdqu [rsp + 0x50], xmm5",
+        "movdqu [rsp + 0x60], xmm6",
+        "movdqu [rsp + 0x70], xmm7",
+        "movdqu [rsp + 0x80], xmm8",
+        "movdqu [rsp + 0x90], xmm9",
+        "movdqu [rsp + 0xa0], xmm10",
+        "movdqu [rsp + 0xb0], xmm11",
+        "movdqu [rsp + 0xc0], xmm12",
+        "movdqu [rsp + 0xd0], xmm13",
+        "movdqu [rsp + 0xe0], xmm14",
+        "movdqu [rsp + 0xf0], xmm15",
+        "mov rdi, rax",
+        "mov rsi, qword ptr [rbp + 8]",
+        "call {hook}",
+        "movdqu xmm0, [rsp]",
+        "movdqu xmm1, [rsp + 0x10]",
+        "movdqu xmm2, [rsp + 0x20]",
+        "movdqu xmm3, [rsp + 0x30]",
+        "movdqu xmm4, [rsp + 0x40]",
+        "movdqu xmm5, [rsp + 0x50]",
+        "movdqu xmm6, [rsp + 0x60]",
+        "movdqu xmm7, [rsp + 0x70]",
+        "movdqu xmm8, [rsp + 0x80]",
+        "movdqu xmm9, [rsp + 0x90]",
+        "movdqu xmm10, [rsp + 0xa0]",
+        "movdqu xmm11, [rsp + 0xb0]",
+        "movdqu xmm12, [rsp + 0xc0]",
+        "movdqu xmm13, [rsp + 0xd0]",
+        "movdqu xmm14, [rsp + 0xe0]",
+        "movdqu xmm15, [rsp + 0xf0]",
+        "lea rsp, [rbp - 0x40]",
+        "pop r11",
+        "pop r10",
+        "pop r9",
+        "pop r8",
+        "pop rcx",
+        "pop rdx",
+        "pop rsi",
+        "pop rdi",
+        "pop rbp",
+        "lea rsp, [rsp + 8]",
+        "cmp al, 1",
+        "ret",
+        hook = sym on_search,
+    );
+}
+
+/// The zero flag in the flags the check left.
+#[cfg(any(windows, target_os = "linux"))]
+const ZERO_FLAG: usize = 0x40;
+
+/// At the render's check of its empty state: keeps the search's text read off `view` for the
+/// list's hook, and says 1 (take the client's jump, leaving the empty state out) where the
+/// client's search found something (`flags` from its `cmp`) or the text matches a page of
+/// PhoeCord's that can be listed.
+#[cfg(any(windows, target_os = "linux"))]
+extern "C" fn on_search(view: usize, flags: usize) -> u8 {
+    let found = flags & ZERO_FLAG != 0;
     let (Some(state), Some(at)) = (STATE.get(), SEARCH.get()) else {
-        return 0;
+        return u8::from(found);
     };
     state.breaker.guard(
         &state.log,
-        || 0,
+        || u8::from(found),
         || {
-            // The call is the render's own: its frame is in `rbp`.
-            let Some(query) = query_at(&ProcessMemory, at, frame, at.render.0) else {
-                return 0;
-            };
-            if query.trim().is_empty() || !state.sidebar.keeps_a_click() {
-                return 0;
-            }
-            let Some(labels) = state.host.sidebar_labels() else {
-                return 0;
-            };
-            u8::from(!matching(&state.host.sidebar_pages(), &labels, &query).is_empty())
+            let query = view
+                .checked_add(at.query)
+                .and_then(|text| shared_text(&ProcessMemory, text));
+            let ours = !found
+                && query.as_deref().is_some_and(|query| {
+                    !query.trim().is_empty()
+                        && state.sidebar.keeps_a_click()
+                        && state.host.sidebar_labels().is_some_and(|labels| {
+                            !matching(&state.host.sidebar_pages(), &labels, query).is_empty()
+                        })
+                });
+            *lock(&QUERY) = query;
+            u8::from(found || ours)
         },
     )
 }
@@ -1634,12 +1764,6 @@ fn words(at: usize, count: usize) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-/// [`entered`] where the search's text is not read.
-extern "C" fn on_entry(list: usize) {
-    entered(list, None);
 }
 
 /// Called with the sidebar's finished list, before the original takes it; `query` is a settings

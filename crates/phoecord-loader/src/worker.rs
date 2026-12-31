@@ -3565,9 +3565,31 @@ pub fn start_linux_settings(log: &Logger, s: LinuxSettings) {
             s.list_call,
             load - s.base
         )),
-        Err(e) => log.log(&format!(
-            "settings sidebar: not installed ({e}); PhoeCord's pages cannot be opened"
-        )),
+        Err(e) => {
+            log.log(&format!(
+                "settings sidebar: not installed ({e}); PhoeCord's pages cannot be opened"
+            ));
+            return;
+        }
+    }
+    // A search without it keeps every row of PhoeCord's, and none where the client matches
+    // nothing.
+    let found = crate::structural::layouts()
+        .map(|layouts| layouts.sidebar_search.clone())
+        .unwrap_or_else(|| Err("the build's layouts were not located".to_owned()));
+    let installed = found.and_then(|search| {
+        let at = crate::hooks::settings_sidebar::SearchAt {
+            view_reg: search.view_reg,
+            view_slot: search.view_slot,
+            query: search.query as usize,
+        };
+        // SAFETY: found in this process's own code from the sidebar render, whose section is
+        // prepared and caught above.
+        unsafe { crate::hooks::settings_sidebar::install_search(s.base + search.empty_jump, at) }
+            .map_err(|e| e.to_string())
+    });
+    if let Err(e) = installed {
+        log.log(&format!("settings sidebar: search not read ({e})"));
     }
 }
 
