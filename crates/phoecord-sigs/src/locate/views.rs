@@ -895,6 +895,12 @@ const RENAMED: &[(&str, &str)] = &[
         "discord_desktop::ui::sidebar::banner::GuildHeaderView",
         "discord_desktop_channel_list_view::ui::sidebar::banner::GuildHeaderView",
     ),
+    // Canary 2.0.102299 moved the typing line into the composer's view crate, in a module of its
+    // own name.
+    (
+        "discord_desktop_chat::chat::typing::TypingIndicator",
+        "discord_desktop_chat_composer_view::typing_indicator::TypingIndicator",
+    ),
 ];
 
 fn render_candidates(
