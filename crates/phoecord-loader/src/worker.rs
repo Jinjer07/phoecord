@@ -6913,7 +6913,10 @@ fn user_stack_surface(
         log.log("call timer: no panel stack hook, the overlay draws the time");
         return;
     }
-    #[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+    #[cfg(any(
+        all(any(windows, target_os = "linux"), target_arch = "x86_64"),
+        target_os = "macos"
+    ))]
     user_stack::set_wrapper(builders);
     user_stack::set_drawing(user_stack::Drawing::new(
         crate::hooks::ProcessMemory,
@@ -7090,7 +7093,10 @@ pub fn spotify_player_surface(
         log.log("spotify player: off (no panel stack hook)");
         return;
     }
-    #[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+    #[cfg(any(
+        all(any(windows, target_os = "linux"), target_arch = "x86_64"),
+        target_os = "macos"
+    ))]
     crate::hooks::user_stack::set_wrapper(builders);
     // SAFETY: the functions are the client's own, and the hook goes on `PanelView`'s render and
     // the panel stack's wrapper only.
@@ -7261,7 +7267,10 @@ pub fn panel_buttons_surface(
     if !buttons.route() {
         return log.log("panel buttons: off (the clicks are not routed)");
     }
-    #[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+    #[cfg(any(
+        all(any(windows, target_os = "linux"), target_arch = "x86_64"),
+        target_os = "macos"
+    ))]
     crate::hooks::user_stack::set_wrapper(builders);
     crate::hooks::user_stack::add_pin(buttons.clone());
     // The mute button's place is read live, and the name beside it makes room; without them the

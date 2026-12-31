@@ -244,13 +244,13 @@ pub trait StackPin: Send + Sync {
     unsafe fn pin(&self, stack: usize);
 }
 
+#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+pub use install::prepare_node;
 #[cfg(any(
     all(any(windows, target_os = "linux"), target_arch = "x86_64"),
     all(target_os = "macos", target_arch = "aarch64")
 ))]
-pub use install::{add_pin, prepare, prepare_located, set_drawing, set_room, set_top};
-#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
-pub use install::{prepare_node, set_wrapper};
+pub use install::{add_pin, prepare, prepare_located, set_drawing, set_room, set_top, set_wrapper};
 
 #[cfg(any(
     all(any(windows, target_os = "linux"), target_arch = "x86_64"),
@@ -429,7 +429,10 @@ mod install {
             return unsafe { prepare_node(set, render, call, into_any) };
         }
         #[cfg(target_os = "macos")]
-        let _ = node;
+        if let (None, Some((call, into_any))) = (wrap, node) {
+            // SAFETY: forwarded.
+            return unsafe { prepare_node_mac(set, render, call, into_any) };
+        }
         // SAFETY: forwarded.
         unsafe { prepare(set, render, wrap) }
     }
@@ -559,18 +562,15 @@ mod install {
     }
 
     /// `into_any(out, node) -> out`, the call making the stack's element where the render gives
-    /// a UI node back.
-    #[cfg(not(target_os = "macos"))]
+    /// a UI node back (on macOS the x86-64-shaped thunk of the original, which takes `out` in
+    /// `x8`).
     type IntoAnyFn = unsafe extern "C-unwind" fn(usize, usize) -> usize;
 
-    #[cfg(not(target_os = "macos"))]
     static INTO_ANY: AtomicUsize = AtomicUsize::new(0);
     /// What the `Div` around a node stack is made with; set once by the first surface asking.
-    #[cfg(not(target_os = "macos"))]
     static WRAPPER: OnceLock<crate::hooks::element::Builders> = OnceLock::new();
 
     /// What makes the `Div` a node stack is put into ([`prepare_node`]); the first one set is kept.
-    #[cfg(not(target_os = "macos"))]
     pub fn set_wrapper(builders: crate::hooks::element::Builders) {
         let _ = WRAPPER.set(builders);
     }
@@ -628,7 +628,6 @@ mod install {
 
     /// The render where it gives a node back: no return slot, its arguments passed on as they
     /// came, between the looks of the room.
-    #[cfg(not(target_os = "macos"))]
     #[allow(clippy::too_many_arguments)]
     unsafe extern "C-unwind" fn node_render(
         a0: usize,
@@ -649,9 +648,74 @@ mod install {
         }
     }
 
+    /// Where the render's caller's call of `into_any` returns to (macOS, [`prepare_node_mac`]).
+    #[cfg(target_os = "macos")]
+    static NODE_RETURNS: AtomicUsize = AtomicUsize::new(0);
+
+    /// [`prepare_node`] on macOS (Canary 2.0.102295 on), where a `bl` may find no page in its
+    /// reach: the render's entry is hooked (it takes no return slot, so its registers go on as
+    /// they came) and so is `into_any`'s, whose call from the render's caller is told from every
+    /// other by where it returns to. Both go into `set`, which the caller installs.
+    ///
+    /// # Safety
+    /// As [`prepare_node`]; `into_any` is the function the call reaches past its branch islands.
+    #[cfg(target_os = "macos")]
+    unsafe fn prepare_node_mac(
+        set: &mut HookSet,
+        render: usize,
+        call: usize,
+        into_any: usize,
+    ) -> Result<(), HookError> {
+        use crate::macos::{call::sret_thunk, detour::place_code};
+        use phoecord_sigs::arm64::sret_callee;
+        /// The register the caller's return address comes in, past the slot and the node.
+        const RETURN_ARG: u32 = 2;
+        let kept = set.len();
+        let element = place_code(&sret_callee(
+            node_element_mac as *const () as usize,
+            Some(RETURN_ARG),
+        ))?;
+        // SAFETY: forwarded from the caller's contract; `node_render` has the render's ABI (its
+        // eight argument registers, no slot) and passes them on unchanged, and the stub hands
+        // `into_any`'s slot and node on with the return address.
+        let hooks = unsafe {
+            set.add(render as *const (), node_render as RenderFn as *const ())
+                .and_then(|hook| {
+                    RENDER.store(hook.original() as usize, Ordering::Release);
+                    set.add(into_any as *const (), element as *const ())
+                })
+        }
+        .and_then(|hook| Ok(sret_thunk(hook.original() as usize)?));
+        match hooks {
+            Ok(original) => {
+                INTO_ANY.store(original, Ordering::Release);
+                NODE_RETURNS.store(call + 4, Ordering::Release);
+                ARMED.store(true, Ordering::Release);
+                Ok(())
+            }
+            Err(e) => {
+                let _ = set.roll_back(kept);
+                Err(e)
+            }
+        }
+    }
+
+    /// Every call of the client's `into_any` on macOS: the render's caller's own makes the stack's
+    /// element as [`node_element`] does, the others go on as they came.
+    #[cfg(target_os = "macos")]
+    unsafe extern "C-unwind" fn node_element_mac(out: usize, node: usize, returns: usize) -> usize {
+        if returns != NODE_RETURNS.load(Ordering::Acquire) {
+            // SAFETY: the stored original, with the caller's own two arguments.
+            return unsafe {
+                std::mem::transmute::<usize, IntoAnyFn>(INTO_ANY.load(Ordering::Acquire))(out, node)
+            };
+        }
+        // SAFETY: the render's caller's own call, its arguments as they came.
+        unsafe { node_element(out, node) }
+    }
+
     /// The caller's call making the stack's element: the client's own `into_any`, then the
     /// element goes into a `Div` everything is drawn onto, which becomes the element at `out`.
-    #[cfg(not(target_os = "macos"))]
     unsafe extern "C-unwind" fn node_element(out: usize, node: usize) -> usize {
         // SAFETY: the stored `into_any`, with the caller's own two arguments.
         let returned = unsafe {
