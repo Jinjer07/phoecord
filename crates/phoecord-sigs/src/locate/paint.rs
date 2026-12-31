@@ -55,6 +55,12 @@ pub struct Paints {
     /// it only the server list in a row goes without its markers' turn.
     #[serde(default)]
     pub clips: Option<usize>,
+    /// Where `Window` keeps the pointer to the `Rc<Cell<TextRenderingMode>>` it shares with the
+    /// app: `paint_glyph` reads the cell's byte, after the two counts, to choose subpixel or
+    /// grayscale glyphs (0 the platform's choice, 1 subpixel, 2 grayscale). Read off `paint_glyph`
+    /// ([`text_mode`]); `None` where no single field does.
+    #[serde(default)]
+    pub text_mode: Option<usize>,
 }
 
 /// Where `gpui::PaintQuad`, laid out as the compiler chose, keeps what
@@ -236,7 +242,58 @@ fn paints_from<'ix>(ix: &'ix Index<'ix>, window: &Funcs<'ix>, image: Func<'ix>) 
         shape,
         scale,
         clips: only(clips(ix, &quad), "window content masks").ok(),
+        text_mode: only(text_mode(ix, &glyph), "window text rendering mode").ok(),
     })
+}
+
+/// In an `Rc<Cell<u8>>`: the cell's byte, after the strong and the weak count.
+pub const TEXT_MODE_VALUE: usize = 0x10;
+
+/// The window's field holding its text rendering mode's `Rc`, read off `paint_glyph`: GPUI asks
+/// the platform window whether it can draw subpixel glyphs and whether it is opaque (two calls
+/// through its vtable), then loads the `Rc` from the window and reads the cell's byte, which it
+/// tests at once. Each `[window + X]` loaded into a register whose next step reads one byte at
+/// [`TEXT_MODE_VALUE`] of it, after two calls, is a candidate.
+fn text_mode(ix: &Index<'_>, glyph: &Func<'_>) -> Vec<usize> {
+    let Some(window) = ix.isa.arg(0) else {
+        return Vec::new();
+    };
+    let steps = glyph.steps();
+    let mut found = Vec::new();
+    let mut calls = 0;
+    let mut index = 0;
+    flow::follow(ix.isa, &steps, window, |step, holds| {
+        let at = index;
+        index += 1;
+        if matches!(step.op, Op::Call(_)) {
+            calls += 1;
+            return;
+        }
+        let Op::Load {
+            base,
+            reg,
+            offset,
+            size: 8,
+        } = step.op
+        else {
+            return;
+        };
+        if calls < 2 || !holds(base) {
+            return;
+        }
+        let Ok(field) = usize::try_from(offset) else {
+            return;
+        };
+        if let Some(next) = steps.get(at + 1)
+            && matches!(next.op, Op::Load { base, offset, size: 1, .. }
+                if base == reg && offset == TEXT_MODE_VALUE as isize)
+        {
+            found.push(field);
+        }
+    });
+    found.sort_unstable();
+    found.dedup();
+    found
 }
 
 /// [`passes_on`], on arm64 up to the last return: what stands behind it is the cleanup after a
@@ -1435,7 +1492,7 @@ mod tests {
 
     use super::{
         Float, arm64_float, arm64_vec_load, hands_on, subject, svg_color, tags_into, takes_origin,
-        unsized_one,
+        text_mode, unsized_one,
     };
     use crate::{
         Found,
@@ -1477,6 +1534,56 @@ mod tests {
         });
         let ix = Index::new(&image, Isa::X86_64 { win64 });
         svg_color(&ix, &ix.func(BASE).unwrap())
+    }
+
+    /// [`text_mode`] of a Win64 function of `code`.
+    fn text_mode_of(code: &[u8]) -> Vec<usize> {
+        const PDATA: usize = BASE + 0x1000;
+        let mut text = code.to_vec();
+        text.resize(code.len() + 64, 0xCC);
+        let mut image = image(Format::Pe, text);
+        let end = u32::try_from(code.len()).unwrap();
+        let entry = [0, end, 0].map(u32::to_le_bytes).concat();
+        image.pdata = Pdata::new(0x8664, BASE, PDATA, entry.len());
+        image.segments.push(Segment {
+            addr: PDATA,
+            bytes: Cow::Owned(entry),
+            executable: false,
+            writable: false,
+        });
+        let ix = Index::new(&image, Isa::X86_64 { win64: true });
+        text_mode(&ix, &ix.func(BASE).unwrap())
+    }
+
+    /// As `paint_glyph` reads it on Stable 2.0.102170 and Canary 2.0.102280: the platform window
+    /// is asked twice, then `[window + 0x4e48]` is loaded and the cell's byte read at once.
+    #[test]
+    fn the_text_mode_is_the_cell_read_after_the_platform_window_is_asked() {
+        const KEEP: &[u8] = &[0x48, 0x89, 0xCE]; // mov rsi, rcx
+        const CALL: &[u8] = &[0xE8, 0, 0, 0, 0]; // call (the next instruction)
+        const LOAD: &[u8] = &[0x48, 0x8B, 0x86, 0x48, 0x4E, 0, 0]; // mov rax, [rsi + 0x4e48]
+        const BYTE: &[u8] = &[0x0F, 0xB6, 0x40, 0x10]; // movzx eax, byte [rax + 0x10]
+        const OTHER: &[u8] = &[0x0F, 0xB6, 0x40, 0x18]; // movzx eax, byte [rax + 0x18]
+        const TEST: &[u8] = &[0x84, 0xC0, 0xC3]; // test al, al; ret
+        let read = [KEEP, CALL, CALL, LOAD, BYTE, TEST].concat();
+        assert_eq!(text_mode_of(&read), [0x4e48]);
+        let early = [KEEP, LOAD, BYTE, CALL, CALL, TEST].concat();
+        assert!(
+            text_mode_of(&early).is_empty(),
+            "before the platform window is asked"
+        );
+        let field = [KEEP, CALL, CALL, LOAD, OTHER, TEST].concat();
+        assert!(text_mode_of(&field).is_empty(), "not the cell's byte");
+        // rcx is not kept over the calls: the load is not from the window.
+        let lost = [
+            CALL,
+            CALL,
+            &[0x48, 0x8B, 0x81, 0x48, 0x4E, 0, 0][..],
+            BYTE,
+            TEST,
+        ]
+        .concat();
+        assert!(text_mode_of(&lost).is_empty(), "not the window");
     }
 
     /// `mov rax, [rsp + slot]`.

@@ -2522,13 +2522,20 @@ impl Targets {
                             .and_then(|paints| paints.scale)
                             .map(|at| format!("; window scale +{at:#x}"))
                             .unwrap_or_default();
+                        let text_mode = e
+                            .paints
+                            .as_ref()
+                            .ok()
+                            .and_then(|paints| paints.text_mode)
+                            .map(|at| format!("; window text mode +{at:#x}"))
+                            .unwrap_or_default();
                         let scene = e
                             .effects
                             .as_ref()
                             .map(|effects| format!("; scene +{:#x}", effects.scene))
                             .unwrap_or_default();
                         format!(
-                            "{code}; styles {:x?}{scale}{scene}{}{}{}{}",
+                            "{code}; styles {:x?}{scale}{text_mode}{scene}{}{}{}{}",
                             e.styles,
                             miss("svg layout", e.svg.as_ref().err()),
                             miss("layout request", e.nodes.as_ref().err()),

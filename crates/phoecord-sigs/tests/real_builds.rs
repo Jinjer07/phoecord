@@ -1028,6 +1028,11 @@ fn the_icon_paint_and_its_color_are_found_on_the_given_builds() {
         eprintln!("{name}: {paints:x?}");
         assert!(paints.svg.is_some(), "{name}: {paints:x?}");
         assert!(matches!(paints.subject[2], 6 | 7), "{name}: {paints:x?}");
+        // The backdrop has glyphs drawn grayscale through it.
+        assert!(
+            paints.text_mode.is_some(),
+            "{name}: no text mode: {paints:x?}"
+        );
     }
 }
 
