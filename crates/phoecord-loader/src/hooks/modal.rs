@@ -1415,6 +1415,42 @@ fn front_height() -> Option<f32> {
     }
 }
 
+/// How far down the client area of the window in front the pointer is, in logical pixels, when
+/// that window is this process's: the units of [`client_height`].
+#[cfg(windows)]
+pub fn pointer_height() -> Option<f32> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId,
+    };
+    // SAFETY: plain queries; the out parameters are locals.
+    unsafe {
+        let window = GetForegroundWindow();
+        if window.is_null() {
+            return None;
+        }
+        let mut process = 0u32;
+        GetWindowThreadProcessId(window, &mut process);
+        let mut at: POINT = std::mem::zeroed();
+        if process != GetCurrentProcessId()
+            || GetCursorPos(&mut at) == 0
+            || ScreenToClient(window, &mut at) == 0
+        {
+            return None;
+        }
+        let dpi = GetDpiForWindow(window).max(96);
+        Some(at.y as f32 * 96.0 / dpi as f32)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn pointer_height() -> Option<f32> {
+    None
+}
+
 #[cfg(not(windows))]
 pub fn client_height() -> Option<f32> {
     None

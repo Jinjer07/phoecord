@@ -63,8 +63,16 @@ impl Presses {
     pub(super) fn clicked(&mut self, key: usize) -> Option<Press> {
         let press = self.get(key)?.clone();
         if filter_popup(&press).is_some() {
-            self.filter_room = super::click::last_position()
-                .map(|(_, y)| Room::around(y, super::modal::client_height()));
+            // Where Windows says the pointer is, in the window's own units; the click's own
+            // position was not there on a live run, and the list opened off the window.
+            let window = super::modal::client_height();
+            let pointer = super::modal::pointer_height();
+            let event = super::click::last_position().map(|(_, y)| y);
+            self.filter_room = pointer.or(event).map(|y| Room::around(y, window));
+            crate::log::Logger::from_env().log(&format!(
+                "settings page: filter list room {:?} (pointer {pointer:?}, click {event:?}, window {window:?})",
+                self.filter_room
+            ));
         }
         Some(press)
     }
