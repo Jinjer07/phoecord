@@ -102,9 +102,19 @@ pub struct DmRow {
 pub enum Recipient {
     /// The frame the island at the call hands the detour.
     Frame(Frame),
-    /// The row's props, its second argument. `child` is
-    /// `Div::child::<AnyElement>`, matched by its return to the call.
-    Props { child: usize },
+    /// The row's props, its second argument (`arg` 1; the first, `arg` 0, where the row is built
+    /// of UI nodes, macOS Canary 2.0.102295 on). `child` is `Div::child::<AnyElement>`, or on a
+    /// row of nodes `child_node`, matched by its return to the call.
+    Props {
+        child: usize,
+        #[serde(default = "second_argument")]
+        arg: usize,
+    },
+}
+
+/// [`Recipient::Props`]' argument where an older answer names none.
+const fn second_argument() -> usize {
+    1
 }
 
 /// A function's steps with the registers before each.
@@ -1182,9 +1192,9 @@ pub fn dm_row(ix: &Index<'_>) -> Found<DmRow> {
             });
         (some, user, Recipient::Frame(frame), window)
     } else {
-        let (some, user) = dm_props(isa, &code.steps)
+        let (some, user) = dm_props(isa, &code.steps, 1)
             .ok_or_else(|| format!("DM recipient props not decoded in {:#x}", row.start))?;
-        (some, user, Recipient::Props { child }, None)
+        (some, user, Recipient::Props { child, arg: 1 }, None)
     };
     Ok(DmRow {
         func: row.start,
@@ -1200,13 +1210,36 @@ pub fn dm_row(ix: &Index<'_>) -> Found<DmRow> {
 /// [`DmRow`] where the row is built of UI nodes: the name box is a node with the `dm-name-box` id,
 /// built on by calls that take it first and give it back, until a `child_node` call adds it to
 /// its parent ([`node_site`]). The recipient is read from the frame as on the `Div` rows.
+///
+/// On arm64 (macOS Canary 2.0.102295 on) the recipient stays in the row's props, which come in
+/// its first argument there: the runtime hooks the row's entry and `child_node`'s, and tells the
+/// box's add by where it returns to.
 fn dm_node_row(ix: &Index<'_>, row: &Func<'_>, status: &[usize]) -> Found<DmRow> {
-    let Isa::X86_64 { win64 } = ix.isa else {
-        return Err("a DM row of nodes is read on x86-64 only".to_owned());
-    };
     let steps = row.flat_steps();
     let (at, child_node) = node_site(ix, &steps)?;
     let step = &steps[at];
+    let Isa::X86_64 { win64 } = ix.isa else {
+        if ix.isa != Isa::Aarch64 || !(row.start..row.end).contains(&step.at) {
+            return Err("the DM name box's add cannot be hooked".to_owned());
+        }
+        let (arg, (some, user)) = [0, 1]
+            .into_iter()
+            .map(Reg::from)
+            .find_map(|arg| Some((arg, dm_props(ix.isa, &steps, arg)?)))
+            .ok_or_else(|| format!("DM recipient props not decoded in {:#x}", row.start))?;
+        return Ok(DmRow {
+            func: row.start,
+            site: step.at,
+            some,
+            user,
+            recipient: Recipient::Props {
+                child: child_node,
+                arg: usize::from(arg),
+            },
+            window: None,
+            node: Some(child_node),
+        });
+    };
     if !(row.start..row.end).contains(&step.at) || !hookable(ix, step) {
         return Err("the DM name box's add cannot be hooked".to_owned());
     }
@@ -1303,7 +1336,12 @@ fn node_site(ix: &Index<'_>, steps: &[Step]) -> Found<(usize, usize)> {
         for (n, step) in steps.iter().enumerate().take(end).skip(named + 1) {
             let held = |reg: Reg| regs_held & 1 << reg != 0;
             if flow::calls(step) {
+                // On arm64 the first argument is also what a call gives back, so a call taking
+                // nothing seems to take the box when it stays in `x0` from the call before; the
+                // box's own `child_node` gets it second and its parent first.
+                let parent = ix.isa != Isa::Aarch64 || !held(first);
                 if held(second)
+                    && parent
                     && let Op::Call(callee) = step.op
                     && super::header::is_child_node(ix, callee)
                 {
@@ -1369,11 +1407,12 @@ fn node_site(ix: &Index<'_>, steps: &[Step]) -> Found<(usize, usize)> {
 }
 
 /// The registers a call keeps, a bit per [`Reg`]: `rbx`, `rbp`, `r12` to `r15`, and on Win64
-/// `rsi` and `rdi`.
+/// `rsi` and `rdi`; on arm64 `x19` to `x29`.
 const fn callee_saved(isa: Isa) -> u32 {
     let common = 1 << 3 | 1 << 5 | 1 << 12 | 1 << 13 | 1 << 14 | 1 << 15;
     match isa {
         Isa::X86_64 { win64: true } => common | 1 << 6 | 1 << 7,
+        Isa::Aarch64 => 0x3FF8_0000,
         _ => common,
     }
 }
@@ -1475,12 +1514,12 @@ fn tests_itself(ix: &Index<'_>, step: &Step, reg: Reg) -> bool {
         && insn.op0_register().number() == usize::from(reg)
 }
 
-/// The recipient's `Option<UserId>` in the props the row takes in `x1`: the
+/// The recipient's `Option<UserId>` in the props the row takes in `x<arg>`: the
 /// first pair loaded from them whose first word is tested as the tag.
-fn dm_props(isa: Isa, steps: &[Step]) -> Option<(usize, usize)> {
+fn dm_props(isa: Isa, steps: &[Step], arg: Reg) -> Option<(usize, usize)> {
     let mut found = None;
     let mut index = 0;
-    flow::follow(isa, steps, 1, |step, holds| {
+    flow::follow(isa, steps, arg, |step, holds| {
         index += 1;
         let Op::LoadPair {
             regs: [some, _],
