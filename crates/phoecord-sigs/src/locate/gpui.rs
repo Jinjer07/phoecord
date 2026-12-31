@@ -408,8 +408,7 @@ fn gpui_from_page(ix: &Index<'_>, page: &[u8]) -> Found<Gpui> {
         // The macOS feedback form of Canary 2.0.102295 makes another run with a `Location` as
         // often as its flex columns; only `div_new` boxes an `Interactivity`.
         .filter(|(run, _)| {
-            ix.isa != Isa::Aarch64
-                || super::gpui_layout::boxed_interactivity(ix, run[0]).is_ok()
+            ix.isa != Isa::Aarch64 || super::gpui_layout::boxed_interactivity(ix, run[0]).is_ok()
         })
         .map(|(run, callers)| (callers.len(), run, callers[0]))
         .collect::<Vec<_>>();
@@ -547,8 +546,7 @@ fn push_stub(ix: &Index<'_>, stub: usize) -> Option<usize> {
                 ..
             },
             Step {
-                op: Op::Jump(push),
-                ..
+                op: Op::Jump(push), ..
             },
         ] if reg == arg0 && base == arg0 && offset > 0 => Some(push),
         _ => None,
