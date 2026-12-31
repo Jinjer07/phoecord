@@ -183,6 +183,11 @@ export const PAGE: TPage = {
             "**{phoenix-themes-backdrop-wallpapers}**: düğme, Wallpaper Engine atölye aboneliklerindeki video duvar kâğıtlarını önizleme ve adlarıyla listeler, biri tıklanınca seçilir. Sahne ve web duvar kâğıtları desteklenmez. Hiçbir şey kopyalanmaz veya gönderilmez: yalnızca dosyanın yolu saklanır.",
           ],
           [
+            "**Text over it** (Windows): while a backdrop shows, Discord draws text with grayscale smoothing instead of ClearType, so text stays readable on panels the theme made fully transparent. It goes back to ClearType once the backdrop is off.",
+            "**Текст над ним** (Windows): пока идёт фон, Discord сглаживает текст в оттенках серого вместо ClearType, поэтому текст виден и на панелях, которые тема сделала полностью прозрачными. Когда фон выключен, снова ClearType.",
+            "**Üstündeki yazı** (Windows): arka plan görünürken Discord yazıları ClearType yerine gri tonlamalı yumuşatmayla çizer, böylece temanın tamamen saydam yaptığı panellerde de yazı okunur. Arka plan kapanınca yine ClearType kullanılır.",
+          ],
+          [
             "**It stands still** while you use another program (you can change that), while Discord is minimized or covered, while a full-screen game runs, and when Windows shows no animations. Discord itself draws nothing more because of it.",
             "**Он замирает**, пока вы в другой программе (это можно изменить), пока Discord свёрнут или закрыт другим окном, пока идёт полноэкранная игра и когда в Windows отключены анимации. Сам Discord из-за него ничего лишнего не рисует.",
             "Başka bir program kullanırken (değiştirebilirsin), Discord simge durumundayken veya üstü kapalıyken, tam ekran oyun çalışırken ve Windows animasyon göstermezken **durur**. Discord bunun için fazladan bir şey çizmez.",
