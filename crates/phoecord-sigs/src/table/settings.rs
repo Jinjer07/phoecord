@@ -111,144 +111,331 @@ pub fn captures(ix: &Index<'_>) -> Found<Captures> {
     })
 }
 
-/// Where the sidebar's render (Windows x86-64) keeps what a settings search needs, as RVAs and
-/// offsets from its frame.
+/// What a settings search needs from the sidebar's render (x86-64): where the settings view is
+/// at the jump that leaves out the "No search results found" item, and where the search's text
+/// is in the view.
+///
+/// The render clones the search's text right where that jump lands (`lea reg, [view + query];
+/// cmp byte [view + query], 0x19; je`), so at the jump the view is where the clone reads it: a
+/// frame slot the clone loads first (Windows Stable 2.0.102170: `mov rax, [rbp + 0x1d58]`;
+/// Linux: `mov rax, [rsp + 0x18]`) or a register the render keeps it in (Windows Canary
+/// 2.0.102293: `r15`, 2.0.102295: `r12`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Search {
-    /// The render, from its first byte to past its last.
-    pub render: (usize, usize),
-    /// From `rbp`: the local holding the settings view.
-    pub view_slot: i32,
+    /// The register the view is read through at the jump, 0 = `rax` .. 15 = `r15`: `rsp` or
+    /// `rbp` for a frame slot.
+    pub view_reg: u8,
+    /// The view is the word at this offset from [`Search::view_reg`] (a frame slot), or the
+    /// register itself where `None`.
+    pub view_slot: Option<i32>,
     /// In the view: the search field's text, a `SharedString`.
     pub query: u32,
     /// The `je rel32` with which the render leaves out its "No search results found" item,
-    /// after `cmp byte ptr [..], 0` of what its search found.
+    /// after `cmp byte ptr [..], 0` of what its search found. It lands on the clone.
     pub empty_jump: usize,
 }
 
-/// The frame offset of the view and the query's offset in it, from the render's clone of the
-/// query: `mov rax, [rbp + view]; lea rdx, [rax + query]; cmp byte [rax + query], 0x19; je`.
-/// Every such clone in `code` must name the same two.
-fn query_of(code: &[u8]) -> Option<(i32, u32)> {
-    let word = |at: usize| Some(u32::from_le_bytes(code.get(at..at + 4)?.try_into().ok()?));
-    let mut found = None;
-    for at in 0..code.len().saturating_sub(23) {
-        let w = &code[at..];
-        if w[..3] != [0x48, 0x8B, 0x85]
-            || w[7..10] != [0x48, 0x8D, 0x90]
-            || w[14..16] != [0x80, 0xB8]
-            || w[20..23] != [0x19, 0x0F, 0x84]
+/// The register numbers of `rsp` and `rbp`.
+const RSP: u8 = 4;
+const RBP: u8 = 5;
+
+/// The 64-bit register number (0 = `rax` .. 15 = `r15`) of `reg`, or `None`.
+fn gpr64(reg: iced_x86::Register) -> Option<u8> {
+    let n = (reg as u32).checked_sub(iced_x86::Register::RAX as u32)?;
+    u8::try_from(n).ok().filter(|&n| n < 16)
+}
+
+/// The one instruction in `bytes`, at `at`.
+fn decode(at: usize, bytes: &[u8]) -> iced_x86::Instruction {
+    iced_x86::Decoder::with_ip(64, bytes, at as u64, iced_x86::DecoderOptions::NONE).decode()
+}
+
+/// `[base + disp]` of `ins`'s memory operand: a plain base register and no index.
+fn plain_memory(ins: &iced_x86::Instruction) -> Option<(u8, i64)> {
+    if ins.memory_index() != iced_x86::Register::None || ins.is_ip_rel_memory_operand() {
+        return None;
+    }
+    Some((
+        gpr64(ins.memory_base())?,
+        ins.memory_displacement64().cast_signed(),
+    ))
+}
+
+/// A clone of the search's text in a run of instructions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TextClone {
+    /// Its first instruction's address: the load of the view where there is one.
+    start: usize,
+    view_reg: u8,
+    view_slot: Option<i32>,
+    query: u32,
+}
+
+/// The clones of the search's text in `code`, each instruction given as its address and bytes:
+/// `lea reg, [view + query]; cmp byte ptr [view + query], 0x19; je`, with the load of `view`
+/// from a frame slot just before it where the render makes one.
+fn clones(code: &[(usize, &[u8])]) -> Vec<TextClone> {
+    use iced_x86::{Mnemonic, OpKind};
+    let mut found = Vec::new();
+    for i in 0..code.len().saturating_sub(2) {
+        let [lea, cmp, je] = [i, i + 1, i + 2].map(|k| decode(code[k].0, code[k].1));
+        if lea.mnemonic() != Mnemonic::Lea
+            || cmp.mnemonic() != Mnemonic::Cmp
+            || je.mnemonic() != Mnemonic::Je
+            || cmp.op0_kind() != OpKind::Memory
+            || cmp.memory_size().size() != 1
+            || cmp.op1_kind() != OpKind::Immediate8
+            || cmp.immediate8() != 0x19
         {
             continue;
         }
-        let (view, query) = (word(at + 3)?.cast_signed(), word(at + 10)?);
-        if word(at + 16)? != query || found.is_some_and(|seen| seen != (view, query)) {
-            return None;
+        let (Some((view, query)), Some(read)) = (plain_memory(&lea), plain_memory(&cmp)) else {
+            continue;
+        };
+        let Ok(query) = u32::try_from(query) else {
+            continue;
+        };
+        if read != (view, i64::from(query)) || view == RSP {
+            continue;
         }
-        found = Some((view, query));
+        let load = i.checked_sub(1).map(|k| decode(code[k].0, code[k].1));
+        let slot = load.and_then(|load| {
+            let (base, slot) = plain_memory(&load)?;
+            (load.mnemonic() == Mnemonic::Mov
+                && load.op0_kind() == OpKind::Register
+                && gpr64(load.op0_register()) == Some(view)
+                && matches!(base, RSP | RBP))
+            .then_some((base, i32::try_from(slot).ok()?))
+        });
+        found.push(match slot {
+            Some((base, slot)) => TextClone {
+                start: code[i - 1].0,
+                view_reg: base,
+                view_slot: Some(slot),
+                query,
+            },
+            None => TextClone {
+                start: code[i].0,
+                view_reg: view,
+                view_slot: None,
+                query,
+            },
+        });
     }
     found
 }
 
-/// The most instructions between the empty state's check and the call that builds it.
-const EMPTY_REACH: usize = 24;
-
-/// The index in `code`, a run of instructions each given as its bytes, of the last
-/// `cmp byte ptr [..], 0; je rel32` before the call at `call`: the index of the `je`.
-fn empty_jump_of(code: &[&[u8]], call: usize) -> Option<usize> {
-    let cmp = |i: &[u8]| {
-        let i = match i {
-            [0x40..=0x4F, rest @ ..] => rest,
-            _ => i,
-        };
-        matches!(i, [0x80, m, .., 0] if m >> 3 & 7 == 7 && m >> 6 != 3)
+/// Whether `ins` is `cmp byte ptr [..], 0`.
+fn tests_a_flag(ins: &[u8]) -> bool {
+    let ins = match ins {
+        [0x40..=0x4F, rest @ ..] => rest,
+        _ => ins,
     };
-    (call.saturating_sub(EMPTY_REACH).max(1)..call)
-        .rev()
-        .find(|&at| matches!(code[at], [0x0F, 0x84, _, _, _, _]) && cmp(code[at - 1]))
+    matches!(ins, [0x80, m, .., 0] if m >> 3 & 7 == 7 && m >> 6 != 3)
+}
+
+/// The index in `code` of the `je rel32` that lands on `target` after `cmp byte ptr [..], 0`,
+/// where `builds_empty` holds for the instructions between it and `target` (the item it leaves
+/// out). `None` unless exactly one does.
+fn empty_jump_to(
+    code: &[(usize, &[u8])],
+    target: usize,
+    builds_empty: impl Fn(std::ops::Range<usize>) -> bool,
+) -> Option<usize> {
+    let mut found = None;
+    for k in 1..code.len() {
+        let [0x0F, 0x84, a, b, c, d] = *code[k].1 else {
+            continue;
+        };
+        let lands = (code[k].0 + 6).checked_add_signed(i32::from_le_bytes([a, b, c, d]) as isize);
+        if lands != Some(target) || !tests_a_flag(code[k - 1].1) {
+            continue;
+        }
+        let end = code[k + 1..]
+            .iter()
+            .position(|&(at, _)| at == target)
+            .map(|n| k + 1 + n);
+        if end.is_some_and(|end| builds_empty(k + 1..end)) {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(k);
+        }
+    }
+    found
+}
+
+/// Whether the code from `code[0]` on sets the status flags (or calls) before it reads one: the
+/// hook's stub enters it with flags of its own, not the client's `cmp`'s.
+fn flags_written_first(code: &[(usize, &[u8])]) -> bool {
+    use iced_x86::{FlowControl, RflagsBits};
+    const STATUS: u32 = RflagsBits::OF
+        | RflagsBits::SF
+        | RflagsBits::ZF
+        | RflagsBits::AF
+        | RflagsBits::CF
+        | RflagsBits::PF;
+    for &(at, bytes) in code.iter().take(16) {
+        let ins = decode(at, bytes);
+        if ins.rflags_read() != 0 {
+            return false;
+        }
+        let written = ins.rflags_written() | ins.rflags_cleared() | ins.rflags_set();
+        if written & STATUS == STATUS || ins.flow_control() == FlowControl::Call {
+            return true;
+        }
+    }
+    false
 }
 
 /// [`Search`] of this build's sidebar render.
 pub fn search(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<Search> {
     if ix.isa == crate::index::Isa::Aarch64 {
-        return Err("the settings search is read on Windows x86-64 alone".to_owned());
+        return Err("the settings search is read on x86-64 alone".to_owned());
     }
     let rows = rows(ix)?;
     let render = ix.func(rows.sidebar)?;
     let steps = render.flat_steps();
-    let bytes = |step: &Step| ix.image.read(step.at, usize::from(step.len));
     let code = steps
         .iter()
-        .map(|step| bytes(step).ok_or("the render cannot be read"))
+        .map(|step| {
+            ix.image
+                .read(step.at, usize::from(step.len))
+                .map(|bytes| (step.at, bytes))
+                .ok_or("the render cannot be read")
+        })
         .collect::<Result<Vec<_>, _>>()?;
-    let whole: Vec<u8> = code.concat();
-    let (view_slot, query) =
-        query_of(&whole).ok_or("the render does not clone the search's text as expected")?;
-    // What builds the item: the function of the render's that names its title.
+    let found = clones(&code);
+    if found.is_empty() {
+        return Err(format!(
+            "the render {:#x} does not clone the search's text as expected",
+            render.start
+        ));
+    }
+    // What builds the item: a function that names its title, or the render itself loading it.
     let empties = ix.literal(b"USER_SETTINGS_NO_SEARCH_RESULTS_TITLE");
-    let call = steps
-        .iter()
-        .position(|step| matches!(step.op, Op::Call(to) if empties.iter().any(|f| f.start == to)))
-        .ok_or("the render builds no empty search state")?;
-    let jump = empty_jump_of(&code, call).ok_or("the empty search state has no check")?;
-    let start = steps
-        .iter()
-        .map(|step| step.at)
-        .min()
-        .unwrap_or(render.start);
-    let end = steps
-        .iter()
-        .map(|step| step.at + usize::from(step.len))
-        .max()
-        .unwrap_or(render.start);
+    let titles = ix.literal_bases(b"USER_SETTINGS_NO_SEARCH_RESULTS_TITLE");
+    let inline = empties.iter().any(|f| f.start == render.start);
+    let builds_empty = |range: std::ops::Range<usize>| {
+        steps[range].iter().any(|step| match step.op {
+            Op::Call(to) => empties.iter().any(|f| f.start == to),
+            Op::Addr { target, .. } => inline && titles.contains(&target),
+            _ => false,
+        })
+    };
+    let mut hits = found.iter().filter_map(|clone| {
+        empty_jump_to(&code, clone.start, builds_empty).map(|jump| (clone, jump))
+    });
+    let (clone, jump) = hits
+        .next()
+        .ok_or("no check of the empty search state lands on the search's clone")?;
+    if hits.next().is_some() {
+        return Err("two clones of the search's text follow an empty search state".to_owned());
+    }
+    if !flags_written_first(&code[jump + 1..]) {
+        return Err("the empty search state reads the flags of its check".to_owned());
+    }
     Ok(Search {
-        render: (rva(start), rva(end)),
-        view_slot,
-        query,
-        empty_jump: rva(steps[jump].at),
+        view_reg: clone.view_reg,
+        view_slot: clone.view_slot,
+        query: clone.query,
+        empty_jump: rva(code[jump].0),
     })
 }
 
 #[cfg(test)]
 mod search_tests {
-    use super::{empty_jump_of, query_of};
+    use super::{TextClone, clones, empty_jump_to};
 
-    /// The clone as in Stable 2.0.102170's render: the view at `rbp + 0x1d58`, the query at
-    /// `+0x198`.
-    const CLONE: [u8; 27] = [
-        0x48, 0x8B, 0x85, 0x58, 0x1D, 0, 0, 0x48, 0x8D, 0x90, 0x98, 0x01, 0, 0, 0x80, 0xB8, 0x98,
-        0x01, 0, 0, 0x19, 0x0F, 0x84, 1, 2, 3, 4,
-    ];
+    /// A run of instructions at 0x1000 on, each its bytes.
+    fn at(code: &[&'static [u8]]) -> Vec<(usize, &'static [u8])> {
+        let mut next = 0x1000;
+        code.iter()
+            .map(|&bytes| {
+                let here = next;
+                next += bytes.len();
+                (here, bytes)
+            })
+            .collect()
+    }
+
+    const JE: &[u8] = &[0x0F, 0x84, 1, 2, 3, 4];
 
     #[test]
-    fn the_searchs_text_is_read_off_its_clone() {
-        assert_eq!(query_of(&CLONE), Some((0x1d58, 0x198)));
-        let twice: Vec<u8> = [CLONE, CLONE].concat();
-        assert_eq!(query_of(&twice), Some((0x1d58, 0x198)));
-        let mut other = CLONE;
-        other[10] = 0xA0;
-        other[16] = 0xA0;
-        assert_eq!(query_of(&[CLONE, other].concat()), None, "two answers");
-        assert_eq!(query_of(&CLONE[..10]), None);
+    fn the_view_is_read_where_the_clone_reads_it() {
+        // Stable 2.0.102170: the view at `rbp + 0x1d58`, the query at `+0x198`.
+        let frame = at(&[
+            &[0x48, 0x8B, 0x85, 0x58, 0x1D, 0, 0],
+            &[0x48, 0x8D, 0x90, 0x98, 0x01, 0, 0],
+            &[0x80, 0xB8, 0x98, 0x01, 0, 0, 0x19],
+            JE,
+        ]);
+        let want = TextClone {
+            start: 0x1000,
+            view_reg: 5,
+            view_slot: Some(0x1d58),
+            query: 0x198,
+        };
+        assert_eq!(clones(&frame), [want]);
+        // Linux: the view at `rsp + 0x18`.
+        let linux = at(&[
+            &[0x48, 0x8B, 0x44, 0x24, 0x18],
+            &[0x48, 0x8D, 0xB0, 0x98, 0x01, 0, 0],
+            &[0x80, 0xB8, 0x98, 0x01, 0, 0, 0x19],
+            JE,
+        ]);
+        let got = clones(&linux);
+        assert_eq!((got[0].view_reg, got[0].view_slot), (4, Some(0x18)));
+        // Canary 2.0.102293: the view kept in `r15`.
+        let register = at(&[
+            &[0x48, 0x89, 0xC1],
+            &[0x49, 0x8D, 0x97, 0x98, 0x01, 0, 0],
+            &[0x41, 0x80, 0xBF, 0x98, 0x01, 0, 0, 0x19],
+            JE,
+        ]);
+        assert_eq!(
+            clones(&register),
+            [TextClone {
+                start: 0x1003,
+                view_reg: 15,
+                view_slot: None,
+                query: 0x198,
+            }]
+        );
+        // Another field compared, or another value, is no clone.
+        let other = at(&[
+            &[0x49, 0x8D, 0x97, 0x98, 0x01, 0, 0],
+            &[0x41, 0x80, 0xBF, 0xA0, 0x01, 0, 0, 0x19],
+            JE,
+        ]);
+        assert!(clones(&other).is_empty());
+        let value = at(&[
+            &[0x49, 0x8D, 0x97, 0x98, 0x01, 0, 0],
+            &[0x41, 0x80, 0xBF, 0x98, 0x01, 0, 0, 0x18],
+            JE,
+        ]);
+        assert!(clones(&value).is_empty());
     }
 
     #[test]
-    fn the_empty_states_jump_follows_the_last_check_before_its_builder() {
+    fn the_empty_states_jump_lands_on_the_clone() {
         let by_frame: &[u8] = &[0x80, 0xBD, 0x19, 0x14, 0, 0, 0];
-        let by_result: &[u8] = &[0x80, 0x78, 0x71, 0];
-        let je: &[u8] = &[0x0F, 0x84, 1, 0, 0, 0];
         let call: &[u8] = &[0xE8, 0, 0, 0, 0];
-        for cmp in [by_frame, by_result] {
-            assert_eq!(empty_jump_of(&[cmp, je, call, call], 3), Some(1));
-        }
-        assert_eq!(
-            empty_jump_of(&[by_frame, je, by_result, je, call], 4),
-            Some(3)
-        );
-        // A test against another value, or of a register, is not the check.
+        // `je` at 0x1007 lands 5 bytes on, past the call at 0x100d: on 0x1012.
+        let je: &[u8] = &[0x0F, 0x84, 5, 0, 0, 0];
+        let clone: &[u8] = &[0x90];
+        let code = at(&[by_frame, je, call, clone]);
+        assert_eq!(empty_jump_to(&code, 0x1012, |r| r == (2..3)), Some(1));
+        // Without the empty item between them, or landing elsewhere, it is not the check.
+        assert_eq!(empty_jump_to(&code, 0x1012, |_| false), None);
+        assert_eq!(empty_jump_to(&code, 0x100d, |_| true), None);
+        // The empty state calls before it reads a flag; a `setne` reads one.
+        assert!(super::flags_written_first(&code[2..]));
+        let setne: &[u8] = &[0x0F, 0x95, 0xC0];
+        assert!(!super::flags_written_first(&at(&[setne, call])));
+        // A test of another value is not the check.
         let other: &[u8] = &[0x80, 0xBD, 0x19, 0x14, 0, 0, 0x19];
-        let register: &[u8] = &[0x80, 0xF9, 0];
-        assert_eq!(empty_jump_of(&[other, je, register, je, call], 4), None);
+        assert_eq!(empty_jump_to(&at(&[other, je, call, clone]), 0x1012, |_| true), None);
     }
 }
 
