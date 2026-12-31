@@ -281,7 +281,12 @@ fn flags_written_first(code: &[(usize, &[u8])]) -> bool {
             return false;
         }
         let written = ins.rflags_written() | ins.rflags_cleared() | ins.rflags_set();
-        if written & STATUS == STATUS || ins.flow_control() == FlowControl::Call {
+        if written & STATUS == STATUS
+            || matches!(
+                ins.flow_control(),
+                FlowControl::Call | FlowControl::IndirectCall
+            )
+        {
             return true;
         }
     }
@@ -431,11 +436,20 @@ mod search_tests {
         assert_eq!(empty_jump_to(&code, 0x100d, |_| true), None);
         // The empty state calls before it reads a flag; a `setne` reads one.
         assert!(super::flags_written_first(&code[2..]));
+        // Linux calls through the GOT.
+        let slot_call: &[u8] = &[0xFF, 0x15, 0, 0, 0, 0];
+        assert!(super::flags_written_first(&at(&[
+            &[0x41, 0xB4, 1],
+            slot_call
+        ])));
         let setne: &[u8] = &[0x0F, 0x95, 0xC0];
         assert!(!super::flags_written_first(&at(&[setne, call])));
         // A test of another value is not the check.
         let other: &[u8] = &[0x80, 0xBD, 0x19, 0x14, 0, 0, 0x19];
-        assert_eq!(empty_jump_to(&at(&[other, je, call, clone]), 0x1012, |_| true), None);
+        assert_eq!(
+            empty_jump_to(&at(&[other, je, call, clone]), 0x1012, |_| true),
+            None
+        );
     }
 }
 
