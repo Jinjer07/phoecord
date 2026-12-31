@@ -468,13 +468,15 @@ pub struct ChannelToolbar {
     /// selected, _, cx) -> out`, the toolbar icon button builder.
     pub button: usize,
     /// `append(out, &mut toolbar, &mut button) -> out`, which pushes the button
-    /// into the toolbar in place and then moves the toolbar to `out`.
+    /// into the toolbar in place and then moves the toolbar to `out`; on macOS Canary
+    /// 2.0.102295 `append(node, &mut button) -> node` on the toolbar's node.
     pub append: usize,
     /// The member list button's id, the `id` the builder gets for it.
     pub members_id: usize,
     /// The button's bytes.
     pub button_size: usize,
-    /// Bytes `append` moves from the toolbar to its return slot.
+    /// Bytes `append` moves from the toolbar to its return slot, 0 where it takes and returns
+    /// the toolbar's node.
     pub toolbar_size: usize,
     /// The button's `Option<Rc<dyn Fn>>` click handler: data, then vtable.
     pub on_click: usize,
@@ -593,10 +595,12 @@ fn toolbar_at(ix: &Index<'_>, load: usize, members_id: usize) -> Found<ChannelTo
         .collect::<Vec<_>>();
     let (on_click, button_size) = one("members toolbar click handler", &handlers)?;
     let toolbar_arg = ix.isa.slot_arg(0).ok_or("no toolbar argument register")?;
-    let toolbar_size = one(
-        "members toolbar append copy",
-        &copies_from(ix, &ix.func(append)?.flat_steps(), toolbar_arg),
-    )?;
+    let copies = copies_from(ix, &ix.func(append)?.flat_steps(), toolbar_arg);
+    let toolbar_size = if copies.is_empty() && node_append(ix.isa, &steps, appended, returned) {
+        0
+    } else {
+        one("members toolbar append copy", &copies)?
+    };
     if on_click + 16 > button_size {
         return Err(format!(
             "the toolbar button click handler +{on_click:#x} sits past its {button_size:#x} bytes"
@@ -616,6 +620,26 @@ fn toolbar_at(ix: &Index<'_>, load: usize, members_id: usize) -> Found<ChannelTo
         toolbar_size,
         on_click,
     })
+}
+
+/// Whether the toolbar's `append` at `steps[appended]` takes the toolbar node the function was
+/// given and the function returns what it gives back, `append(node, &mut button) -> node`: macOS
+/// Canary 2.0.102295 builds the channel toolbar from pointer-chained nodes, so nothing is copied
+/// out. Only arm64 builds do so.
+fn node_append(isa: Isa, steps: &[Step], appended: usize, returned: usize) -> bool {
+    let result = isa.ret();
+    let Some(node) = isa.arg(0).filter(|_| isa == Isa::Aarch64) else {
+        return false;
+    };
+    let given = holders(isa, steps, node);
+    let passed = given
+        .get(appended)
+        .is_some_and(|&held| held & 1 << node != 0);
+    let Some(after) = steps.get(appended + 1..=returned) else {
+        return false;
+    };
+    let gives = holders(isa, after, result);
+    passed && gives.last().is_some_and(|&held| held & 1 << result != 0)
 }
 
 /// Where a click handler setter stores the handler in the button it takes,
@@ -1515,6 +1539,59 @@ pub(super) mod tests {
         assert_eq!(read(&setter(0x50, 0xBA)), (None, vec![0x78]));
         // mov ecx, 0x78: no length in the third argument.
         assert_eq!(read(&setter(0x48, 0xB9)), (None, vec![]));
+    }
+    /// macOS Canary 2.0.102295's members button: the toolbar node the function took goes into
+    /// `append`, and what `append` gives back is returned.
+    #[test]
+    fn a_node_append_takes_and_gives_back_the_toolbar() {
+        const MOV_X19_X0: u32 = 0xAA00_03F3;
+        const MOV_X0_X19: u32 = 0xAA13_03E0;
+        const MOV_X0_X20: u32 = 0xAA14_03E0;
+        const BL: u32 = 0x9400_0000;
+        const RET: u32 = 0xD65F_03C0;
+        let steps = |words: &[u32]| {
+            let code = words
+                .iter()
+                .flat_map(|word| word.to_le_bytes())
+                .collect::<Vec<_>>();
+            let end = TEXT + code.len();
+            let image = Image {
+                path: String::new(),
+                format: Format::MachO,
+                build_id: None,
+                segments: vec![Segment {
+                    addr: TEXT,
+                    bytes: Cow::Owned(code),
+                    executable: true,
+                    writable: false,
+                }],
+                eh_frame_hdr: None,
+                arm_exidx: None,
+                pdata: None,
+                pointer_width: 8,
+                function_starts: None,
+                data_hits: DataHits::default(),
+            };
+            crate::index::op::decode_head(&image, Isa::Aarch64, TEXT, end, 100)
+        };
+        // mov x19, x0; bl button; mov x0, x19; bl append; mov x19, x0; mov x0, x19; ret
+        let node = [MOV_X19_X0, BL, MOV_X0_X19, BL, MOV_X19_X0, MOV_X0_X19, RET];
+        assert!(node_append(Isa::Aarch64, &steps(&node), 3, 6));
+        // Another node goes in.
+        let mut other = node;
+        other[2] = MOV_X0_X20;
+        assert!(!node_append(Isa::Aarch64, &steps(&other), 3, 6));
+        // Something else is returned.
+        let mut returned = node;
+        returned[5] = MOV_X0_X20;
+        assert!(!node_append(Isa::Aarch64, &steps(&returned), 3, 6));
+        // x86 builds move the toolbar out.
+        assert!(!node_append(
+            Isa::X86_64 { win64: true },
+            &steps(&node),
+            3,
+            6
+        ));
     }
 }
 
