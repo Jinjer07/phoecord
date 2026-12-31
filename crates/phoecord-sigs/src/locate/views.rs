@@ -434,7 +434,8 @@ pub fn view_node_render(ix: &Index<'_>, type_name: &str) -> Found<(usize, usize)
 const TRACED_MAX: usize = 0x40;
 
 /// The render of the view `type_name` where it runs the view's body inside a tracing span named
-/// after the view (Canary 2.0.102293 and 2.0.102295, x86-64), for builds where [`view_render`]
+/// after the view (Canary 2.0.102293 and 2.0.102295; on macOS a five-instruction stub that loads the
+/// body and jumps on), for builds where [`view_render`]
 /// finds none. The closure's `call_mut` calls a short function, `fn(out, view, window, cx) ->
 /// out`, which hands its arguments and the body to code generic over the view (the one function
 /// it calls, which loads the view's name for the span), and which returns an `AnyElement` through
@@ -442,9 +443,6 @@ const TRACED_MAX: usize = 0x40;
 /// hook on this function finds the element itself in `out`, not the view's own element.
 pub fn view_traced_render(ix: &Index<'_>, type_name: &[u8]) -> Found<usize> {
     let what = String::from_utf8_lossy(type_name).into_owned();
-    if ix.isa == crate::index::Isa::Aarch64 {
-        return Err(format!("{what} traced render: read on x86-64 only"));
-    }
     let mut names = std::iter::once(type_name)
         .chain(
             RENAMED
