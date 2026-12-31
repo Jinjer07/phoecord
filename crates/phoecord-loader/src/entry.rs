@@ -1932,6 +1932,27 @@ fn install_settings_page(
                             Ok(())
                         }
                     });
+                if placed.is_ok() && diag::sidebar() != Mode::Off {
+                    // A search without it keeps every row of PhoeCord's, and none where the
+                    // client matches nothing.
+                    let found = crate::structural::layouts()
+                        .map(|layouts| layouts.sidebar_search.clone())
+                        .unwrap_or_else(|| Err("the build's layouts were not located".to_owned()));
+                    let installed = found.and_then(|search| {
+                        let site = base + search.sections_call;
+                        let at = settings_sidebar::SearchAt {
+                            render: (base + search.render.0, base + search.render.1),
+                            view_slot: search.view_slot as isize,
+                            query: search.query as usize,
+                        };
+                        // SAFETY: found in this process's own code by the sidebar render's
+                        // signatures, and the section is prepared above.
+                        settings_sidebar::install_search(site, at).map_err(|e| e.to_string())
+                    });
+                    if let Err(e) = installed {
+                        log.log(&format!("settings sidebar: search not read ({e})"));
+                    }
+                }
                 if placed.is_err() {
                     // Also what a prepare that failed half way added.
                     let _ = set.roll_back(before);

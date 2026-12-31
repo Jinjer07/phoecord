@@ -355,6 +355,69 @@ impl PhoeCordPage {
     }
 }
 
+impl PhoeCordPage {
+    /// The page's English name, which a settings search also finds; a package's page has its
+    /// own name alone.
+    fn english(self) -> &'static str {
+        match self {
+            PhoeCordPage::Main => "PhoeCord",
+            PhoeCordPage::Plugins => "Plugins",
+            PhoeCordPage::Themes => "Themes",
+            PhoeCordPage::Backup => "Backup & Restore",
+            PhoeCordPage::Experiments => "Experiments",
+            PhoeCordPage::Sessions => "Sessions",
+            PhoeCordPage::Implicit => "Implicit Friends",
+            PhoeCordPage::Quests => "QuestMaster",
+            PhoeCordPage::FontLoader => "FontLoader",
+            PhoeCordPage::Banner => "PhoeCord banner",
+            _ => "",
+        }
+    }
+}
+
+/// The pages of `pages` a settings search for `query` lists: all of them for no text and for the
+/// heading's, else those whose name, shown or English, has it. Letter case does not matter.
+pub fn matching(pages: &[PhoeCordPage], labels: &Labels, query: &str) -> Vec<PhoeCordPage> {
+    let query = query.trim().to_lowercase();
+    let has = |text: &str| text.to_lowercase().contains(&query);
+    let all = query.is_empty() || has(labels.heading);
+    pages
+        .iter()
+        .copied()
+        .filter(|&page| all || has(labels.page(page)) || has(page.english()))
+        .collect()
+}
+
+/// The longest search text that is read.
+const QUERY_MAX: usize = 256;
+
+/// The `SharedString` at `at`: inline with its length first, or a pointer and a length, past the
+/// two counts where the text is on the heap. `None` for what is not one.
+fn shared_text(mem: &dyn Memory, at: usize) -> Option<String> {
+    let mut value = [0u8; 24];
+    if !mem.read(at, &mut value) {
+        return None;
+    }
+    let word = |i: usize| usize::from_le_bytes(value[i..i + 8].try_into().unwrap_or_default());
+    let text = match value[0] {
+        len @ 0..=0x17 => value[1..=usize::from(len)].to_vec(),
+        tag @ (0x18 | 0x19) => {
+            let (from, len) = (word(8), word(16));
+            if len > QUERY_MAX {
+                return None;
+            }
+            let from = from.checked_add(if tag == 0x19 { 16 } else { 0 })?;
+            let mut text = vec![0; len];
+            if len != 0 && !mem.read(from, &mut text) {
+                return None;
+            }
+            text
+        }
+        _ => return None,
+    };
+    String::from_utf8(text).ok()
+}
+
 /// Which of PhoeCord's pages is open, if any.
 pub struct Selection {
     page: AtomicU8,
@@ -477,6 +540,18 @@ pub struct Sidebar {
     row_vtable: usize,
     wrappers: &'static [VTable; 17],
     captures: CaptureLayout,
+    /// The client's drop glue of a row's captures.
+    drop_captures: unsafe extern "C-unwind" fn(usize),
+    /// A click of a client page row, kept for a search that leaves none of the client's rows.
+    kept: Mutex<Option<Kept>>,
+}
+
+/// A counted copy of a client row's click, PhoeCord's own to drop.
+struct Kept {
+    /// The bytes before the page of the click it was copied from: another view's differ.
+    of: Vec<u8>,
+    captures: Box<Captures>,
+    icon: u16,
 }
 
 impl Sidebar {
@@ -505,12 +580,88 @@ impl Sidebar {
             row_vtable,
             wrappers: wrappers(drop_in_place, calls, captures.len)?,
             captures,
+            // SAFETY: the first word of a `dyn Fn` vtable is its drop glue, which the caller
+            // vouches for; it takes the value's address.
+            drop_captures: unsafe {
+                std::mem::transmute::<usize, unsafe extern "C-unwind" fn(usize)>(drop_in_place)
+            },
+            kept: Mutex::new(None),
         })
+    }
+
+    /// Whether a click of a client row is kept, without which a search with no match of the
+    /// client's own gets no rows.
+    fn keeps_a_click(&self) -> bool {
+        lock(&self.kept).is_some()
+    }
+
+    /// Keeps a counted copy of the click at `captures`, dropping the one kept before, unless it
+    /// is of the same view.
+    ///
+    /// # Safety
+    /// As [`Sidebar::extend`]; `captures` is a live page row's.
+    unsafe fn keep(&self, mem: &dyn Memory, captures: usize, icon: u16) {
+        let layout = self.captures;
+        let mut of = vec![0; layout.page];
+        if !mem.read(captures, &mut of) {
+            return;
+        }
+        let mut kept = lock(&self.kept);
+        if kept.as_ref().is_some_and(|kept| kept.of == of) {
+            return;
+        }
+        let mut copy = Box::new(Captures([0; CAPTURES_MAX]));
+        // SAFETY: forwarded from the caller's contract; the copy has room for the largest click
+        // and takes the counts.
+        unsafe { self.copy_click(copy.0.as_mut_ptr() as usize, captures) };
+        let before = kept.replace(Kept {
+            of,
+            captures: copy,
+            icon,
+        });
+        if let Some(mut before) = before {
+            // SAFETY: a copy made above, not used again; the client's glue releases its counts.
+            unsafe { (self.drop_captures)(before.captures.0.as_mut_ptr() as usize) };
+        }
+    }
+
+    /// Copies the context and the weak handle of the click at `from` to `to`, each with its own
+    /// counts.
+    ///
+    /// # Safety
+    /// As [`Sidebar::extend`]; `from` is a live click, `to` has room for one, both aligned to 8.
+    unsafe fn copy_click(&self, to: usize, from: usize) {
+        let layout = self.captures;
+        // SAFETY: forwarded from the caller's contract.
+        unsafe {
+            trace(|| {
+                format!(
+                    "clone_context {:#x} (to, {from:#x})",
+                    self.functions.clone_context.map_or(0, |f| f as usize)
+                )
+            });
+            match self.functions.clone_context {
+                Some(clone) => clone(to, from),
+                None => clone_counted(to, from, &layout),
+            }
+            trace(|| {
+                format!(
+                    "clone_weak {:#x}: weak {}",
+                    self.functions.clone_weak as usize,
+                    words(from + layout.weak, 2)
+                )
+            });
+            (self.functions.clone_weak)(to + layout.weak, from + layout.weak);
+        }
     }
 
     /// Adds PhoeCord's section to the end of `list`, a `Vec` header `{cap, ptr, len}`, with
     /// `selected` shown as open. On an error the list is as it was and no client function has
     /// been called.
+    ///
+    /// `query` is the settings search's text, `None` where the build's cannot be read: with a
+    /// text, the pages it matches ([`matching`]) are added alone, also to a list the search
+    /// left without a row of the client's.
     ///
     /// # Safety
     /// `list` must be the sidebar's finished list, and the call made on the client's UI thread in
@@ -522,11 +673,18 @@ impl Sidebar {
         labels: &Labels,
         pages: &[PhoeCordPage],
         selected: Option<PhoeCordPage>,
+        query: Option<&str>,
     ) -> Result<(), SidebarError> {
         // Everything is read and checked before anything is written or called.
         trace(|| format!("list {list:#x}: cap/ptr/len {}", words(list, 3)));
-        let rows = self.page_rows(mem, list)?;
-        if let Some(log) = LOG.get()
+        let searching = query.is_some_and(|query| !query.trim().is_empty());
+        let rows = self.page_rows(mem, list, searching)?;
+        let pages = match query {
+            Some(query) => matching(pages, labels, query),
+            None => pages.to_vec(),
+        };
+        if !searching
+            && let Some(log) = LOG.get()
             && !ROWS_LOGGED.swap(true, Ordering::Relaxed)
         {
             let held = rows
@@ -548,8 +706,21 @@ impl Sidebar {
         let donor = rows
             .iter()
             .find(|row| looks_like_captures(mem, row.captures, &self.captures))
-            .ok_or(SidebarError::NoPageRow)?;
-        let (captures, donor_icon) = (donor.captures, donor.icon);
+            .map(|row| (row.captures, row.icon));
+        if query.is_some()
+            && let Some((captures, icon)) = donor
+        {
+            // SAFETY: forwarded from the caller's contract; a live page row's click.
+            unsafe { self.keep(mem, captures, icon) };
+        }
+        // Held until the rows are built: the copy they are made from must not be replaced.
+        let kept = lock(&self.kept);
+        let donor = donor.or_else(|| {
+            kept.as_ref()
+                .filter(|_| searching)
+                .map(|kept| (kept.captures.0.as_ptr() as usize, kept.icon))
+        });
+        let (captures, donor_icon) = donor.ok_or(SidebarError::NoPageRow)?;
         trace(|| format!("donor captures {captures:#x}: {}", words(captures, 12)));
         for row in &rows {
             let table = &self.wrappers[0];
@@ -562,6 +733,11 @@ impl Sidebar {
                 }
             }
         }
+        if pages.is_empty() {
+            return Ok(());
+        }
+        // A list with nothing in it yet starts with the heading, not with a line.
+        let under = read(mem, list + 16)? != 0;
         // The pushes below may move the list: no item address is used after this point.
         let mut divider = Item::of_kind(DIVIDER);
         let mut heading = Item::of_kind(HEADING);
@@ -575,7 +751,11 @@ impl Sidebar {
                 .cast::<SharedString>()
                 .write(name)
         };
-        for item in [&mut divider, &mut heading] {
+        for item in under
+            .then_some(&mut divider)
+            .into_iter()
+            .chain([&mut heading])
+        {
             trace(|| {
                 format!(
                     "push {:#x} (list {}) item {}",
@@ -598,7 +778,7 @@ impl Sidebar {
         }
         let known = *icons;
         drop(icons);
-        for &page in pages {
+        for page in pages {
             let icon = page
                 .icon_of()
                 .iter()
@@ -673,11 +853,22 @@ impl Sidebar {
     }
 
     /// The client's page rows of `list`, in order.
-    fn page_rows(&self, mem: &dyn Memory, list: usize) -> Result<Vec<ClientRow>, SidebarError> {
+    /// A list with nothing in it is the sidebar's only while `searching`.
+    fn page_rows(
+        &self,
+        mem: &dyn Memory,
+        list: usize,
+        searching: bool,
+    ) -> Result<Vec<ClientRow>, SidebarError> {
         let capacity = read(mem, list)?;
         let items = read(mem, list + 8)?;
         let len = read(mem, list + 16)?;
-        if items == 0 || items % 8 != 0 || len == 0 || len > capacity || len > MAX_ITEMS {
+        if items == 0
+            || items % 8 != 0
+            || (len == 0 && !searching)
+            || len > capacity
+            || len > MAX_ITEMS
+        {
             return Err(SidebarError::NotAList);
         }
         let mut rows = Vec::new();
@@ -734,24 +925,7 @@ impl Sidebar {
         // SAFETY: forwarded from the caller's contract. Each destination is as large as what is
         // written and aligned to 8 or more. The copy's counts pass to the box the builder makes.
         unsafe {
-            trace(|| {
-                format!(
-                    "clone_context {:#x} (to, {captures:#x})",
-                    self.functions.clone_context.map_or(0, |f| f as usize)
-                )
-            });
-            match self.functions.clone_context {
-                Some(clone) => clone(to, captures),
-                None => clone_counted(to, captures, &layout),
-            }
-            trace(|| {
-                format!(
-                    "clone_weak {:#x}: weak {}",
-                    self.functions.clone_weak as usize,
-                    words(captures + layout.weak, 2)
-                )
-            });
-            (self.functions.clone_weak)(to + layout.weak, captures + layout.weak);
+            self.copy_click(to, captures);
             copy.0[layout.page] = carrier();
             trace(|| {
                 format!(
@@ -832,6 +1006,12 @@ struct RustString {
     capacity: usize,
     text: *const u8,
     len: usize,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn read(mem: &dyn Memory, at: usize) -> Result<usize, SidebarError> {
@@ -1012,7 +1192,8 @@ pub fn call_slot(site: usize, code: [u8; 6]) -> Option<usize> {
 }
 
 /// The six bytes that replace the slot call at `site`: `call rel32` to `stub`, then a `nop`, so
-/// the callee returns to the `nop` and then to the instruction after the old call.
+/// the callee returns to the `nop` and then to the instruction after the old call. The first
+/// five replace a `call rel32`.
 pub fn call_patch(site: usize, stub: usize) -> Option<[u8; 6]> {
     let rel = i32::try_from((stub as i64).checked_sub(site as i64 + 5)?).ok()?;
     let [a, b, c, d] = rel.to_le_bytes();
@@ -1028,9 +1209,6 @@ pub fn call_patch(site: usize, stub: usize) -> Option<[u8; 6]> {
 /// `site` must be the list call of this running client's sidebar render
 /// (`crate::found::SettingsSidebar` with `SidebarList::Call`), and [`prepare_list_call`] done.
 pub unsafe fn redirect_list_call(site: usize) -> Result<(), HookError> {
-    use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
-    use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, VirtualProtect};
-    use windows_sys::Win32::System::Threading::GetCurrentProcess;
     if STATE.get().is_none() {
         return Err(HookError::Detour(
             "the settings sidebar list call has no state".into(),
@@ -1054,20 +1232,41 @@ pub unsafe fn redirect_list_call(site: usize) -> Result<(), HookError> {
         )));
     }
     LIST_SLOT.store(slot, Ordering::Release);
+    let stub = stub_near(site, list_call_entry as *const () as usize)?;
+    let patch = call_patch(site, stub)
+        .ok_or_else(|| HookError::Detour("the stub is out of a call's reach".into()))?;
+    // SAFETY: forwarded from the caller's contract; the six bytes of the call.
+    unsafe { write_code(site, &patch) }
+}
+
+#[cfg(windows)]
+/// A stub within a `call rel32`'s reach of `site` that jumps to `target`.
+fn stub_near(site: usize, target: usize) -> Result<usize, HookError> {
     let stub = alloc_near(site)
-        .ok_or_else(|| HookError::Detour("no memory within reach of the list call".into()))?;
+        .ok_or_else(|| HookError::Detour("no memory within reach of the call".into()))?;
     // `jmp qword ptr [rip + 0]` followed by the absolute address.
     let mut jump = [0u8; 14];
     jump[..6].copy_from_slice(&[0xFF, 0x25, 0, 0, 0, 0]);
-    jump[6..].copy_from_slice(&(list_call_entry as *const () as u64).to_le_bytes());
+    jump[6..].copy_from_slice(&(target as u64).to_le_bytes());
     // SAFETY: `stub` is a fresh read-write-execute page of ours, at least 14 bytes.
     unsafe { std::ptr::copy_nonoverlapping(jump.as_ptr(), stub as *mut u8, jump.len()) };
-    let patch = call_patch(site, stub)
-        .ok_or_else(|| HookError::Detour("the stub is out of a call's reach".into()))?;
+    Ok(stub)
+}
+
+#[cfg(windows)]
+/// Writes `patch` over the client's code at `site`, the other threads suspended.
+///
+/// # Safety
+/// `site` is a whole instruction of the client's, `patch.len()` bytes long, and the patch a
+/// valid one in its place.
+unsafe fn write_code(site: usize, patch: &[u8]) -> Result<(), HookError> {
+    use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
+    use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, VirtualProtect};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
     let patched = crate::hook::while_suspended(&[site], || {
         let mut old_protect = 0;
-        // SAFETY: six bytes of the client's code at `site`, made writable for the write and
-        // restored; every other thread is suspended and none is inside the instruction.
+        // SAFETY: the client's code at `site`, made writable for the write and restored; every
+        // other thread is suspended and none is inside the instruction.
         unsafe {
             if VirtualProtect(
                 site as *const _,
@@ -1087,7 +1286,7 @@ pub unsafe fn redirect_list_call(site: usize) -> Result<(), HookError> {
     })?;
     if !patched {
         return Err(HookError::Detour(
-            "the list call could not be made writable".into(),
+            "the call could not be made writable".into(),
         ));
     }
     Ok(())
@@ -1109,6 +1308,9 @@ unsafe extern "C" fn list_call_entry() {
         "push r9",
         "sub rsp, 0x20",
         "mov rcx, qword ptr [rsp + 0x70]",
+        // The caller's frame and where it was called from.
+        "mov rdx, rbp",
+        "mov r8, qword ptr [rsp + 0x48]",
         "call {hook}",
         "add rsp, 0x20",
         "pop r9",
@@ -1118,7 +1320,7 @@ unsafe extern "C" fn list_call_entry() {
         "pop rax",
         "mov r11, qword ptr [rip + {slot}]",
         "jmp qword ptr [r11]",
-        hook = sym on_entry,
+        hook = sym on_list,
         slot = sym LIST_SLOT,
     );
 }
@@ -1166,6 +1368,9 @@ unsafe extern "C" fn entry() {
         "push r9",
         "sub rsp, 0x28",
         "mov rcx, r9",
+        // The caller's frame and where it was called from.
+        "mov rdx, rbp",
+        "mov r8, qword ptr [rsp + 0x48]",
         "call {hook}",
         "add rsp, 0x28",
         "pop r9",
@@ -1173,9 +1378,126 @@ unsafe extern "C" fn entry() {
         "pop rdx",
         "pop rcx",
         "jmp qword ptr [rip + {original}]",
-        hook = sym on_entry,
+        hook = sym on_list,
         original = sym ORIGINAL,
     );
+}
+
+/// What a settings search needs from the sidebar's render, as addresses of this process.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SearchAt {
+    /// The render, from its first byte to past its last.
+    pub render: (usize, usize),
+    /// From the render's `rbp`: the local holding the settings view.
+    pub view_slot: isize,
+    /// In the view: the search field's text.
+    pub query: usize,
+}
+
+static SEARCH: OnceLock<SearchAt> = OnceLock::new();
+
+/// The search's text, read from the render's frame `frame`. `from` is where the hooked function
+/// was called from: only a call of the render's own has its frame in `rbp`.
+fn query_at(mem: &dyn Memory, at: &SearchAt, frame: usize, from: usize) -> Option<String> {
+    if from < at.render.0 || from >= at.render.1 {
+        return None;
+    }
+    let view = mem.word(frame.checked_add_signed(at.view_slot)?)?;
+    shared_text(mem, view.checked_add(at.query)?)
+}
+
+#[cfg(windows)]
+/// [`on_entry`] where the render's frame and the caller are known, for a settings search.
+extern "C" fn on_list(list: usize, frame: usize, from: usize) {
+    let query = SEARCH
+        .get()
+        .and_then(|at| query_at(&ProcessMemory, at, frame, from));
+    entered(list, query.as_deref());
+}
+
+#[cfg(windows)]
+static SECTIONS_TARGET: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(windows)]
+/// Points the render's call at `site`, which is told in `dl` whether any section is listed, to a
+/// stub that says yes where a search leaves none of the client's and matches one of PhoeCord's.
+/// Without that the sidebar shows "No search results found" over the rows.
+///
+/// # Safety
+/// `site` must be that call of this running client's sidebar render, `at` its search
+/// ([`phoecord_sigs::table::settings::Search`]), and the section's state prepared.
+pub unsafe fn install_search(site: usize, at: SearchAt) -> Result<(), HookError> {
+    let _ = SEARCH.set(at);
+    let mut code = [0u8; 5];
+    if !ProcessMemory.read(site, &mut code) || code[0] != 0xE8 {
+        return Err(HookError::Detour(
+            "the sections' call is not a call rel32".into(),
+        ));
+    }
+    let rel = i32::from_le_bytes([code[1], code[2], code[3], code[4]]) as isize;
+    let target = (site + 5)
+        .checked_add_signed(rel)
+        .ok_or_else(|| HookError::Detour("the sections' call leaves the image".into()))?;
+    SECTIONS_TARGET.store(target, Ordering::Release);
+    let stub = stub_near(site, sections_entry as *const () as usize)?;
+    let patch = call_patch(site, stub)
+        .ok_or_else(|| HookError::Detour("the stub is out of a call's reach".into()))?;
+    // SAFETY: forwarded from the caller's contract; the five bytes of the call, which `call
+    // rel32` and no `nop` fill.
+    unsafe { write_code(site, &patch[..5]) }
+}
+
+#[cfg(windows)]
+/// Where the redirected call lands: the four argument registers are kept, `dl` set where the
+/// hook says so, and the function it was to reach is jumped to with the stack as it was.
+#[unsafe(naked)]
+unsafe extern "C" fn sections_entry() {
+    std::arch::naked_asm!(
+        "push rcx",
+        "push rdx",
+        "push r8",
+        "push r9",
+        "sub rsp, 0x28",
+        "mov rcx, rbp",
+        "call {hook}",
+        "add rsp, 0x28",
+        "pop r9",
+        "pop r8",
+        "pop rdx",
+        "pop rcx",
+        "test al, al",
+        "jz 2f",
+        "mov dl, 1",
+        "2:",
+        "jmp qword ptr [rip + {target}]",
+        hook = sym on_sections,
+        target = sym SECTIONS_TARGET,
+    );
+}
+
+#[cfg(windows)]
+/// 1 where a search matches a page of PhoeCord's that can be listed.
+extern "C" fn on_sections(frame: usize) -> u8 {
+    let (Some(state), Some(at)) = (STATE.get(), SEARCH.get()) else {
+        return 0;
+    };
+    state.breaker.guard(
+        &state.log,
+        || 0,
+        || {
+            // The call is the render's own: its frame is in `rbp`.
+            let Some(query) = query_at(&ProcessMemory, at, frame, at.render.0) else {
+                return 0;
+            };
+            if query.trim().is_empty() || !state.sidebar.keeps_a_click() {
+                return 0;
+            }
+            let Some(labels) = state.host.sidebar_labels() else {
+                return 0;
+            };
+            u8::from(!matching(&state.host.sidebar_pages(), &labels, &query).is_empty())
+        },
+    )
 }
 
 static ENTERED: AtomicBool = AtomicBool::new(false);
@@ -1204,8 +1526,15 @@ fn words(at: usize, count: usize) -> String {
         .join(" ")
 }
 
-/// Called with the sidebar's finished list, before the original takes it.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+/// [`entered`] where the search's text is not read.
 extern "C" fn on_entry(list: usize) {
+    entered(list, None);
+}
+
+/// Called with the sidebar's finished list, before the original takes it; `query` is a settings
+/// search's text where it can be read.
+fn entered(list: usize, query: Option<&str>) {
     let Some(state) = STATE.get() else { return };
     let _ = LOG.set(state.log.clone());
     if std::env::var_os("PHOECORD_DIAG_TRACE").is_some() {
@@ -1219,10 +1548,10 @@ extern "C" fn on_entry(list: usize) {
     }
     state
         .breaker
-        .guard(&state.log, || (), || add_section(state, list));
+        .guard(&state.log, || (), || add_section(state, list, query));
 }
 
-fn add_section(state: &State, list: usize) {
+fn add_section(state: &State, list: usize, query: Option<&str>) {
     let Some(labels) = state.host.sidebar_labels() else {
         return;
     };
@@ -1230,9 +1559,14 @@ fn add_section(state: &State, list: usize) {
     // SAFETY: forwarded from `prepare`'s contract. This is the client's UI thread, inside the
     // sidebar's render, and the list has not been given to the original yet.
     let added = unsafe {
-        state
-            .sidebar
-            .extend(&ProcessMemory, list, &labels, &pages, SELECTION.current())
+        state.sidebar.extend(
+            &ProcessMemory,
+            list,
+            &labels,
+            &pages,
+            SELECTION.current(),
+            query,
+        )
     };
     if !LOGGED.swap(true, Ordering::Relaxed) {
         (state.log)(&match added {

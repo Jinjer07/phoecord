@@ -32,6 +32,7 @@ pub struct Seen {
     pub clicks: Vec<Click>,
     pub context_clones: usize,
     pub weak_clones: usize,
+    pub drops: usize,
 }
 
 thread_local! {
@@ -278,6 +279,10 @@ unsafe extern "C-unwind" fn clone_weak(out: usize, from: usize) {
     SEEN.with(|s| s.borrow_mut().weak_clones += 1);
 }
 
+unsafe extern "C-unwind" fn drop_captures(_: usize) {
+    SEEN.with(|s| s.borrow_mut().drops += 1);
+}
+
 pub const FUNCTIONS: Functions = Functions {
     row,
     push,
@@ -309,7 +314,7 @@ pub fn vtable() -> usize {
     TABLE
         .get_or_init(|| {
             [
-                0xD809,
+                drop_captures as unsafe extern "C-unwind" fn(usize) as usize,
                 CAPTURES_2208.len,
                 8,
                 client_call::<0> as CallFn as usize,

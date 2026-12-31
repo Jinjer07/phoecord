@@ -51,6 +51,7 @@ fn extend(list: &mut List, selected: Option<PhoeCordPage>) -> Result<(), Sidebar
             &labels(),
             &PhoeCordPage::ALL[..BUILT_IN],
             selected,
+            None,
         )
     }
 }
@@ -304,13 +305,22 @@ fn what_is_not_a_list_is_left_alone() {
                 &labels(),
                 &PhoeCordPage::ALL[..BUILT_IN],
                 None,
+                None,
             )
         };
         assert_eq!(result, Err(SidebarError::NotAList), "{header:?}");
     }
     // SAFETY: an address nothing is at.
-    let result =
-        unsafe { sidebar().extend(&ProcessMemory, 0x10, &labels(), &PhoeCordPage::ALL, None) };
+    let result = unsafe {
+        sidebar().extend(
+            &ProcessMemory,
+            0x10,
+            &labels(),
+            &PhoeCordPage::ALL,
+            None,
+            None,
+        )
+    };
     assert_eq!(result, Err(SidebarError::Unreadable));
     assert!(stand_in::take().rows.is_empty());
 }
@@ -499,6 +509,7 @@ fn a_push_that_only_grows_the_list_still_adds_the_section() {
                 &labels(),
                 &PhoeCordPage::ALL[..BUILT_IN],
                 None,
+                None,
             )
         };
         assert_eq!(added, Ok(()));
@@ -555,4 +566,179 @@ fn font_loader_page_matches_the_sidebar_and_wrapper_counts() {
     assert_eq!(PhoeCordPage::Banner.slot(), None);
     assert_eq!(PhoeCordPage::FontLoader.plugin(), Some("font_loader"));
     assert_eq!(sidebar().wrappers.len(), PhoeCordPage::ALL.len() + 1);
+}
+
+/// [`extend`] on `sidebar` in a settings search for `query`; the labels of the rows built.
+fn search(sidebar: &Sidebar, list: &mut List, query: &str) -> Result<Vec<String>, SidebarError> {
+    stand_in::take();
+    // SAFETY: the list is a stand-in one, extended once.
+    unsafe {
+        sidebar.extend(
+            &ProcessMemory,
+            list.address(),
+            &labels(),
+            &PhoeCordPage::ALL[..BUILT_IN],
+            None,
+            Some(query),
+        )
+    }?;
+    Ok(stand_in::take().rows.into_iter().map(|r| r.label).collect())
+}
+
+#[test]
+fn a_search_lists_the_rows_it_matches() {
+    let sidebar = sidebar();
+    let mut matched = list();
+    assert_eq!(search(&sidebar, &mut matched, "PLUG").unwrap(), ["Plugins"]);
+    let kinds: Vec<u32> = matched.items().iter().map(|i| i.kind()).collect();
+    assert_eq!(kinds, [2, 0, 0, 7, 0, 7, 2, 0]);
+    // The heading's name lists the whole section.
+    for query in ["phoecord", " Phoe ", ""] {
+        assert_eq!(
+            search(&sidebar, &mut list(), query).unwrap().len(),
+            BUILT_IN,
+            "{query:?}"
+        );
+    }
+    // Nothing of PhoeCord's: the client's list alone, its rows still wrapped.
+    let mut other = list();
+    assert_eq!(search(&sidebar, &mut other, "voice").unwrap().len(), 0);
+    assert_eq!(other.items().len(), 5);
+    assert_ne!(other.items()[1].word(0x58) as usize, stand_in::vtable());
+}
+
+#[test]
+fn a_search_the_client_has_nothing_for_still_lists_phoecords_rows() {
+    let sidebar = sidebar();
+    // Nothing to copy a click from before the full list has been seen.
+    assert_eq!(
+        search(&sidebar, &mut List::new(), "plugins"),
+        Err(SidebarError::NoPageRow)
+    );
+    assert!(!sidebar.keeps_a_click());
+    search(&sidebar, &mut list(), "").unwrap();
+    assert!(sidebar.keeps_a_click());
+
+    let mut empty = List::new();
+    stand_in::take();
+    // SAFETY: the list is a stand-in one, extended once.
+    let added = unsafe {
+        sidebar.extend(
+            &ProcessMemory,
+            empty.address(),
+            &labels(),
+            &PhoeCordPage::ALL[..BUILT_IN],
+            Some(PhoeCordPage::Plugins),
+            Some("plugins"),
+        )
+    };
+    assert_eq!(added, Ok(()));
+    let kinds: Vec<u32> = empty.items().iter().map(|i| i.kind()).collect();
+    assert_eq!(kinds, [2, 0], "the heading and the row, no line above them");
+    let row = stand_in::take().rows.remove(0);
+    assert_eq!((row.label.as_str(), row.icon), ("Plugins", 100));
+    assert!(row.selected);
+    assert_eq!(row.captures[..0x50], stand_in::captures(1)[..0x50]);
+    assert_eq!(row.captures[0x50], CARRIER);
+}
+
+#[test]
+fn an_empty_list_outside_a_search_is_not_the_sidebars() {
+    let sidebar = sidebar();
+    search(&sidebar, &mut list(), "").unwrap();
+    assert_eq!(
+        search(&sidebar, &mut List::new(), "  "),
+        Err(SidebarError::NotAList)
+    );
+}
+
+#[test]
+fn the_kept_click_is_replaced_and_dropped_when_the_view_changes() {
+    let sidebar = sidebar();
+    let drops = |list: &mut List| {
+        stand_in::take();
+        // SAFETY: the list is a stand-in one, extended once.
+        unsafe {
+            sidebar.extend(
+                &ProcessMemory,
+                list.address(),
+                &labels(),
+                &[],
+                None,
+                Some(""),
+            )
+        }
+        .unwrap();
+        let seen = stand_in::take();
+        (seen.context_clones, seen.drops)
+    };
+    assert_eq!(drops(&mut list()), (1, 0));
+    assert_eq!(drops(&mut list()), (0, 0), "the same view's: kept");
+    let mut reopened = list();
+    reopened.set_captured(1, 0x38, 0x9000);
+    assert_eq!(drops(&mut reopened), (1, 1));
+}
+
+#[test]
+fn a_page_is_found_by_its_english_name_too() {
+    let mut shown = labels();
+    shown.pages[PhoeCordPage::Plugins as usize] = "Плагины";
+    let found = |query| matching(&PhoeCordPage::ALL[..BUILT_IN], &shown, query);
+    assert_eq!(found("plugins"), [PhoeCordPage::Plugins]);
+    assert_eq!(found("плаг"), [PhoeCordPage::Plugins]);
+    let tr = phoecord_i18n::Localizer::new("en");
+    for page in &PhoeCordPage::ALL[..BUILT_IN] {
+        assert_eq!(page.english(), tr.t(page.title_key()), "{page:?}");
+    }
+}
+
+/// A `SharedString` as the client keeps it: the tag, then the text or a pointer and a length.
+fn shared(tag: u8, inline: &[u8], at: usize, len: usize) -> [u8; 24] {
+    let mut out = [0; 24];
+    out[0] = tag;
+    if tag <= 0x17 {
+        out[1..=inline.len()].copy_from_slice(inline);
+    } else {
+        out[8..16].copy_from_slice(&at.to_ne_bytes());
+        out[16..24].copy_from_slice(&len.to_ne_bytes());
+    }
+    out
+}
+
+#[test]
+fn the_searchs_text_is_read_from_the_view_the_render_holds() {
+    let long = b"a search longer than the inline form";
+    let heap = [&[0u8; 16][..], long].concat();
+    let forms = [
+        (shared(7, b"plugins", 0, 0), "plugins"),
+        (shared(0, b"", 0, 0), ""),
+        (
+            shared(0x18, b"", long.as_ptr() as usize, long.len()),
+            "a search longer than the inline form",
+        ),
+        (
+            shared(0x19, b"", heap.as_ptr() as usize, long.len()),
+            "a search longer than the inline form",
+        ),
+    ];
+    let at = SearchAt {
+        render: (0x1000, 0x2000),
+        view_slot: 8,
+        query: 16,
+    };
+    for (value, text) in forms {
+        let mut view = [0u8; 48];
+        view[16..40].copy_from_slice(&value);
+        let frame = [0usize, view.as_ptr() as usize];
+        let frame = frame.as_ptr() as usize;
+        assert_eq!(
+            query_at(&ProcessMemory, &at, frame, 0x1800).as_deref(),
+            Some(text)
+        );
+        // Not called by the render: the frame is another function's.
+        assert_eq!(query_at(&ProcessMemory, &at, frame, 0x2000), None);
+    }
+    assert_eq!(shared_text(&ProcessMemory, 0x10), None);
+    let odd = shared(0x1a, b"", 0, 0);
+    assert_eq!(shared_text(&ProcessMemory, odd.as_ptr() as usize), None);
 }
