@@ -1567,12 +1567,16 @@ fn entry_arg(isa: Isa, expr: Expr) -> Option<usize> {
 
 /// The DM renderer first consults the theme through the App at the start of
 /// its Context. The same accessor independently identifies direct App refs.
+///
+/// Where the row gives a UI node back (Canary 2.0.102293 on) it has no return slot and takes
+/// `&mut App` itself as its fourth argument, which it hands the accessor as it is.
 pub(super) fn context_app_accessor(ix: &Index<'_>, row: &Func<'_>) -> Option<usize> {
     let context = match ix.isa {
         Isa::X86_64 { win64: true } => Expr::Stack(0x28).field(0, 8),
         isa => Expr::Arg(isa.slot_arg(3)?),
     };
     let receiver = ix.isa.arg(0)?;
+    let direct = ix.isa.arg(3).map(Expr::Arg);
     let steps = row.flat_steps();
     let first_call_on = |app: Expr| {
         let mut found = None;
@@ -1585,13 +1589,16 @@ pub(super) fn context_app_accessor(ix: &Index<'_>, row: &Func<'_>) -> Option<usi
         });
         found
     };
-    first_call_on(context.field(0, 8)).or_else(|| {
-        // macOS Canary 2.0.102295's DM row renders as `(self, window, app)`: the app comes in
-        // its third argument, not through a context.
-        (ix.isa == Isa::Aarch64)
-            .then(|| first_call_on(Expr::Arg(ix.isa.slot_arg(2)?)))
-            .flatten()
-    })
+    first_call_on(context.field(0, 8))
+        .or_else(|| {
+            // macOS Canary 2.0.102295's DM row renders as `(self, window, app)`: the app comes in
+            // its third argument, not through a context.
+            (ix.isa == Isa::Aarch64)
+                .then(|| first_call_on(Expr::Arg(ix.isa.slot_arg(2)?)))
+                .flatten()
+        })
+        // Windows and Linux Canary 2.0.102293: the row takes `&mut App` itself as its 4th argument.
+        .or_else(|| direct.and_then(first_call_on))
 }
 
 /// Finds the spill of an incoming register at the call site, relative to
