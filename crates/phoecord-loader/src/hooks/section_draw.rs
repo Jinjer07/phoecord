@@ -35,8 +35,9 @@ pub struct Presses {
     all: Vec<Press>,
     keys: HashMap<Press, usize>,
     fields: HashMap<FieldId, usize>,
-    /// The side picked when opening a filter. Selecting a tag must not move its list.
-    filter_above: bool,
+    /// The room around the filter bar last clicked open. Selecting a tag must not move its
+    /// list, so only a click on a bar changes it.
+    filter_room: Option<Room>,
 }
 
 impl Presses {
@@ -62,8 +63,8 @@ impl Presses {
     pub(super) fn clicked(&mut self, key: usize) -> Option<Press> {
         let press = self.get(key)?.clone();
         if filter_popup(&press).is_some() {
-            self.filter_above = super::click::last_position()
-                .is_some_and(|(_, y)| opens_above(y, super::modal::client_height()));
+            self.filter_room = super::click::last_position()
+                .map(|(_, y)| Room::around(y, super::modal::client_height()));
         }
         Some(press)
     }
@@ -138,14 +139,55 @@ const CARD_RESTING: f32 = 0.92;
 /// bars to reach the last option even when a search or a filter returned no cards.
 const FILTER_HEIGHT: f32 = 300.0;
 
-/// Prefer below if the window has room. Without a viewport measurement, use the space
-/// known to be above the click once the full list, bar and settings header fit there.
-#[cfg(any(native_hooks, test))]
-fn opens_above(y: f32, viewport: Option<f32>) -> bool {
-    const HEADER_AND_BAR: f32 = 160.0;
-    const FOOTER_AND_BAR: f32 = 104.0;
-    y >= FILTER_HEIGHT + HEADER_AND_BAR
-        && viewport.is_none_or(|height| height - y < FILTER_HEIGHT + FOOTER_AND_BAR)
+/// One option's row in a filter's list with the gap under it, and the list's padding and
+/// border.
+const OPTION_HEIGHT: f32 = 38.0;
+const LIST_FRAME: f32 = 10.0;
+/// The least a list cut to its room is high: two options and a part of the third.
+const LIST_LEAST: f32 = 96.0;
+/// What is not free above a clicked filter bar (the window's title bar, the settings' margin and
+/// header, half the bar) and below it (half the bar, the gap and the settings' margin).
+const TAKEN_ABOVE: f32 = 112.0;
+const TAKEN_BELOW: f32 = 72.0;
+
+/// How much room a filter's list has on each side of its bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Room {
+    above: f32,
+    /// `None` where the window's height cannot be asked.
+    below: Option<f32>,
+}
+
+impl Room {
+    #[cfg(any(native_hooks, test))]
+    fn around(y: f32, viewport: Option<f32>) -> Room {
+        Room {
+            above: y - TAKEN_ABOVE,
+            below: viewport.map(|height| height - y - TAKEN_BELOW),
+        }
+    }
+}
+
+/// Where the list of `options` opens: above its bar or not, and its most height. Below where it
+/// fits, else above where it fits, else on the roomier side, cut to it and scrolling inside.
+/// Without the window's height: above where it fits there, else below, where the page can be
+/// scrolled to it.
+fn place_list(room: Option<Room>, options: usize) -> (bool, f32) {
+    let Some(room) = room else {
+        return (false, FILTER_HEIGHT);
+    };
+    #[expect(clippy::cast_precision_loss, reason = "a handful of options")]
+    let wanted = (options as f32 * OPTION_HEIGHT + LIST_FRAME).min(FILTER_HEIGHT);
+    match room.below {
+        Some(below) if below >= wanted => (false, FILTER_HEIGHT),
+        _ if room.above >= wanted => (true, FILTER_HEIGHT),
+        Some(below) => {
+            let above = room.above > below;
+            let side = if above { room.above } else { below };
+            (above, side.clamp(LIST_LEAST, FILTER_HEIGHT))
+        }
+        None => (false, FILTER_HEIGHT),
+    }
 }
 
 fn filter_popup(toggle: &Press) -> Option<&'static str> {
@@ -434,14 +476,25 @@ impl Draw<'_> {
                 Some(at) => {
                     let (head, rest) = nodes.split_at(at + 1);
                     // Extra scroll room belongs at the end, not between the filters and cards.
-                    let popup = matches!(&nodes[at], Node::Columns(cells) if cells.iter().any(|cell| {
-                        matches!(cell, Node::Dropdown { open: true, toggle, .. } if filter_popup(toggle).is_some())
-                    }));
+                    // How many options the open filter has, when it is one of those that float.
+                    let popup = match &nodes[at] {
+                        Node::Columns(cells) => cells.iter().find_map(|cell| match cell {
+                            Node::Dropdown {
+                                open: true,
+                                toggle,
+                                options,
+                                ..
+                            } if filter_popup(toggle).is_some() => Some(options.len()),
+                            _ => None,
+                        }),
+                        _ => None,
+                    };
+                    let below = popup
+                        .is_some_and(|options| !place_list(self.presses.filter_room, options).0);
                     let rest = self.nodes(rest);
                     let rest = self.block(
                         Style {
-                            min_height: (popup && !self.presses.filter_above)
-                                .then_some(Length::Px(FILTER_HEIGHT)),
+                            min_height: below.then_some(Length::Px(FILTER_HEIGHT)),
                             ..column(12.0)
                         },
                         None,
@@ -994,6 +1047,7 @@ impl Draw<'_> {
             let bar_children: Vec<Child> = name.into_iter().chain(arrow).collect();
             let bar = self.block(bar, Some(toggle), &bar_children);
             let popup = filter_popup(toggle);
+            let (above, most) = place_list(self.presses.filter_room, options.len());
             let list = if open {
                 let mut items = Vec::with_capacity(options.len());
                 for option in options {
@@ -1031,14 +1085,14 @@ impl Draw<'_> {
                 if let Some(id) = popup {
                     // A zero-height anchor at the bar's edge. The gap is part of the inset,
                     // so opening a list never adds any height to the filter row.
-                    let (top, bottom) = if self.presses.filter_above {
+                    let (top, bottom) = if above {
                         (None, Some(4.0))
                     } else {
                         (Some(4.0), None)
                     };
                     let panel = Style {
                         inset: Some([top, Some(0.0), bottom, Some(0.0)]),
-                        max_height: Some(Length::Px(FILTER_HEIGHT)),
+                        max_height: Some(Length::Px(most)),
                         scroll_y: true,
                         ..list
                     };
@@ -1057,7 +1111,7 @@ impl Draw<'_> {
                 None
             };
             let mut children: Vec<Child> = bar.into_iter().chain(list).collect();
-            if popup.is_some() && self.presses.filter_above {
+            if popup.is_some() && above {
                 children.reverse();
             }
             self.block(
@@ -1994,10 +2048,39 @@ mod tests {
 
     #[test]
     fn a_filter_near_the_bottom_opens_up_when_it_fits() {
-        assert!(opens_above(500.0, Some(720.0)));
-        assert!(opens_above(500.0, None));
-        assert!(!opens_above(500.0, Some(1080.0)));
-        assert!(!opens_above(180.0, None));
+        let above = |y, viewport| place_list(Some(Room::around(y, viewport)), 7).0;
+        assert!(above(500.0, Some(720.0)));
+        assert!(above(500.0, None));
+        assert!(!above(500.0, Some(1080.0)));
+        assert!(!above(180.0, None));
+        assert_eq!(place_list(None, 7), (false, FILTER_HEIGHT));
+    }
+
+    #[test]
+    fn a_filter_list_fits_a_small_window() {
+        // The live report: the tags bar at about 452 of 540, where All Tags alone was in sight.
+        for options in [3, 4, 7] {
+            assert_eq!(
+                place_list(Some(Room::around(452.0, Some(540.0))), options),
+                (true, FILTER_HEIGHT)
+            );
+        }
+        // Neither side holds seven options: the roomier one, cut to it.
+        assert_eq!(
+            place_list(Some(Room::around(300.0, Some(540.0))), 7),
+            (true, 300.0 - TAKEN_ABOVE)
+        );
+        assert_eq!(
+            place_list(Some(Room::around(200.0, Some(460.0))), 7),
+            (false, 460.0 - 200.0 - TAKEN_BELOW)
+        );
+        // However small the window, two options stay in sight.
+        assert_eq!(
+            place_list(Some(Room::around(150.0, Some(200.0))), 7),
+            (true, LIST_LEAST)
+        );
+        // Three options fit below where seven would not.
+        assert!(!place_list(Some(Room::around(300.0, Some(540.0))), 3).0);
     }
 
     #[test]
@@ -2017,7 +2100,10 @@ mod tests {
             ];
             let builders = elements::BUILDERS;
             let mut presses = Presses {
-                filter_above: above,
+                filter_room: above.then_some(Room {
+                    above: 500.0,
+                    below: Some(0.0),
+                }),
                 ..Presses::default()
             };
             elements::take_looks();
