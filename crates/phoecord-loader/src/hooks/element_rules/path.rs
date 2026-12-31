@@ -142,6 +142,9 @@ pub struct Frame {
     pub names: NameSet,
     /// Whether a `::before` and an `::after` were added to its children.
     pub added: [bool; 2],
+    /// Where among its children the added `::before` is: 0, or after the client's own fill
+    /// where PhoeCord's full profile picture goes ([`crate::hooks::full_profile_card`]).
+    pub before_at: u32,
 }
 
 /// The deepest path read.

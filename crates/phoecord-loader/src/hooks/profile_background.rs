@@ -543,6 +543,22 @@ pub unsafe fn add_banner_colour<M: Memory + Clone + Send + Sync + 'static>(
     }
 }
 
+/// Whether the element whose data is at `data` is Mana's panel fill ([`SURFACE_FILL`]).
+pub(crate) fn is_fill(memory: &dyn Memory, data: usize) -> bool {
+    is_component(memory, data, SURFACE_FILL)
+}
+
+/// What the element whose data is at `data` is, for the log: `fill`, `theme` or `?`.
+pub(crate) fn kind_of(memory: &dyn Memory, data: usize) -> &'static str {
+    if is_component(memory, data, SURFACE_FILL) {
+        "fill"
+    } else if is_component(memory, data, THEME_SURFACE) {
+        "theme"
+    } else {
+        "?"
+    }
+}
+
 /// The type name Mana's panel fill is made with (Stable 2.0.102170: kept as a `&str` in the
 /// component, `0x3c0` bytes into what its `into_any` boxes).
 const SURFACE_FILL: &[u8] = b"mana_gpui::gradient_theme::SurfaceFill";

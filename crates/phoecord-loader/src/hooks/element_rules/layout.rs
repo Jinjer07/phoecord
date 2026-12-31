@@ -324,7 +324,7 @@ unsafe fn enter(call: &Call) -> Leave {
                 // children without changing them.
                 let children = unsafe { children(parent.div as *mut u8) }?;
                 let index = holding(children, div)?;
-                Some(place(index, children.len(), parent.added))
+                Some(place(index, children.len(), parent.added, parent.before_at))
             });
             if child == Some(None) {
                 leave.adding = ADDING.try_with(|cell| cell.set(cell.get() + 1)).is_ok();
@@ -424,13 +424,13 @@ pub(crate) unsafe fn place_in(parent: usize, div: usize) -> Option<crate::elemen
                     .iter()
                     .rev()
                     .find(|frame| frame.div == parent)
-                    .map(|frame| frame.added)
+                    .map(|frame| (frame.added, frame.before_at))
             })
         })
         .ok()
         .flatten()
         .unwrap_or_default();
-    let (nth, of) = place(index, children.len(), added)?;
+    let (nth, of) = place(index, children.len(), added.0, added.1)?;
     Some(crate::element_ids::Place { nth, of })
 }
 
@@ -471,11 +471,22 @@ pub(crate) unsafe fn base_style(div: usize) -> Option<crate::element_ids::StyleS
 
 /// Child `index`'s place among the `count` of a container, `added` a `::before` first and an
 /// `::after` last: none for those, which CSS does not count.
-fn place(index: usize, count: usize, [before, after]: [bool; 2]) -> Option<(u32, u32)> {
-    let ours = (before && index == 0) || (after && index + 1 == count);
+fn place(
+    index: usize,
+    count: usize,
+    [before, after]: [bool; 2],
+    before_at: u32,
+) -> Option<(u32, u32)> {
+    let at = before_at as usize;
+    let ours = (before && index == at) || (after && index + 1 == count);
     let total = count.saturating_sub(usize::from(before) + usize::from(after));
     let number = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
-    (!ours).then(|| (number(index + 1 - usize::from(before)), number(total)))
+    (!ours).then(|| {
+        (
+            number(index + 1 - usize::from(before && index > at)),
+            number(total),
+        )
+    })
 }
 
 /// The children `SmallVec<[AnyElement; 2]>` of the `Div` at `div`: the elements inline or a heap
@@ -610,8 +621,12 @@ unsafe fn style(found: &'static Found, window: usize, div: *mut u8, depth: usize
     let own = unsafe {
         crate::hooks::full_profile_card::container(div as usize, depth, stack, before.is_none())
     };
+    let mut before_at = 0;
     let before = match own {
-        crate::hooks::full_profile_card::Asked::First(element) => Some(element),
+        crate::hooks::full_profile_card::Asked::At(element, at) => {
+            before_at = at;
+            Some(element)
+        }
         crate::hooks::full_profile_card::Asked::Clear => {
             if let Some(base) = base.as_ref() {
                 let clear = Prop::BackgroundTint(crate::theme::Hsla {
@@ -649,7 +664,8 @@ unsafe fn style(found: &'static Found, window: usize, div: *mut u8, depth: usize
             && let Some(children) = children(div)
             && existing < children.len()
         {
-            children[..=existing].rotate_right(1);
+            before_at = before_at.min(existing);
+            children[before_at..=existing].rotate_right(1);
         }
     }
     let _ = FRAMES.try_with(|frames| {
@@ -657,6 +673,7 @@ unsafe fn style(found: &'static Found, window: usize, div: *mut u8, depth: usize
             && let Some(frame) = frames.get_mut(depth)
         {
             frame.added = present;
+            frame.before_at = u32::try_from(before_at).unwrap_or(0);
         }
     });
 }
@@ -1423,7 +1440,7 @@ pub(crate) mod tests {
     /// they would without them.
     #[test]
     fn an_added_child_takes_no_place() {
-        let places = |added| (0..4).map(|i| place(i, 4, added)).collect::<Vec<_>>();
+        let places = |added| (0..4).map(|i| place(i, 4, added, 0)).collect::<Vec<_>>();
         assert_eq!(
             places([false; 2]),
             [Some((1, 4)), Some((2, 4)), Some((3, 4)), Some((4, 4))]
@@ -1431,6 +1448,13 @@ pub(crate) mod tests {
         assert_eq!(
             places([true, true]),
             [None, Some((1, 2)), Some((2, 2)), None]
+        );
+        // Put after a fill: the fill keeps its place, the ones after it move back.
+        assert_eq!(
+            (0..4)
+                .map(|i| place(i, 4, [true, false], 1))
+                .collect::<Vec<_>>(),
+            [Some((1, 3)), None, Some((2, 3)), Some((3, 3))]
         );
     }
 

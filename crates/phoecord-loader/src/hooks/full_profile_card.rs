@@ -113,7 +113,7 @@ static APP: AtomicUsize = AtomicUsize::new(0);
 static OFF: AtomicBool = AtomicBool::new(false);
 
 /// The first time of each step, said once: [`said`].
-static SAID: [AtomicBool; 14] = [const { AtomicBool::new(false) }; 14];
+static SAID: [AtomicBool; 15] = [const { AtomicBool::new(false) }; 15];
 const SAID_USER: usize = 0;
 const SAID_NO_USER: usize = 1;
 const SAID_CARD: usize = 2;
@@ -128,6 +128,9 @@ const SAID_THEME: usize = 10;
 const SAID_NO_SPLIT: usize = 11;
 const SAID_TABS_ALONE: usize = 12;
 const SAID_ROOT: usize = 13;
+const SAID_CARD_KIDS: usize = 14;
+/// How many cleared containers the log names.
+const SAID_CLEARS: usize = 12;
 /// How many names one log line gives.
 const NAMES_PER_LINE: usize = 16;
 /// How many renders without a card were told of.
@@ -255,6 +258,12 @@ thread_local! {
     /// The learned card came from the names under the view, not from the tabs: a later render
     /// may find it better.
     static FROM_VIEW: Cell<bool> = const { Cell::new(false) };
+    /// The path of the container inside the card that holds the card's own fill.
+    static FILL: RefCell<Option<Vec<Key>>> = const { RefCell::new(None) };
+    /// The paths of the containers whose clearing was said.
+    static CLEARED: RefCell<Vec<Vec<Key>>> = const { RefCell::new(Vec::new()) };
+    /// How many containers were looked at for a fill.
+    static FILL_SCANS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// What the layouts after one render of the full profile's view met, for the log: the next
@@ -533,8 +542,9 @@ fn names(names: &[&[u8]]) -> String {
 /// What [`container`] asks of the layout.
 pub enum Asked {
     Nothing,
-    /// Put this element first among the container's children, as a `::before`.
-    First([usize; ANY_ELEMENT_WORDS]),
+    /// Put this element among the container's children at this place (0 first, after a fill
+    /// otherwise), as a `::before`.
+    At([usize; ANY_ELEMENT_WORDS], usize),
     /// Make the container's own solid background clear.
     Clear,
 }
@@ -591,15 +601,22 @@ unsafe fn lay_out(
     may_draw: bool,
 ) -> Asked {
     watch_container(chain, depth, stack);
-    // Inside the pictured card: its containers lose their own backgrounds.
+    // Inside the pictured card: its containers lose their own backgrounds, and the one with the
+    // card's own fill gets the picture after it.
     if let Ok(Some((card_depth, card))) = INSIDE.try_with(Cell::get) {
         if depth > card_depth && chain[card_depth].div == card {
+            // SAFETY: forwarded.
+            if let Some(asked) = unsafe { fill_inside(shared, chain, div, depth, stack, may_draw) }
+            {
+                return asked;
+            }
             if depth - card_depth <= CLEAR_LEVELS {
                 said(SAID_CLEARED, || {
                     format!(
                         "profile backgrounds: the full profile's card lets its picture show through ({CLEAR_LEVELS} levels)"
                     )
                 });
+                say_cleared(chain, depth, stack);
                 return Asked::Clear;
             }
             return Asked::Nothing;
@@ -622,13 +639,153 @@ unsafe fn lay_out(
         return Asked::Nothing;
     }
     watch_met();
+    let _ = INSIDE.try_with(|inside| inside.set(Some((depth, div))));
+    // SAFETY: the caller's live `Div`, whose children are not laid out yet.
+    let fills = unsafe { fills_of(div) };
+    said(SAID_CARD_KIDS, || {
+        format!(
+            "profile backgrounds: the full profile's card's children: [{}]",
+            // SAFETY: as above.
+            unsafe { kinds_of(div) }
+        )
+    });
+    if fills == 0 && FILL.try_with(|f| f.borrow().is_some()).unwrap_or(false) {
+        // The card's fill is in a container inside it: the picture goes there.
+        return Asked::Nothing;
+    }
     // SAFETY: forwarded.
     match unsafe { picture(shared, div) } {
-        Some(element) => {
-            let _ = INSIDE.try_with(|inside| inside.set(Some((depth, div))));
-            Asked::First(element)
-        }
+        Some(element) => Asked::At(element, fills),
         None => Asked::Nothing,
+    }
+}
+
+/// How many levels below the card a container with the client's fill is looked for.
+const FILL_LEVELS: usize = 8;
+/// How many containers are looked at for a fill in a run before the search stops.
+const MAX_FILL_SCANS: usize = 4000;
+
+/// For a container `depth` deep inside the pictured card: the picture after its fill (Mana's
+/// `SurfaceFill`, the card's opaque panel, which a cleared background does not reach) where it
+/// is the container learned to hold it, and learns it when it is the first one met with a fill.
+/// `None` for any other container.
+///
+/// # Safety
+/// As [`container`].
+unsafe fn fill_inside(
+    shared: &Shared,
+    chain: &[Frame],
+    div: usize,
+    depth: usize,
+    stack: Stack<'_>,
+    may_draw: bool,
+) -> Option<Asked> {
+    let card_depth = INSIDE.try_with(Cell::get).ok().flatten()?.0;
+    if depth - card_depth > FILL_LEVELS {
+        return None;
+    }
+    let learned = FILL
+        .try_with(|f| {
+            f.borrow()
+                .as_ref()
+                .map(|path| path.len() == depth + 1 && *path == keys(chain, stack))
+        })
+        .ok()
+        .flatten();
+    match learned {
+        Some(true) => {
+            // SAFETY: the caller's live `Div`.
+            let fills = unsafe { fills_of(div) };
+            if fills == 0 || !may_draw {
+                return Some(Asked::Nothing);
+            }
+            // SAFETY: forwarded.
+            Some(match unsafe { picture(shared, div) } {
+                Some(element) => Asked::At(element, fills),
+                None => Asked::Nothing,
+            })
+        }
+        Some(false) => None,
+        None => {
+            let scans = FILL_SCANS
+                .try_with(|n| {
+                    n.set(n.get() + 1);
+                    n.get()
+                })
+                .unwrap_or(usize::MAX);
+            // SAFETY: the caller's live `Div`.
+            if scans > MAX_FILL_SCANS || unsafe { fills_of(div) } == 0 {
+                return None;
+            }
+            let path = keys(chain, stack);
+            let _ = FILL.try_with(|f| *f.borrow_mut() = Some(path));
+            crate::hooks::element_rules::refresh::want_frame();
+            (shared.log)(&format!(
+                "profile backgrounds: the full profile's card's own fill is {} levels below the card, at {}; children [{}]: the picture goes after it from the next layout",
+                depth - card_depth,
+                describe(chain, stack),
+                // SAFETY: as above.
+                unsafe { kinds_of(div) }
+            ));
+            None
+        }
+    }
+}
+
+/// Where the picture goes among the children of the `Div` at `div`: after its last fill, 0
+/// without one.
+///
+/// # Safety
+/// `div` is a live `Div` whose children are not laid out yet, on the UI thread.
+unsafe fn fills_of(div: usize) -> usize {
+    let memory = crate::hooks::ProcessMemory;
+    // SAFETY: the caller's live `Div`.
+    unsafe { crate::hooks::element_rules::layout::children(div as *mut u8) }.map_or(0, |kids| {
+        kids.iter()
+            .rposition(|k| super::profile_background::is_fill(&memory, k[1]))
+            .map_or(0, |last| last + 1)
+    })
+}
+
+/// What the children of the `Div` at `div` are, for the log: `fill`, `theme` or `?` each.
+///
+/// # Safety
+/// As [`fills_of`].
+unsafe fn kinds_of(div: usize) -> String {
+    let memory = crate::hooks::ProcessMemory;
+    // SAFETY: the caller's live `Div`.
+    unsafe { crate::hooks::element_rules::layout::children(div as *mut u8) }.map_or_else(
+        || "none read".into(),
+        |kids| {
+            kids.iter()
+                .map(|k| super::profile_background::kind_of(&memory, k[1]))
+                .collect::<Vec<_>>()
+                .join(", ")
+        },
+    )
+}
+
+/// Says each container inside the card whose background is cleared, once per path.
+fn say_cleared(chain: &[Frame], depth: usize, stack: Stack<'_>) {
+    let Some(shared) = SHARED.get() else {
+        return;
+    };
+    let path = keys(chain, stack);
+    let new = CLEARED
+        .try_with(|c| {
+            let mut c = c.borrow_mut();
+            if c.len() >= SAID_CLEARS || c.contains(&path) {
+                return false;
+            }
+            c.push(path);
+            true
+        })
+        .unwrap_or(false);
+    if new {
+        (shared.log)(&format!(
+            "profile backgrounds: cleared in the full profile's card, {depth} deep: {}",
+            describe(chain, stack)
+        ));
     }
 }
 
