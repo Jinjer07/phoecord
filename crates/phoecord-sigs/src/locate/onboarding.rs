@@ -642,7 +642,11 @@ mod tests {
             // `sub rsp, 0x40; mov [rsp + 8], rdx` (or `rbx`), the task's vtable, `add rsp, 0x40`.
             let mut code = vec![0x48, 0x83, 0xEC, 0x40, 0x48, 0x89];
             code.extend([if keeps { 0x54 } else { 0x5C }, 0x24, 0x08]);
-            code.extend(rip(&[0x48, 0x8D, 0x05], BASE + HELPER + code.len(), DATA + VTABLE));
+            code.extend(rip(
+                &[0x48, 0x8D, 0x05],
+                BASE + HELPER + code.len(),
+                DATA + VTABLE,
+            ));
             code.extend([0x48, 0x83, 0xC4, 0x40, 0xC3]);
             code
         };
@@ -681,8 +685,8 @@ mod tests {
             Ok([BASE + PAGE + 1, BASE + PAGE + 16])
         );
         for (page, helper, poll) in [
-            (page(2, 0xC9), helper(true), poll(true)), // another time
-            (page(3, 0xC0), helper(true), poll(true)), // `xor eax, eax`: nanos not zeroed
+            (page(2, 0xC9), helper(true), poll(true)),  // another time
+            (page(3, 0xC0), helper(true), poll(true)),  // `xor eax, eax`: nanos not zeroed
             (page(3, 0xC9), helper(false), poll(true)), // the helper keeps no seconds
             (page(3, 0xC9), helper(true), poll(false)), // the poll has a time of its own
         ] {
