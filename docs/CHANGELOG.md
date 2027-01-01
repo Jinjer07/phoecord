@@ -4,10 +4,12 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.6.28] - 2027-01-01
+
 ### Fixed
 
 - macOS (Apple Silicon) Canary 2.0.102344: PhoeCord finds the message field again, for CtrlEnterSend and PreviewMessage's draft, and the 200 % volume limits VolumeBooster raises (#1657, #1851). The volume menu there makes its slider a second time when the volume changes, so VolumeBooster (`PHOECORD_MAC_TRY=volume_booster`) raises that one too. Found in the files of the build, not tried live.
-- Windows Stable: a click on one of PhoeCord's rows in Discord's settings, with a Discord page open and the sidebar scrolled down, no longer moves the sidebar. Opening the page also opened Accessibility's sub-pages above the section, so the next click at the same spot landed on a Discord row such as Clips or System. The sidebar now keeps PhoeCord's rows where they were. Found in the files of Stable 2.0.102170 and Canary 2.0.102344, not seen live yet.
+- Windows Stable: a click on one of PhoeCord's rows in Discord's settings, with a Discord page open and the sidebar scrolled down, no longer moves the sidebar. Opening the page also opened Accessibility's sub-pages above the section, so the next click at the same spot landed on a Discord row such as Clips or System. The sidebar now keeps PhoeCord's rows where they were. Seen live on Stable 2.0.102170.
 
 ## [1.6.27] - 2027-01-01
 

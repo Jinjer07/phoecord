@@ -13,7 +13,7 @@ import { tr } from "./tr.ts";
 export type { Guide, GuideBlock, GuideSection } from "./types.ts";
 
 /** The release and the day the guides were last checked against. */
-export const CHECKED = { version: "1.6.27", date: "2027-01-01" };
+export const CHECKED = { version: "1.6.28", date: "2027-01-01" };
 
 /** The order on the list; the home page shows the first nine. */
 const ORDER = [
