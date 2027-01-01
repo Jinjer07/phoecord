@@ -4,7 +4,7 @@
 use crate::{
     Found,
     index::{
-        Index, Isa, Op, Reg, Step, Value,
+        Func, Index, Isa, Op, Reg, Step, Value,
         flow::{self, Regs, Val},
     },
     locate::{rail, scale_fade::ScaleFadeLayout},
@@ -64,6 +64,23 @@ pub struct FolderGrid {
     /// of this grid.
     #[serde(default)]
     pub glyph: Option<GlyphCall>,
+    /// macOS arm64 only: the same for a closed folder's call of the grid there.
+    #[serde(default)]
+    pub closed: Option<ClosedCall>,
+}
+
+/// On arm64 the renderer calls the grid of a closed folder with the slot `x8` the open folder's
+/// builder fills, `fn(x8: out, props, &cx) -> out`, and the props lie next to that slot in its
+/// frame. So whoever takes the grid's call with the return address [`Self::ret`] has all the
+/// builder takes: `x0 = x8 + props`, and for `x1` the grid's stack argument that holds `cx`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ClosedCall {
+    /// The open folder's builder.
+    pub glyph: usize,
+    /// Where the closed folder's call of the grid returns to.
+    pub ret: usize,
+    /// The builder's props, from the slot its result goes to.
+    pub props: isize,
 }
 
 /// The call of the folder's renderer that builds the open folder's glyph, `fn(out, props, cx_ref)
@@ -273,6 +290,7 @@ pub fn folder_grid(ix: &Index<'_>, img_new: usize) -> Found<FolderGrid> {
     let drop_source = drop_source(ix, layer)?;
     let icon_source = icon_source(ix, grid)?;
     let glyph = glyph_call(ix, folders, grid).unwrap_or(None);
+    let closed = closed_call(ix, folders, grid, takes_name);
     let (size, mask_size) = push_sizes(ix, layer)?;
     let least = layout.fields + 2 * FIELDS;
     if size < least {
@@ -309,6 +327,7 @@ pub fn folder_grid(ix: &Index<'_>, img_new: usize) -> Found<FolderGrid> {
         drop_source,
         icon_source,
         glyph,
+        closed,
     })
 }
 
@@ -433,6 +452,145 @@ fn glyph_call(ix: &Index<'_>, folders: usize, grid: usize) -> Found<Option<Glyph
         }),
         _ => None,
     })
+}
+
+/// `movi v0.2d, #0`: the slide of a closed folder.
+const SLIDE_ZERO: u32 = 0x6F00_E400;
+
+/// The [`ClosedCall`] of the folder's renderer `folders` on arm64, whose call of `grid` with a
+/// slide of zero builds into the slot one other function builds into from props in the same frame.
+/// Only where the grid's `cx` is its second stack argument, after the name's length.
+fn closed_call(
+    ix: &Index<'_>,
+    folders: usize,
+    grid: usize,
+    takes_name: bool,
+) -> Option<ClosedCall> {
+    if ix.isa != Isa::Aarch64 || !takes_name {
+        return None;
+    }
+    let func = ix.func(folders).ok()?;
+    let callees = func.calls_at();
+    let steps = func.steps();
+    let mut grids = Vec::new();
+    let mut builders = Vec::new();
+    // The step after the last call: what follows sets the next call's arguments.
+    let mut from = 0;
+    flow::walk(ix.isa, &steps, |at, step, regs| {
+        if !flow::calls(step) {
+            return;
+        }
+        let set = &steps[from..at];
+        from = at + 1;
+        let Some(&(_, callee)) = callees.iter().find(|&&(site, _)| site == step.at) else {
+            return;
+        };
+        let Val::Stack(out) = regs[8] else { return };
+        if callee == grid {
+            let still = set
+                .iter()
+                .any(|s| ix.image.read_u32(s.at) == Some(SLIDE_ZERO));
+            if let (true, Some(holder)) = (still, context_holder(ix, set)) {
+                grids.push((step.at + 4, out, holder));
+            }
+        } else if let Val::Stack(props) = regs[0]
+            && let Some(holder) = set.iter().rev().find_map(|s| match s.op {
+                _ if s.writes & 1 << 1 == 0 => None,
+                Op::Move { dst: 1, src } => Some(src),
+                _ => Some(1),
+            })
+        {
+            builders.push((callee, out, props, holder));
+        }
+    });
+    let [(ret, out, holder)] = grids[..] else {
+        return None;
+    };
+    builders.retain(|&(callee, slot, _, reads)| {
+        (slot, reads) == (out, holder) && ix.func(callee).is_ok_and(|f| only_reads_context(&f))
+    });
+    builders.sort_unstable();
+    builders.dedup();
+    let [(glyph, _, props, _)] = builders[..] else {
+        return None;
+    };
+    Some(ClosedCall {
+        glyph,
+        ret,
+        props: props - out,
+    })
+}
+
+/// The register whose word goes to the second stack argument among the steps `set` before a call.
+fn context_holder(ix: &Index<'_>, set: &[Step]) -> Option<Reg> {
+    let sp = ix.isa.sp();
+    let (at, cx) = set
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(at, s)| match s.op {
+            Op::StorePair {
+                values: [_, cx],
+                base,
+                offset: 0,
+                size: 8,
+            }
+            | Op::Store {
+                value: Value::Reg(cx),
+                base,
+                offset: 8,
+                size: 8,
+            } if base == sp => Some((at, cx)),
+            _ => None,
+        })?;
+    let load = set[..at].iter().rev().find(|s| s.writes & 1 << cx != 0)?;
+    match load.op {
+        Op::Load {
+            base,
+            offset: 0,
+            size: 8,
+            ..
+        } => Some(base),
+        _ => None,
+    }
+}
+
+/// Whether `func` takes nothing from its second argument but the word it points to, so that any
+/// pointer to the context does.
+fn only_reads_context(func: &Func<'_>) -> bool {
+    let mut read = false;
+    for step in func.steps() {
+        match step.op {
+            Op::Load {
+                base: 1,
+                offset: 0,
+                size: 8,
+                ..
+            } => read = true,
+            Op::Load { base: 1, .. }
+            | Op::LoadPair { base: 1, .. }
+            | Op::Store { base: 1, .. }
+            | Op::StorePair { base: 1, .. }
+            | Op::Offset { base: 1, .. }
+            | Op::Move { src: 1, .. }
+            | Op::Store {
+                value: Value::Reg(1),
+                ..
+            }
+            | Op::StorePair {
+                values: [1, _] | [_, 1],
+                ..
+            } => return false,
+            _ => {}
+        }
+        if step.writes & 1 << 1 != 0 {
+            return read;
+        }
+        if flow::calls(&step) || matches!(step.op, Op::Branch(_) | Op::Jump(_)) {
+            return false;
+        }
+    }
+    false
 }
 
 /// `cmp dword ptr [rbp + disp32], -1`, which the grid does on the icon source it just resolved.
@@ -984,7 +1142,8 @@ fn known(value: Value, regs: &Regs) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Put, layer_layouts};
+    use super::{ClosedCall, Put, closed_call, layer_layouts};
+    use crate::index::test_image::{BASE, arm64_functions};
 
     const SLOT: isize = -0x100;
 
@@ -1047,5 +1206,61 @@ mod tests {
             value: Some(0),
         });
         assert!(layer_layouts(&puts, SLOT).is_empty());
+    }
+
+    /// A renderer (word 0) that draws an open folder with the builder (64) from props at `sp +
+    /// 0x20`, one that opens with the grid (80) into another slot, and a closed one with the grid
+    /// into the builder's slot. `context` makes the builder's second argument, `read` is the
+    /// builder's first instruction and `slide` sets the closed folder's.
+    fn closed(context: u32, read: u32, slide: u32) -> Option<ClosedCall> {
+        const NOP: u32 = 0xD503_201F;
+        const RET: u32 = 0xD65F_03C0;
+        let bl = |from: usize, to: usize| 0x9400_0000 | (to - from) as u32;
+        let mut words = vec![
+            0xD102_03FF, // sub sp, sp, #0x80
+            0x9101_03E8, // add x8, sp, #0x40
+            0x9100_83E0, // add x0, sp, #0x20
+            context,
+            bl(4, 64),
+            0xF940_02C9, // ldr x9, [x22]
+            0xA900_27EA, // stp x10, x9, [sp]
+            0x9101_83E8, // add x8, sp, #0x60
+            bl(8, 80),
+            0xF940_02C9, // ldr x9, [x22]
+            0xA900_27EA, // stp x10, x9, [sp]
+            0x9101_03E8, // add x8, sp, #0x40
+            slide,
+            bl(13, 80),
+            RET,
+        ];
+        words.resize(64, NOP);
+        // mov x1, x0; cbz x0, past the first ret: more than an outlined stub.
+        words.extend([read, 0xAA00_03E1, 0xB400_0040, RET, RET]);
+        words.resize(80, NOP);
+        words.extend([0xB400_0040, RET, RET]);
+        arm64_functions(&words, &[0, 64, 80], |ix| {
+            closed_call(ix, BASE, BASE + 80 * 4, true)
+        })
+    }
+
+    #[test]
+    fn a_closed_folder_s_call_has_what_the_open_one_s_builder_takes() {
+        const FROM_X22: u32 = 0xAA16_03E1; // mov x1, x22
+        const READ: u32 = 0xF940_0022; // ldr x2, [x1]
+        const ZERO: u32 = 0x6F00_E400; // movi v0.2d, #0
+        assert_eq!(
+            closed(FROM_X22, READ, ZERO),
+            Some(ClosedCall {
+                glyph: BASE + 64 * 4,
+                ret: BASE + 14 * 4,
+                props: -0x20,
+            })
+        );
+        // mov x1, x23: another context than the grid's.
+        assert_eq!(closed(0xAA17_03E1, READ, ZERO), None);
+        // ldr x2, [x1, #8]: more than the context is read.
+        assert_eq!(closed(FROM_X22, 0xF940_0422, ZERO), None);
+        // nop: the slide is not zero.
+        assert_eq!(closed(FROM_X22, READ, 0xD503_201F), None);
     }
 }
