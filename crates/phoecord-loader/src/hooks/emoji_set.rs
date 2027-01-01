@@ -15,10 +15,10 @@
 //! read keeps Discord's own. A PNG is handed over inside an SVG, which is what the client draws.
 //!
 //! `[plugins.emoji_set]`, off by default; `zip` is the file. Read once when the loader starts.
-//! Windows and Linux x86-64; on macOS the set is not drawn.
+//! Windows and Linux x86-64; on macOS out until a live test (`skip::not_run_on_mac`).
 
-// Without hooks (macOS) only the reading of the ZIP and the log are used.
-#![cfg_attr(not(all(native_hooks, target_arch = "x86_64")), allow(dead_code))]
+// Without hooks only the reading of the ZIP and the log are used.
+#![cfg_attr(not(native_hooks), allow(dead_code))]
 
 use crate::log::Logger;
 use std::collections::HashMap;
@@ -275,19 +275,24 @@ pub fn start(log: &Logger, base: usize) {
     let Some(path) = wanted() else {
         return;
     };
-    #[cfg(all(native_hooks, target_arch = "x86_64"))]
+    #[cfg(target_os = "macos")]
+    if let Some(why) = crate::hooks::skip::not_run_on_mac("emoji_set") {
+        return log.log(&format!("emoji set: off ({why})"));
+    }
+    #[cfg(native_hooks)]
     install::start(log, base, &path);
-    #[cfg(not(all(native_hooks, target_arch = "x86_64")))]
+    #[cfg(not(native_hooks))]
     {
         let _ = (base, path);
         log.log("emoji set: not drawn (no hooks for this system)");
     }
 }
 
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(native_hooks)]
 mod install {
     use super::{MAX_NAME, PACK, Pack, pack};
     use crate::hook::{HookError, HookSet};
+    use crate::hooks::out_first;
     use crate::log::Logger;
     use phoecord_sigs::locate::emoji_art::EmojiArt;
     use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -411,14 +416,26 @@ mod install {
         unsafe { crate::linux::memory::write_protected(at, &value.to_ne_bytes()) }
     }
 
+    /// # Safety
+    /// `at` is an aligned word of the client's read-only data.
+    #[cfg(target_os = "macos")]
+    unsafe fn write_word(at: usize, value: usize) -> Result<(), String> {
+        // SAFETY: the caller's contract; an aligned word written whole.
+        if unsafe { crate::macos::memory::write_data(at, &value.to_ne_bytes()) } {
+            Ok(())
+        } else {
+            Err("its page cannot be written".to_owned())
+        }
+    }
+
     fn prepare(set: &mut HookSet, func: usize, alloc: usize) -> Result<(), HookError> {
         // SAFETY: the client's `__rust_alloc`, as the structural locator found it.
         let _ = ALLOC.set(unsafe { std::mem::transmute::<usize, AllocFn>(alloc) });
         // SAFETY: the entry of the one function the locator found, checked to be hookable; the
         // detour has its signature.
-        let hook = unsafe { set.add(func as *const (), detour as ReadFn as *const ())? };
-        // SAFETY: the relocated original of that function.
-        let _ = READ.set(unsafe { std::mem::transmute::<*const (), ReadFn>(hook.original()) });
+        let original = unsafe { out_first::add(set, func, detour as ReadFn as usize)? };
+        // SAFETY: the relocated original of that function, taking its result's slot first.
+        let _ = READ.set(unsafe { std::mem::transmute::<usize, ReadFn>(original) });
         Ok(())
     }
 
@@ -464,6 +481,25 @@ mod install {
             Some(original) => unsafe { original(out, name, len) },
             // Set before the hook goes in.
             None => out,
+        }
+    }
+
+    #[cfg(all(test, target_os = "macos"))]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_sheet_s_name_in_read_only_data_loses_its_length() {
+            static SHEET: [&str; 2] = ["spritesheet-people", "https://example.org"];
+            let len = &raw const SHEET[0] as usize + std::mem::size_of::<usize>();
+            let word = || {
+                // SAFETY: the length word of the first text, aligned and mapped.
+                unsafe { std::ptr::read_volatile(len as *const usize) }
+            };
+            assert_eq!(word(), "spritesheet-people".len());
+            blank_sheets(&[len]).unwrap();
+            assert_eq!(word(), 0);
+            assert!(blank_sheets(&[len + 1]).is_err());
         }
     }
 }
