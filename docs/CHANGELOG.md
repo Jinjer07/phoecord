@@ -6,6 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- macOS: FixImagesQuality's default mode can be tried with `PHOECORD_MAC_TRY=fix_images_quality` (#1657): chat asks for attached images at their own size, up to 2000 x 1200 pixels in area. Found in the files of Stable 2.0.102170 and Canary 2.0.102275 to 2.0.102345, not tried live.
 - macOS: MessageLogger can keep your own deleted message in place, to try with `PHOECORD_MAC_TRY=pending_delete` (#1657). Without it Discord takes the message off the screen first. Found in the files of Stable 2.0.102170 and Canary 2.0.102275 to 2.0.102345, not tried live.
 - macOS: QuickSwitcherFilter can be tried with `PHOECORD_MAC_TRY=quick_switcher` (#1657): people who are neither friends nor in a DM with you come last in the quick switcher, or are hidden. Found in the files of Stable 2.0.102170 and Canary 2.0.102275 to 2.0.102345, not tried live.
 - macOS: icon packs can be tried with `PHOECORD_MAC_TRY=icon_pack`, and EmojiSet's ZIP of emoji with `PHOECORD_MAC_TRY=emoji_set` (#1657). Without the first the Themes page now says that packs are not drawn, and why. Found in the files of Stable 2.0.102170 and Canary 2.0.102275 to 2.0.102345, not tried live.

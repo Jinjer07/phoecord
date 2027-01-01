@@ -681,6 +681,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let switcher = prepare_quick_switcher(log, &mut set, base);
     let edit_last = prepare_edit_last(log, &mut set, base);
     let own_deleted = prepare_pending_delete(log, &mut set, base);
+    let pictures = prepare_attachment_size(log, &mut set, scan, base);
     let badges = prepare_badge_play(log, &mut set, base);
     let trust = prepare_always_trust(log, &mut set, scan, base);
     let jump = prepare_jump_to_blocked(log, &mut set, scan, base);
@@ -721,6 +722,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && switcher.is_none()
         && edit_last.is_none()
         && own_deleted.is_none()
+        && pictures.is_none()
         && badges.is_none()
         && trust.is_none()
         && jump.is_none()
@@ -853,6 +855,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                 switcher,
                 edit_last,
                 own_deleted,
+                pictures,
                 badges,
                 trust,
                 jump,
@@ -2289,6 +2292,54 @@ fn prepare_friends_page(
     }
     // SAFETY: the structural locators ran on the client's image, which is at `base`.
     unsafe { friends_page::prepare_configured(log, set, base, &config) }
+}
+
+/// FixImagesQuality's default mode, if the plugin is on (#1657): chat asks for attached images at
+/// their own size. What to log once the detour is installed. Out until a live test
+/// (`skip::not_run_on_mac`).
+fn prepare_attachment_size(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::found::PictureUrl;
+    use crate::hooks::{attachment_size, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let id = attachment_size::ID;
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || !attachment_size::wanted(&config) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{id}: off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac(id) {
+        return off(&why);
+    }
+    let located = scan
+        .allocator()
+        .and_then(|a| Ok((a, scan.picture_url(PictureUrl::AttachmentUrl)?)));
+    let (allocator, formatter) = match located {
+        Ok(found) => found,
+        Err(e) => return off(&e.to_string()),
+    };
+    let shims = (
+        base + allocator.rva as usize,
+        base + allocator.target.dealloc_rva as usize,
+    );
+    let say = std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    let before = set.len();
+    // SAFETY: the formatter and the allocator are the unique matches of their locators in the
+    // image at `base`.
+    match unsafe { attachment_size::prepare(set, base + formatter.rva as usize, shims, say) } {
+        Ok(()) => Some(format!("{id}: chat images hooked")),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e.to_string())
+        }
+    }
 }
 
 /// MessageLogger's hooks on the delete of your own message (#1657), which keep it in place. What to
