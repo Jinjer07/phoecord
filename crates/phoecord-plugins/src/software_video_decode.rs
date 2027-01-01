@@ -8,7 +8,9 @@
 //! it has no hardware decoder for: with the software decoder alone
 //! (`phoecord-loader/src/hooks/video_decode.rs`, `phoecord_sigs::video_decode`). The engine's own
 //! log (`libdiscord.log`) then says `Video decoder selected` with a software decoder (`wmf-sw`,
-//! `dav1d`, `libvpx`) for each stream.
+//! `dav1d`, `libvpx`) for each stream. H265 also has the engine's direct DXVA HEVC decoder, which
+//! that branch does not reach; the loader turns it off with the engine's own environment switch
+//! (`LIBDISCORD_MEDIA_DIRECT_HEVC_DECODE=0`) before the engine starts.
 //!
 //! The processor works harder for a big stream, and a codec with no software decoder on the
 //! computer (HEVC without Microsoft's HEVC extension) cannot be shown, so the engine asks for
