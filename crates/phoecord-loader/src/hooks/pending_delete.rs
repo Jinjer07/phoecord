@@ -18,13 +18,15 @@
 //! anyone's message: MessageLogger keeps it (drawn red in place) or passes it, and the client's
 //! own handler takes the message off.
 //!
-//! Windows x64 and Linux (System V). On Linux Stable 2.0.101321 the removal is reached through a
+//! Windows x64, Linux (System V) and macOS arm64 (out there until a live test,
+//! `skip::not_run_on_mac`). On Linux Stable 2.0.101321 the removal is reached through a
 //! wrapper that passes `(store, channel, message)` on and then tells the store's listeners; the
 //! wrapper is hooked (sigs' `wrapped_removes`). Where no removal is found apart, only the record
 //! is hooked and a given-up delete is not reported as kept. `record(store, channel, message, action) -> (tag, id)` returns the pair in
-//! `rax:rdx` (Rust's pair return; its four callers on 2.0.101321 store both), so the detour is
+//! `rax:rdx`, on arm64 in `x0:x1` (Rust's pair return; its four callers on 2.0.101321 store both), so the detour is
 //! an `extern "Rust"` function like the reference mod's.
 
+use phoecord_transport::config::Config;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
@@ -39,6 +41,20 @@ pub static KEEPS_OWN: AtomicBool = AtomicBool::new(false);
 /// The messages whose delete the record gave up, so their removal is skipped too.
 static GIVEN_UP: Mutex<VecDeque<u64>> = Mutex::new(VecDeque::new());
 const GIVEN_UP_MAX: usize = 256;
+
+/// Whether your own deletions are to be kept: MessageLogger is on and not told to leave them
+/// (`ignoreSelf`), where the client takes them off itself.
+pub fn wanted(config: &Config) -> bool {
+    let ignore_self = config
+        .plugins
+        .get("message_logger")
+        .and_then(|t| t.get("ignoreSelf").or_else(|| t.get("ignore_self")))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    config.is_enabled("message_logger")
+        && !ignore_self
+        && !crate::hooks::skip::skipped("pending_delete")
+}
 
 /// Whether the record should give up this action: a delete (its first word `-1`) of a message.
 pub fn gives_up(channel: u64, message: u64, first: Option<u64>) -> bool {
@@ -98,10 +114,10 @@ pub fn skips_removal(message: u64) -> bool {
         .contains(&message)
 }
 
-#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+#[cfg(native_hooks)]
 pub use install::prepare;
 
-#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+#[cfg(native_hooks)]
 mod install {
     use super::*;
     use crate::hook::{HookError, HookSet};
@@ -132,7 +148,7 @@ mod install {
         remove: Option<usize>,
     ) -> Result<(), HookError> {
         // SAFETY: what the caller promises; each detour has its target's ABI (`extern "Rust"`
-        // returns the pair in `rax:rdx` on Win64 and System V alike).
+        // returns the pair in `rax:rdx` on Win64 and System V alike, in `x0:x1` on arm64).
         unsafe {
             let hook = set.add(record as *const (), record_detour as RecordFn as *const ())?;
             RECORD.store(hook.original() as usize, Ordering::Release);
@@ -184,6 +200,37 @@ mod install {
         let original: RemoveFn = unsafe { std::mem::transmute(REMOVE.load(Ordering::Acquire)) };
         // SAFETY: the removal's own arguments, unchanged.
         unsafe { original(store, channel, message, d, e, f) }
+    }
+
+    #[cfg(all(test, target_os = "macos"))]
+    mod tests {
+        use super::*;
+
+        /// The pair as the client's callers read it on arm64: `x0` and `x1`.
+        #[repr(C)]
+        #[derive(Debug, PartialEq, Eq)]
+        struct Pair(u64, u64);
+
+        extern "C" fn recorded(_: usize, channel: u64, message: u64, _: *mut u64) -> Pair {
+            Pair(1, channel + message)
+        }
+
+        #[test]
+        fn the_record_s_pair_comes_back_in_its_two_registers() {
+            RECORD.store(
+                recorded as extern "C" fn(usize, u64, u64, *mut u64) -> Pair as usize,
+                Ordering::Release,
+            );
+            // SAFETY: on arm64 both conventions take these arguments and give this pair back in the
+            // same registers, which is what the test is about.
+            let call: extern "C" fn(usize, u64, u64, *mut u64) -> Pair =
+                unsafe { std::mem::transmute(record_detour as RecordFn) };
+            let (mut edit, mut delete) = (5u64, DELETE);
+            assert_eq!(call(0, 900_001, 900_002, &mut edit), Pair(1, 1_800_003));
+            assert!(!skips_removal(900_002));
+            assert_eq!(call(0, 900_001, 900_003, &mut delete), Pair(0, 0));
+            assert!(skips_removal(900_003));
+        }
     }
 }
 

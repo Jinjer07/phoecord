@@ -680,6 +680,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let friends = prepare_friends_page(log, &mut set, base);
     let switcher = prepare_quick_switcher(log, &mut set, base);
     let edit_last = prepare_edit_last(log, &mut set, base);
+    let own_deleted = prepare_pending_delete(log, &mut set, base);
     let badges = prepare_badge_play(log, &mut set, base);
     let trust = prepare_always_trust(log, &mut set, scan, base);
     let jump = prepare_jump_to_blocked(log, &mut set, scan, base);
@@ -719,6 +720,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && friends.is_none()
         && switcher.is_none()
         && edit_last.is_none()
+        && own_deleted.is_none()
         && badges.is_none()
         && trust.is_none()
         && jump.is_none()
@@ -827,13 +829,40 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
             if switcher.is_some() {
                 crate::hooks::quick_switcher::feed();
             }
+            if own_deleted.is_some() {
+                // Told to the proxy's MessageLogger with the marks' subscription, which starts below.
+                crate::hooks::pending_delete::KEEPS_OWN
+                    .store(true, std::sync::atomic::Ordering::Release);
+            }
             if friends.is_some() {
                 crate::hooks::friends_page::feed();
             }
             for on in [
-                quotes, split, search, viewer, emojis, gif_paste, upload, codecs, column, headers,
-                voices, friends, switcher, edit_last, badges, trust, jump, burst, plain, format,
-                organized, widths, roles, folders,
+                quotes,
+                split,
+                search,
+                viewer,
+                emojis,
+                gif_paste,
+                upload,
+                codecs,
+                column,
+                headers,
+                voices,
+                friends,
+                switcher,
+                edit_last,
+                own_deleted,
+                badges,
+                trust,
+                jump,
+                burst,
+                plain,
+                format,
+                organized,
+                widths,
+                roles,
+                folders,
             ]
             .into_iter()
             .flatten()
@@ -2260,6 +2289,49 @@ fn prepare_friends_page(
     }
     // SAFETY: the structural locators ran on the client's image, which is at `base`.
     unsafe { friends_page::prepare_configured(log, set, base, &config) }
+}
+
+/// MessageLogger's hooks on the delete of your own message (#1657), which keep it in place. What to
+/// log once the detours are installed. Out until a live test (`skip::not_run_on_mac`).
+fn prepare_pending_delete(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{pending_delete, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || !pending_delete::wanted(&config) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!(
+            "message logger: own deletions: not kept in place ({why})"
+        ));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac("pending_delete") {
+        return off(&why);
+    }
+    let found = match crate::structural::layouts().map(|l| &l.pending_delete) {
+        Some(Ok(found)) => *found,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural layouts"),
+    };
+    // Without the removal the client would still take the message off once the server answers.
+    if found.remove == 0 {
+        return off("the removal was not found apart");
+    }
+    let before = set.len();
+    // SAFETY: both targets are the unique matches of their structural locator in the image at
+    // `base`.
+    match unsafe { pending_delete::prepare(set, base + found.record, Some(base + found.remove)) } {
+        Ok(()) => Some("message logger: own deletions: kept in place".to_owned()),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e.to_string())
+        }
+    }
 }
 
 /// QuickSwitcherFilter's detour on the quick switcher's search (#1657), if the plugin is on. What to
