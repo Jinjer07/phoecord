@@ -22,6 +22,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 ### Fixed
 
 - CallTimer on Windows and Linux: a second timer under the "Voice Connected" line while you share your screen (reported by Luna). Once the time is drawn on the voice line, the fallback timer stays off for the rest of the run, and at the start of a call it waits three seconds for the voice line's one. Not seen live yet.
+- macOS (Apple Silicon) Canary 2.0.102347: PhoeCord finds the onboarding page's two waits (NoOnboardingDelay), the name in the new channel list's voice rows (RoleColorEverywhere's `voiceUsers`) and the value of a text field (PhoeCord's own text fields) again (#1657). Found in the files of the build, not tried live.
 - macOS (Apple Silicon) Canary 2.0.102345: PhoeCord finds the closed server folder's icons and the client's rule for which settings pages it shows again (#1657). No plugin uses either on a Mac yet. Found in the files of the build, not tried live.
 
 ## [1.6.28] - 2027-01-01

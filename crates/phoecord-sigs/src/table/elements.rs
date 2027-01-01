@@ -1640,8 +1640,11 @@ fn input_read(ix: &Index<'_>, value: usize, reads: &[Func<'_>]) -> Found<usize> 
 /// On arm64 the state argument is `x0`, the register the read returns in, so the result is
 /// handed on by leaving it there: nothing between the two calls writes it (P.89, macOS
 /// 2.0.101321, whose readers open with outlined prologue calls the small-reader shape misses).
+/// Where no caller reaches `value` directly (macOS Canary 2.0.102347), those that do through a
+/// branch island are taken.
 fn handed_reads(ix: &Index<'_>, value: usize, reads: &[usize], ret: Reg, state: Reg) -> Vec<usize> {
     let mut found = Vec::new();
+    let mut far = Vec::new();
     for &read in reads {
         for site in ix.call_sites(read) {
             let Some(caller) = ix.function(site) else {
@@ -1670,12 +1673,22 @@ fn handed_reads(ix: &Index<'_>, value: usize, reads: &[usize], ret: Reg, state: 
                         }
                 })
             };
-            if steps[at_value].op == Op::Call(value) && handed {
+            let Op::Call(callee) = steps[at_value].op else {
+                continue;
+            };
+            if !handed {
+                continue;
+            }
+            if callee == value {
                 found.push(read);
+            } else if ix.isa == Isa::Aarch64
+                && crate::locate::user_panel::past_islands(ix, callee) == Some(value)
+            {
+                far.push(read);
             }
         }
     }
-    found
+    if found.is_empty() { far } else { found }
 }
 
 /// The copy of `cx.new(FieldState::new)` (`element_input_new`) a small page helper calls first,
@@ -2522,6 +2535,42 @@ mod tests {
     use super::*;
     use crate::file::BinaryFile;
     use crate::index::test_image::{BASE, DATA, arm64, arm64_functions, call, rip, x86_functions};
+
+    /// macOS Canary 2.0.102347 calls `value` after a read only through a branch island.
+    #[test]
+    fn a_read_handed_to_value_through_an_island_counts_where_none_is_handed_directly() {
+        const RET: u32 = 0xD65F_03C0;
+        let (read, value) = (BASE + 4 * 8, BASE + 4 * 12);
+        let other = BASE + 4 * 14;
+        let handed = |second: u32, between: u32| {
+            let words = [
+                0x9400_0008, // bl read
+                between,
+                0x9400_0008, // bl island
+                RET,
+                0x9400_000A, // bl other, a second copy
+                0xD503_201F, // nop
+                second,
+                RET,
+                RET,         // read
+                0xD503_201F, // nop
+                0x1400_0002, // island: b value
+                0xD503_201F, // nop
+                RET,         // value
+                0xD503_201F, // nop
+                RET,         // other
+            ];
+            arm64_functions(&words, &[0, 4, 8, 10, 12, 14], |ix| {
+                handed_reads(ix, value, &[read, other], 0, 0)
+            })
+        };
+        const NOP: u32 = 0xD503_201F;
+        assert_eq!(handed(NOP, NOP), [read]);
+        // `bl value` in the second caller: a direct call is taken first.
+        assert_eq!(handed(0x9400_0006, NOP), [other]);
+        // `mov x0, x19` between the two: another state.
+        assert!(handed(NOP, 0xAA13_03E0).is_empty());
+    }
 
     /// macOS Stable 2.0.102170's hitbox check tests the hover box with `ccmp x10, #0, #0, eq`.
     #[test]

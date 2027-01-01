@@ -261,6 +261,22 @@ pub(crate) fn past_islands(ix: &Index<'_>, mut target: usize) -> Option<usize> {
     None
 }
 
+/// `steps` with each call of a branch island as a call of the function it leads to. Which calls go
+/// through an island depends on how far the linker put the two apart, so it changes from build to
+/// build.
+pub(crate) fn steps_past_islands(ix: &Index<'_>, mut steps: Vec<Step>) -> Vec<Step> {
+    if ix.isa == Isa::Aarch64 {
+        for step in &mut steps {
+            if let Op::Call(target) = step.op
+                && let Some(reached) = past_islands(ix, target)
+            {
+                step.op = Op::Call(reached);
+            }
+        }
+    }
+    steps
+}
+
 /// How many branch islands [`past_islands`] follows.
 const ISLANDS: usize = 4;
 
@@ -541,6 +557,31 @@ mod tests {
         // The wrapper of the builds before: lea rcx, [rbp-28h]; call
         let wrapper = [0x48, 0x8D, 0x4D, 0xD8, 0xE8, 0, 0, 0, 0];
         assert!(!is_child(WIN64, &steps(&wrapper)));
+    }
+
+    #[test]
+    fn a_call_of_a_branch_island_is_a_call_of_the_function_it_leads_to() {
+        let code = [
+            0x9400_0004, // bl an island
+            0x9400_0007, // bl the function
+            0xD65F_03C0, // ret
+            0xD503_201F, // nop
+            0x1400_0002, // b the next island
+            0xD503_201F, // nop
+            0x1400_0002, // b the function
+            0xD503_201F, // nop
+            0xD65F_03C0, // the function: ret
+        ];
+        let calls = crate::index::test_image::arm64_functions(&code, &[0, 4, 6, 8], |ix| {
+            steps_past_islands(ix, ix.func(BASE).unwrap().steps())
+                .iter()
+                .filter_map(|step| match step.op {
+                    Op::Call(target) => Some(target),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(calls, [BASE + 4 * 8; 2]);
     }
 
     /// macOS Canary 2.0.102295: the node comes back in `x0`, and the next call makes an element of

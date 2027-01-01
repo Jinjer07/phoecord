@@ -81,7 +81,8 @@ pub fn voice_name_view(ix: &Index<'_>, row: &Found<VoiceUserRow>) -> Found<Voice
         .zip(ix.isa.slot_arg(2))
         .ok_or("no argument registers")?;
     let ((first, this), cx) = args;
-    let steps = func.steps();
+    // macOS Canary 2.0.102347 asks for the theme and the palette through branch islands.
+    let steps = super::user_panel::steps_past_islands(ix, func.steps());
     if !asks_theme(&steps, row.theme, first, cx) {
         return Err(format!(
             "the voice name view {render:#x} does not ask {:#x} for its context's theme first",
