@@ -1807,6 +1807,11 @@ impl Targets {
                     caller: (rva(g.caller.0), rva(g.caller.1)),
                     ..g
                 }),
+                closed: g.closed.map(|c| crate::locate::folder_icon::ClosedCall {
+                    glyph: rva(c.glyph),
+                    ret: rva(c.ret),
+                    ..c
+                }),
                 ..g
             }),
             frame_draw: crate::locate::frame_draw::frame_draw(ix).map(rva),
@@ -2319,14 +2324,17 @@ impl Targets {
                     .map(|g| {
                         format!(
                             "{:#010x} ({:?} args{}), layer {:#010x} (mask {:#x}), source {:#010x}, \
-                             {:x?}",
+                             {:x?}{}",
                             g.grid,
                             g.args,
                             if g.takes_name { ", with the name" } else { "" },
                             g.layer,
                             g.mask_size,
                             g.source,
-                            g.layout
+                            g.layout,
+                            g.closed.map_or_else(String::new, |c| format!(
+                                ", a closed folder as an open one: {c:x?}"
+                            ))
                         )
                     })
                     .map_err(Clone::clone),
