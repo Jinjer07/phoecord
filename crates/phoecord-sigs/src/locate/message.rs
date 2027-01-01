@@ -648,7 +648,8 @@ pub struct UpdateParse {
 /// Locates [`UpdateParse`] from `handler`, `MESSAGE_UPDATE`'s: the handler,
 /// `fn(out, store, event, cx)`, hands its event to the parse before anything else sees it.
 pub fn update_parse(ix: &Index<'_>, handler: usize) -> Found<UpdateParse> {
-    let (Some(event), Some(taken)) = (ix.isa.slot_arg(1), ix.isa.slot_arg(0)) else {
+    // The parse takes `out` as a plain first argument on arm64 too, not in `x8` as its handler does.
+    let (Some(event), Some(taken)) = (ix.isa.slot_arg(1), ix.isa.arg(1)) else {
         return Err("no argument registers".to_owned());
     };
     let mut func = None;

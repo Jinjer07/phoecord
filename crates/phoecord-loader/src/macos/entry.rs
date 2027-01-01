@@ -682,6 +682,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let edit_last = prepare_edit_last(log, &mut set, base);
     let own_deleted = prepare_pending_delete(log, &mut set, base);
     let pictures = prepare_attachment_size(log, &mut set, scan, base);
+    let whole = prepare_message_whole(log, &mut set, base);
     let badges = prepare_badge_play(log, &mut set, base);
     let trust = prepare_always_trust(log, &mut set, scan, base);
     let jump = prepare_jump_to_blocked(log, &mut set, scan, base);
@@ -723,6 +724,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && edit_last.is_none()
         && own_deleted.is_none()
         && pictures.is_none()
+        && whole.is_none()
         && badges.is_none()
         && trust.is_none()
         && jump.is_none()
@@ -838,6 +840,9 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                 crate::hooks::pending_delete::KEEPS_OWN
                     .store(true, std::sync::atomic::Ordering::Release);
             }
+            if whole.is_some() {
+                crate::hooks::message_whole::activate();
+            }
             if friends.is_some() {
                 crate::hooks::friends_page::feed();
             }
@@ -858,6 +863,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                 edit_last,
                 own_deleted,
                 pictures,
+                whole,
                 badges,
                 trust,
                 jump,
@@ -2311,6 +2317,49 @@ fn prepare_friends_page(
     }
     // SAFETY: the structural locators ran on the client's image, which is at `base`.
     unsafe { friends_page::prepare_configured(log, set, base, &config) }
+}
+
+/// HideMedia's stickers, if the plugin is on (#1657): the client takes its updates whole. What to log
+/// once the detour is installed. Out until a live test (`skip::not_run_on_mac`).
+fn prepare_message_whole(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{message_whole, skip};
+    use phoecord_transport::config::{Config, Paths};
+    const ID: &str = "hide_media";
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || !config.is_enabled(ID) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!(
+            "{ID}: stickers of drawn messages stay as they are ({why})"
+        ));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac("message_whole") {
+        return off(&why);
+    }
+    let found = match crate::structural::current().map(|s| &s.targets.message_update_parse) {
+        Some(Ok(found)) => *found,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural locators on this build"),
+    };
+    let say = std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    let before = set.len();
+    // SAFETY: the target is the unique `MESSAGE_UPDATE` parse the locator found in the image at
+    // `base`, with the serializer's offsets of its `Message`.
+    match unsafe { message_whole::prepare(set, base + found.func, found.fields, say) } {
+        Ok(()) => Some(format!(
+            "{ID}: message whole: hooked the MESSAGE_UPDATE parse"
+        )),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e.to_string())
+        }
+    }
 }
 
 /// FixImagesQuality's default mode, if the plugin is on (#1657): chat asks for attached images at

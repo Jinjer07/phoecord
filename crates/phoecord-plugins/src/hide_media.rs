@@ -21,7 +21,8 @@
 //! Stickers: Phoenix takes only some fields of an update to a message that was never edited, and
 //! `sticker_items` is not one of them, so a sticker already drawn stayed (or a hidden one did not
 //! come back) until the history was loaded again. Where the loader can make the client take the
-//! update whole (its `message_whole` hook, Windows x64, [`set_whole_updates`]), the update of a
+//! update whole (its `message_whole` hook, on Windows x64 [`set_whole_updates`], on macOS arm64, where
+//! this plugin runs in the proxy, [`client_takes_whole`]), the update of a
 //! message with stickers carries [`WHOLE_MARK`] and the sticker goes or comes back at once.
 //! Elsewhere it changes at the next load of the channel's history, as before.
 
@@ -32,6 +33,7 @@ use phoecord_core::{
     Event, EventKind, Host, Manifest, MenuEntry, MenuWhen, Plugin, UiEvent, Val, Verdict,
 };
 use std::collections::{BTreeSet, VecDeque};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 const PLUGIN_ID: &str = "hide_media";
@@ -56,8 +58,28 @@ pub fn set_whole_updates(works: fn() -> bool) {
     let _ = WHOLE.set(works);
 }
 
+/// The clients whose loader told the proxy that they take marked updates whole.
+static CLIENTS: AtomicUsize = AtomicUsize::new(0);
+
+/// A client that takes marked updates whole, until this is dropped.
+#[derive(Debug)]
+pub struct WholeClient(());
+
+/// Called by the proxy for as long as a loader says so (`media.whole.sub`).
+#[must_use]
+pub fn client_takes_whole() -> WholeClient {
+    CLIENTS.fetch_add(1, Ordering::AcqRel);
+    WholeClient(())
+}
+
+impl Drop for WholeClient {
+    fn drop(&mut self) {
+        CLIENTS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 fn whole_updates() -> bool {
-    WHOLE.get().is_some_and(|works| works())
+    CLIENTS.load(Ordering::Acquire) > 0 || WHOLE.get().is_some_and(|works| works())
 }
 
 /// Whether `message`, or a message it forwards, has stickers.
@@ -506,13 +528,23 @@ mod tests {
             update(&host, 0).get(WHOLE_MARK).is_none(),
             "no hook, no mark"
         );
+        // The same message shown and hidden again, with a loader that told the proxy and after it.
+        let client = client_takes_whole();
+        click(&p, &mut host);
+        assert_eq!(update(&host, 1).get(WHOLE_MARK), Some(&Val::Bool(true)));
+        drop(client);
+        click(&p, &mut host);
+        assert!(
+            update(&host, 2).get(WHOLE_MARK).is_none(),
+            "the loader left"
+        );
         set_whole_updates(|| true);
         click(&p, &mut host);
-        let shown = update(&host, 1);
+        let shown = update(&host, 3);
         assert_eq!(shown.get(WHOLE_MARK), Some(&Val::Bool(true)));
         assert_eq!(shown.get("sticker_items").unwrap().as_list().len(), 1);
         click(&p, &mut host);
-        let hidden = update(&host, 2);
+        let hidden = update(&host, 4);
         assert_eq!(hidden.get(WHOLE_MARK), Some(&Val::Bool(true)));
         assert_eq!(hidden.get("sticker_items").unwrap().as_list().len(), 0);
         // Without stickers the update stays plain.

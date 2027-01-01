@@ -32,7 +32,7 @@ pub fn skipped(part: &str) -> bool {
 /// stay out there until a live test, which names them in [`TRY`]; one that passed it leaves this
 /// list.
 #[cfg(any(target_os = "macos", test))]
-const NOT_RUN_ON_MAC: [&str; 81] = [
+const NOT_RUN_ON_MAC: [&str; 82] = [
     "account_profile",
     "account_toggles",
     "always_trust",
@@ -71,6 +71,7 @@ const NOT_RUN_ON_MAC: [&str; 81] = [
     "message_body",
     "message_buttons",
     "message_clicks",
+    "message_whole",
     "more_accounts",
     "muted_badge",
     "no_masked_url_paste",
@@ -160,6 +161,7 @@ mod tests {
         assert!(held_back("pending_delete", "edit_last").is_some());
         assert!(held_back("fix_images_quality", "pending_delete").is_some());
         assert!(held_back("server_row", "better_folders").is_some());
+        assert!(held_back("message_whole", "message_body").is_some());
         assert!(held_back("emoji_set", "icon_pack,emoji_set").is_none());
         assert!(held_back("plain_folder_icon", "plain_folder_icon").is_none());
         assert!(held_back("ctrl_enter_send", "").is_some());

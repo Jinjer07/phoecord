@@ -6,6 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- macOS: HideMedia can hide and show the stickers of a message already on screen at once, to try with `PHOECORD_MAC_TRY=message_whole` (#1657). Without it they change when the channel's history loads again. Found in the files of Stable 2.0.102170 and Canary 2.0.102275 to 2.0.102345, not tried live.
 - macOS: HorizontalServerList can be tried with `PHOECORD_MAC_TRY=server_row` on Stable 2.0.102170 (#1657): the server list in a row along the top or the bottom of the window. It stays off on macOS Canary 2.0.102275 and later, where Discord builds the list in a new way. Not tried live.
 - macOS: FixImagesQuality's default mode can be tried with `PHOECORD_MAC_TRY=fix_images_quality` (#1657): chat asks for attached images at their own size, up to 2000 x 1200 pixels in area. Found in the files of Stable 2.0.102170 and Canary 2.0.102275 to 2.0.102345, not tried live.
 - macOS: MessageLogger can keep your own deleted message in place, to try with `PHOECORD_MAC_TRY=pending_delete` (#1657). Without it Discord takes the message off the screen first. Found in the files of Stable 2.0.102170 and Canary 2.0.102275 to 2.0.102345, not tried live.

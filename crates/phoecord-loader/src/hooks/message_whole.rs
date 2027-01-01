@@ -21,11 +21,14 @@
 //! sends plain updates again, which change everything but the stickers. The text the parse read
 //! is kept for good (a few KB per click), as the `Message` may borrow from it.
 //!
-//! Windows x64 only; Linux and macOS have no hook yet.
+//! Windows x64 and macOS arm64, whose parse takes its two arguments the same way (out there until a
+//! live test, `skip::not_run_on_mac`); Linux has no hook yet. On macOS HideMedia runs in the proxy,
+//! which hears of the hook for as long as it works ([`activate`]).
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+#[cfg(windows)]
 use crate::hooks::abi::Memory;
 use crate::hooks::guard::LogFn;
 use phoecord_sigs::locate::message::MessageFields;
@@ -233,7 +236,35 @@ pub unsafe fn prepare(
 pub fn activate() {
     if STATE.get().is_some() {
         WORKS.store(true, Ordering::Release);
+        #[cfg(windows)]
         phoecord_plugins::hide_media::set_whole_updates(works);
+        #[cfg(target_os = "macos")]
+        super::voice_feed::subscribe_while(
+            "message whole",
+            crate::ipc::Msg::MediaWholeSub,
+            works,
+            |mut r| read_pushes(&mut r, works),
+        );
+    }
+}
+
+/// Reads the proxy's keep-alives from `r` until the connection ends or the hook no longer `works`,
+/// which the closed connection tells the proxy. Returns why.
+#[cfg(any(target_os = "macos", test))]
+fn read_pushes<R: std::io::BufRead>(r: &mut R, works: impl Fn() -> bool) -> String {
+    use crate::ipc::{self, Msg, Read1};
+    loop {
+        match ipc::read_line(r) {
+            Err(e) => return format!("read failed: {e}"),
+            Ok(Err(e)) => return format!("bad line: {e}"),
+            Ok(Ok(Read1::Eof)) => return "closed".into(),
+            Ok(Ok(Read1::Line(line))) => match ipc::decode_line(&line) {
+                Ok(Msg::MediaWholePush) if works() => {}
+                Ok(Msg::MediaWholePush) => return "the client's parse does not fit".into(),
+                Ok(_) => return "not a media.whole.push".into(),
+                Err(e) => return format!("bad line: {e}"),
+            },
+        }
     }
 }
 
@@ -285,5 +316,22 @@ mod tests {
         assert_eq!(held_at(&out, &AT, 900, 501), None);
         out[0x1B0 + AT.edited] ^= 1;
         assert_eq!(held_at(&out, &AT, 900, 500), None);
+    }
+
+    #[test]
+    fn the_proxy_is_told_until_the_hook_no_longer_works() {
+        use crate::ipc::{Msg, encode_line};
+        let pushes = [Msg::MediaWholePush, Msg::MediaWholePush]
+            .iter()
+            .flat_map(|m| encode_line(m).unwrap())
+            .collect::<Vec<u8>>();
+        assert_eq!(read_pushes(&mut pushes.as_slice(), || true), "closed");
+        let asked = std::cell::Cell::new(0);
+        let once = || asked.replace(asked.get() + 1) == 0;
+        let why = read_pushes(&mut pushes.as_slice(), once);
+        assert_eq!(why, "the client's parse does not fit");
+        let other = encode_line(&Msg::FriendsSub).unwrap();
+        let why = read_pushes(&mut other.as_slice(), || true);
+        assert_eq!(why, "not a media.whole.push");
     }
 }

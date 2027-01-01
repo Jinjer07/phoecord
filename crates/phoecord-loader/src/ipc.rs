@@ -749,6 +749,15 @@ pub enum Msg {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         remove: Vec<u64>,
     },
+    /// This client takes a marked `MESSAGE_UPDATE` whole (the loader's `message_whole` hook is in)
+    /// for as long as the connection stays open: HideMedia, which runs in the proxy there (macOS),
+    /// marks the updates of messages with stickers. An older proxy drops the connection, and
+    /// stickers already drawn stay as they are.
+    #[serde(rename = "media.whole.sub")]
+    MediaWholeSub,
+    /// A keep-alive on `media.whole.sub`.
+    #[serde(rename = "media.whole.push")]
+    MediaWholePush,
     /// Subscribe to the role colours of the people in voice: the loader draws RoleColorEverywhere's
     /// voice names and sees no gateway itself (macOS). An older proxy drops the connection, and the
     /// names keep the client's colour.
@@ -2643,8 +2652,14 @@ mod tests {
             assert_eq!(super::decode_line(&wire).unwrap(), *msg);
             assert!(matches!(msg, super::Msg::FriendsPush { reset, .. } if *reset == (i == 0)));
         }
-        let wire = super::encode_line(&super::Msg::FriendsSub).unwrap();
-        assert_eq!(super::decode_line(&wire).unwrap(), super::Msg::FriendsSub);
+        for msg in [
+            super::Msg::FriendsSub,
+            super::Msg::MediaWholeSub,
+            super::Msg::MediaWholePush,
+        ] {
+            let wire = super::encode_line(&msg).unwrap();
+            assert_eq!(super::decode_line(&wire).unwrap(), msg);
+        }
         assert_eq!(super::friend_lines(false, &[], &[]).len(), 1);
     }
 
