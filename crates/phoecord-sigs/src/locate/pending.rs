@@ -10,7 +10,7 @@
 
 use crate::{
     Found,
-    index::{Func, Index},
+    index::{Func, Index, Isa},
 };
 
 const KEY: &[u8] = b"libdiscord.pending_message_actions";
@@ -34,7 +34,8 @@ pub struct PendingDelete {
     /// `fn(store, channel: u64, message: u64)`, which takes a confirmed
     /// delete's message out of the store. The startup replay calls it too.
     /// 0 where it is inlined into its callers (Linux Stable 2.0.101321): only
-    /// the record is found.
+    /// the record is found. On macOS arm64 the replay has it inlined instead
+    /// ([`removal_past_replay`]).
     pub remove: usize,
     /// A copy of `remove` only the startup replay calls (macOS x86-64
     /// 2.0.101557), with `remove`'s signature.
@@ -132,6 +133,14 @@ pub fn pending_delete(ix: &Index<'_>) -> Found<PendingDelete> {
     removes.dedup();
     if removes.is_empty() {
         removes = confirmed_removes(ix, &replay, &replayed, &messages, &steps);
+    }
+    if removes.is_empty() && ix.isa == Isa::Aarch64 {
+        let shared = replayed
+            .iter()
+            .copied()
+            .filter(|callee| messages.contains(callee))
+            .collect::<Vec<_>>();
+        removes = removal_past_replay(ix, &replay, &record, &shared);
     }
     let remove = match removes[..] {
         [remove] => remove,
@@ -239,6 +248,63 @@ fn confirmed_removes(
     removes
 }
 
+/// The removal where the replay has it inlined (macOS arm64, Stable 2.0.102170 and Canary
+/// 2.0.102275 to 2.0.102345). Once the server answers, a caller of `record` calls a step that
+/// resolves the action, with the message operations the replay uses too (`shared`), and the step
+/// calls the removal; where the step knew of no action, the caller calls the removal itself. So it is
+/// the one function every such step calls that some caller of `record` calls too and nothing else
+/// does, and the replay calls all it calls.
+fn removal_past_replay(
+    ix: &Index<'_>,
+    replay: &Func<'_>,
+    record: &Func<'_>,
+    shared: &[usize],
+) -> Vec<usize> {
+    /// Fewer calls would say little about the copy in the replay.
+    const CALLS: usize = 3;
+    let senders = record.flat_callers();
+    let mut steps = senders
+        .iter()
+        .flat_map(Func::calls)
+        .filter(|&step| {
+            ix.func(step).is_ok_and(|func| {
+                let calls = func.calls();
+                shared.iter().filter(|&op| calls.contains(op)).count() >= 2
+            })
+        })
+        .collect::<Vec<_>>();
+    steps.sort_unstable();
+    steps.dedup();
+    let Some(first) = steps.first().and_then(|&step| ix.func(step).ok()) else {
+        return Vec::new();
+    };
+    let senders = senders.iter().map(|func| func.start).collect::<Vec<_>>();
+    let replayed = replay.calls();
+    let mut removes = first
+        .calls()
+        .into_iter()
+        .filter(|callee| !shared.contains(callee))
+        .filter(|&callee| {
+            ix.func(callee).is_ok_and(|func| {
+                let callers = func.flat_callers();
+                let calls = func.calls();
+                steps
+                    .iter()
+                    .all(|&step| callers.iter().any(|caller| caller.start == step))
+                    && callers.iter().any(|caller| senders.contains(&caller.start))
+                    && callers
+                        .iter()
+                        .all(|c| senders.contains(&c.start) || steps.contains(&c.start))
+                    && calls.len() >= CALLS
+                    && calls.iter().all(|call| replayed.contains(call))
+            })
+        })
+        .collect::<Vec<_>>();
+    removes.sort_unstable();
+    removes.dedup();
+    removes
+}
+
 /// The replayed `messages.rs` function only the replay calls whose calls are
 /// `remove`'s with at most one left out, a second copy of the removal, or
 /// `None` when no function is.
@@ -300,4 +366,60 @@ fn names(ix: &Index<'_>, func: &Func<'_>, needle: &[u8]) -> bool {
     ix.literal(needle)
         .iter()
         .any(|named| named.start == func.start)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::removal_past_replay;
+    use crate::index::test_image::{BASE, arm64_functions};
+
+    const OPS: [usize; 2] = [100, 110];
+    const REMOVE: usize = 90;
+    const PARTS: [usize; 3] = [120, 130, 140];
+
+    /// The replay (word 0), the record (20), its two callers (30 and 40), the two steps they hand the
+    /// answer to (50 and 70), the removal and what they call. The second caller calls the removal
+    /// itself; `replay` is what the replay calls and `other` a function of something else (150).
+    fn found(replay: &[usize], other: usize) -> Vec<usize> {
+        let mut words = vec![0xD503_201Fu32; 170]; // nop
+        let mut put = |at: usize, calls: &[usize]| {
+            words[at] = 0xA9BF_7BFD; // stp x29, x30, [sp, #-16]!
+            for (i, &to) in calls.iter().enumerate() {
+                let from = at + 1 + i;
+                let by = (to.wrapping_sub(from) as u32) & 0x03FF_FFFF;
+                words[from] = 0x9400_0000 | by; // bl
+            }
+            words[at + 1 + calls.len()] = 0xA8C1_7BFD; // ldp x29, x30, [sp], #16
+            words[at + 2 + calls.len()] = 0xD65F_03C0; // ret
+        };
+        put(0, replay);
+        put(20, &[]);
+        put(30, &[20, 50]);
+        put(40, &[20, 70, REMOVE]);
+        put(50, &[OPS[0], OPS[1], REMOVE, 160]);
+        put(70, &[OPS[0], OPS[1], REMOVE, 160]);
+        put(REMOVE, &PARTS);
+        for at in OPS.into_iter().chain(PARTS).chain([160]) {
+            put(at, &[]);
+        }
+        put(150, &[other]);
+        let starts = [0, 20, 30, 40, 50, 70, 90, 100, 110, 120, 130, 140, 150, 160];
+        arm64_functions(&words, &starts, |ix| {
+            let func = |word: usize| ix.func(BASE + word * 4).unwrap();
+            removal_past_replay(ix, &func(0), &func(20), &OPS.map(|op| BASE + op * 4))
+                .into_iter()
+                .map(|at| (at - BASE) / 4)
+                .collect()
+        })
+    }
+
+    #[test]
+    fn the_removal_is_what_the_steps_and_a_sender_call_and_the_replay_repeats() {
+        let whole = [OPS[0], OPS[1], PARTS[0], PARTS[1], PARTS[2]];
+        assert_eq!(found(&whole, 160), [REMOVE]);
+        // Something else removes with it too.
+        assert!(found(&whole, REMOVE).is_empty());
+        // The replay does not do all it does.
+        assert!(found(&whole[..4], 160).is_empty());
+    }
 }
