@@ -32,7 +32,7 @@ pub fn skipped(part: &str) -> bool {
 /// stay out there until a live test, which names them in [`TRY`]; one that passed it leaves this
 /// list.
 #[cfg(any(target_os = "macos", test))]
-const NOT_RUN_ON_MAC: [&str; 75] = [
+const NOT_RUN_ON_MAC: [&str; 77] = [
     "account_profile",
     "account_toggles",
     "always_trust",
@@ -49,6 +49,7 @@ const NOT_RUN_ON_MAC: [&str; 75] = [
     "ctrl_enter_send",
     "dm_name",
     "edit_last",
+    "emoji_set",
     "expand_roles",
     "force_owner_crown",
     "format_bar",
@@ -57,6 +58,7 @@ const NOT_RUN_ON_MAC: [&str; 75] = [
     "gif_paste",
     "gif_picker_start",
     "hover_bar",
+    "icon_pack",
     "image_zoom",
     "irc_colors",
     "loading_tip",
@@ -149,6 +151,8 @@ mod tests {
         assert!(held_back("better_folders", "sidebar_widths").is_some());
         assert!(held_back("better_folders", "better_folders").is_none());
         assert!(held_back("plain_folder_icon", "better_folders").is_some());
+        assert!(held_back("icon_pack", "emoji_set").is_some());
+        assert!(held_back("emoji_set", "icon_pack,emoji_set").is_none());
         assert!(held_back("plain_folder_icon", "plain_folder_icon").is_none());
         assert!(held_back("ctrl_enter_send", "").is_some());
         assert!(held_back("ctrl_enter_send", "ctrl_enter_send").is_none());

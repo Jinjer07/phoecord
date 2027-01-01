@@ -374,6 +374,9 @@ pub mod no_system_badge;
 pub mod on_mobile;
 /// The server that is open, read off the server list for the member list's marks.
 pub mod open_server;
+/// Detours of functions that return through memory, the same code on every system.
+#[cfg(native_hooks)]
+pub mod out_first;
 /// The overlay over the whole client, on the view-render wrap (task 2.3.21).
 pub mod overlay;
 pub mod owner_crown;

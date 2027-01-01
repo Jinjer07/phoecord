@@ -554,6 +554,8 @@ fn worker(gate_only: bool, launched: Option<Launched>) {
     crate::hooks::element_ids::start(&log, header, image_len, v.file_version.clone());
     crate::hooks::element_rules::start(&log, header, image_len);
     crate::hooks::plugin_parts::start(&log);
+    crate::hooks::icon_pack::start(&log, header);
+    crate::hooks::emoji_set::start(&log, header);
     // SAFETY: the client's code, mapped read-execute by dyld for the life of the process.
     let text = unsafe {
         std::slice::from_raw_parts(

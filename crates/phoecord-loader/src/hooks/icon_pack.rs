@@ -12,9 +12,10 @@
 //!   allocator, which the client frees.
 //!
 //! The hooks go in with the first pack, so a run without one changes nothing. Without a pack they
-//! pass every call on. x86-64 only: elsewhere the page says the packs are not drawn.
+//! pass every call on. Windows and Linux x86-64; on macOS out until a live test
+//! (`skip::not_run_on_mac`), and the page says why the packs are not drawn.
 
-// Without hooks (macOS) only the notes to the page and the log are used.
+// Without hooks only the notes to the page and the log are used.
 #![cfg_attr(not(native_hooks), allow(dead_code))]
 
 use crate::log::Logger;
@@ -120,6 +121,7 @@ pub fn off_reason() -> Option<String> {
 mod install {
     use super::{ACTIVE, GENERATION, MAX_PATH, PREFIX, with};
     use crate::hook::{HookError, HookSet};
+    use crate::hooks::out_first;
     use crate::log::Logger;
     use std::cell::RefCell;
     use std::collections::HashMap;
@@ -177,11 +179,23 @@ mod install {
         }
     }
 
+    /// Why this system leaves the packs out of this launch, if it does.
+    fn held_back() -> Option<String> {
+        #[cfg(target_os = "macos")]
+        return crate::hooks::skip::not_run_on_mac("icon_pack");
+        #[cfg(not(target_os = "macos"))]
+        None
+    }
+
     /// Takes what the locators found, `base` being the client's image, and puts the hooks in when a
     /// pack waits for them.
     pub fn start(log: &Logger, base: usize) {
-        let found = crate::structural::current()
-            .ok_or_else(|| "no structural locators on this build".to_owned())
+        let found = held_back()
+            .map_or(Ok(()), Err)
+            .and_then(|()| {
+                crate::structural::current()
+                    .ok_or_else(|| "no structural locators on this build".to_owned())
+            })
             .and_then(|s| {
                 let icons = s.targets.bundled_icons.as_ref().map_err(Clone::clone)?;
                 let allocator = s.targets.allocator.as_ref().map_err(Clone::clone)?;
@@ -237,14 +251,14 @@ mod install {
         // to be hookable, and each detour has its signature.
         let (load, path) = unsafe {
             (
-                set.add(site.load as *const (), load_detour as LoadFn as *const ())?,
-                set.add(site.path as *const (), path_detour as PathFn as *const ())?,
+                out_first::add(set, site.load, load_detour as LoadFn as usize)?,
+                out_first::add(set, site.path, path_detour as PathFn as usize)?,
             )
         };
-        // SAFETY: the relocated originals of those functions.
+        // SAFETY: the relocated originals of those functions, taking their result's slot first.
         unsafe {
-            let _ = LOAD.set(std::mem::transmute::<*const (), LoadFn>(load.original()));
-            let _ = PATH.set(std::mem::transmute::<*const (), PathFn>(path.original()));
+            let _ = LOAD.set(std::mem::transmute::<usize, LoadFn>(load));
+            let _ = PATH.set(std::mem::transmute::<usize, PathFn>(path));
         }
         Ok(())
     }
@@ -352,6 +366,78 @@ mod install {
     mod tests {
         use super::*;
 
+        /// The client's two functions, returning as Rust does on this system.
+        #[cfg(target_os = "macos")]
+        mod client {
+            use super::Loaded;
+
+            /// Too large for registers, as the client's `Svg` is.
+            #[repr(C)]
+            pub struct Svg(pub [usize; 9]);
+
+            #[inline(never)]
+            pub extern "C-unwind" fn load(path: *const u8, len: usize) -> Loaded {
+                Loaded {
+                    cap: 1,
+                    ptr: path.cast_mut(),
+                    len,
+                }
+            }
+
+            #[inline(never)]
+            pub extern "C-unwind" fn path(svg: *mut u8, path: *const u8, len: usize) -> Svg {
+                let mut out = [0; 9];
+                (out[0], out[1], out[8]) = (svg as usize, path as usize, len);
+                Svg(out)
+            }
+        }
+
+        /// Both detours on functions that return through `x8`, as the client's do on arm64.
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn the_detours_answer_calls_that_return_through_x8() {
+            let _pack = PACK.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut set = HookSet::new();
+            let load = client::load as extern "C-unwind" fn(*const u8, usize) -> Loaded;
+            let path =
+                client::path as extern "C-unwind" fn(*mut u8, *const u8, usize) -> client::Svg;
+            let site = Site {
+                load: load as usize,
+                path: path as usize,
+                alloc: alloc as AllocFn as usize,
+            };
+            prepare(&mut set, site).unwrap();
+            set.install_all().unwrap();
+            let (load, path) = (std::hint::black_box(load), std::hint::black_box(path));
+            let svg = 0x50 as *mut u8;
+            let other = "icons/Other.svg";
+            let ask = "icons/Settings.svg";
+            let pack = super::super::tests::pack(&[("settings", "<svg/>")]);
+            with(|icons| icons.set(Some(&pack)));
+            ACTIVE.store(true, Ordering::Release);
+            GENERATION.fetch_add(1, Ordering::AcqRel);
+            let passed = path(svg, other.as_ptr(), other.len()).0;
+            let ours = path(svg, ask.as_ptr(), ask.len()).0;
+            let kept = load(other.as_ptr(), other.len());
+            let served = load(ours[1] as *const u8, ours[8]);
+            with(|icons| icons.set(None));
+            ACTIVE.store(false, Ordering::Release);
+            set.uninstall_all().unwrap();
+            assert_eq!(
+                (passed[0], passed[1], passed[8]),
+                (0x50, other.as_ptr() as usize, other.len())
+            );
+            assert_eq!(ours[0], 0x50);
+            assert_ne!(ours[1], ask.as_ptr() as usize);
+            assert_eq!((kept.cap, kept.len), (1, other.len()));
+            // SAFETY: what `serve` wrote.
+            let bytes = unsafe { std::slice::from_raw_parts(served.ptr, served.len) };
+            assert_eq!((bytes, served.cap), (&b"<svg/>"[..], 6));
+        }
+
+        /// One pack is in use at a time.
+        static PACK: Mutex<()> = Mutex::new(());
+
         unsafe extern "C-unwind" fn alloc(size: usize, align: usize) -> *mut u8 {
             assert_eq!(align, 1);
             Box::leak(vec![0u8; size].into_boxed_slice()).as_mut_ptr()
@@ -359,6 +445,7 @@ mod install {
 
         #[test]
         fn a_path_given_out_is_served_after_the_pack_went() {
+            let _pack = PACK.lock().unwrap_or_else(PoisonError::into_inner);
             let pack = super::super::tests::pack(&[("settings", "<svg/>")]);
             with(|icons| icons.set(Some(&pack)));
             ACTIVE.store(true, Ordering::Release);
