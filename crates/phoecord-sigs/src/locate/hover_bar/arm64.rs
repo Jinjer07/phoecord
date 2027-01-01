@@ -282,8 +282,8 @@ fn grows_the_list(push: &Func<'_>) -> bool {
 }
 
 /// Whether `func(node, id, id_len)` sets the element id: both words at `+0x70` of the node's boxed
-/// style (Stable 2.0.102170), or a tagged id built on the stack and moved whole to `+0x60` or, since
-/// 2.0.102272, `+0xa0` (Canary).
+/// style (Stable 2.0.102170), or a tagged id built on the stack and moved whole to `+0x60`, since
+/// 2.0.102272 `+0xa0`, or since 2.0.102349 `+0x248` (Canary), whose address it keeps first.
 fn sets_id(func: &Func<'_>) -> bool {
     let steps = func.steps();
     let call = steps.iter().position(flow::calls).unwrap_or(steps.len());
@@ -313,6 +313,10 @@ fn sets_id(func: &Func<'_>) -> bool {
             Op::Offset {
                 reg: 0,
                 offset: 0x60 | 0xa0,
+                ..
+            } | Op::Offset {
+                base: 0,
+                offset: 0x248,
                 ..
             }
         )
@@ -472,6 +476,20 @@ mod tests {
         assert!(tagged(0xa0));
         assert!(tagged(0x60));
         assert!(!tagged(0x70));
+        // Canary 2.0.102349: to +0x248, whose address goes into a kept register.
+        let kept = |to: u32| {
+            let words = [
+                0x5280_0308,            // mov w8, #0x18
+                0x3900_43E8,            // strb w8, [sp, #0x10]
+                0xA901_8BE1,            // stp x1, x2, [sp, #0x18]
+                NOP,                    // bl
+                0x9100_0013 | to << 10, // add x19, x0, #to
+                RET,
+            ];
+            on(&words, Some(3), sets_id)
+        };
+        assert!(kept(0x248));
+        assert!(!kept(0x240));
     }
 
     #[test]
