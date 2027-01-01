@@ -1117,7 +1117,6 @@ pub fn prepare_macos_views(
     account_profile_surface(&mut hooks, scan, base, log);
     shown_account_surface(&mut hooks, log);
     call_timer_surface(&mut hooks, scan, base, log);
-    #[cfg(windows)]
     voice_ping_surface(&mut hooks, scan, base, log);
     spotify_player_surface(&mut hooks, scan, base, log);
     panel_buttons_surface(&mut hooks, scan, base, log);
@@ -6578,8 +6577,9 @@ pub fn shown_account_surface(hooks: &mut crate::hooks::view_wrap::ViewHooks, log
 }
 
 /// VoicePing's chip above the voice panel: registered only when `[plugins.voice_ping]` is enabled
-/// at start and the functions it draws with are found.
-#[cfg(windows)]
+/// at start and the functions it draws with are found. On macOS a live test comes first
+/// (`skip::not_run_on_mac`), and `others` draws nothing yet.
+#[cfg(any(windows, target_os = "macos"))]
 pub fn voice_ping_surface(
     hooks: &mut crate::hooks::view_wrap::ViewHooks,
     scan: &crate::hooks::found::Scan<'_>,
@@ -6592,6 +6592,16 @@ pub fn voice_ping_surface(
     let Some(options) = crate::voice_ping::wanted(&config) else {
         return;
     };
+    #[cfg(target_os = "macos")]
+    {
+        // `macos::voice_flow` has said why.
+        if crate::hooks::skip::not_run_on_mac("voice_ping").is_some() {
+            return;
+        }
+        if options.others {
+            log.log("voice ping: others' cards are not on macOS yet");
+        }
+    }
     let found = scan
         .element_builders()
         .and_then(|b| Ok((b, scan.element_text()?, scan.element_styling()?)))

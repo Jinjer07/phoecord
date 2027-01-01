@@ -6,6 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- macOS: VoicePing can be tried with `PHOECORD_MAC_TRY=voice_ping` (#1657): your ping to the voice server above the voice panel, with its graph and its warning. What `others` shows of the other people in the call is not on macOS yet. Found in the files of Canary 2.0.102346, not tried live.
 - macOS: WhoReacted can show the faces inside the reaction button instead of a line under the message, to try with `PHOECORD_MAC_TRY=reaction_nodes` (#1657). Found in the files of Stable 2.0.102170 and Canary 2.0.102275 to 2.0.102346, not tried live.
 - macOS: HideMedia can hide and show the stickers of a message already on screen at once, to try with `PHOECORD_MAC_TRY=message_whole` (#1657). Without it they change when the channel's history loads again. Found in the files of Stable 2.0.102170 and Canary 2.0.102275 to 2.0.102345, not tried live.
 - macOS: HorizontalServerList can be tried with `PHOECORD_MAC_TRY=server_row` on Stable 2.0.102170 (#1657): the server list in a row along the top or the bottom of the window. It stays off on macOS Canary 2.0.102275 and later, where Discord builds the list in a new way. Not tried live.
