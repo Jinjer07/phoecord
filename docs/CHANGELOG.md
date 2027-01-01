@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Fixed
+
+- macOS (Apple Silicon) Canary 2.0.102345: PhoeCord finds the closed server folder's icons and the client's rule for which settings pages it shows again (#1657). No plugin uses either on a Mac yet. Found in the files of the build, not tried live.
+
 ## [1.6.28] - 2027-01-01
 
 ### Fixed
