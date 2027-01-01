@@ -617,4 +617,76 @@ mod tests {
             assert!(check(&wrong).is_err(), "word {at}");
         }
     }
+
+    /// Linux Canary 2.0.102348: one wait's seconds go to a helper, which starts a task whose poll
+    /// calls the timer.
+    #[test]
+    fn an_x86_wait_in_a_task_of_its_own_is_found_at_its_seconds() {
+        use crate::index::test_image::{BASE, DATA, call, rip, x86_functions};
+        const PAGE: usize = 0;
+        const HELPER: usize = 0x100;
+        const POLLS: usize = 0x200;
+        const TIMER: usize = 0x300;
+        const VTABLE: usize = 0x40;
+        let page = |secs: u8, nanos: u8| {
+            let mut code = vec![0xBA, secs, 0, 0, 0, 0x4C, 0x89, 0xFF, 0x31, nanos];
+            code.extend(call(BASE + PAGE + code.len(), BASE + HELPER));
+            // The plain wait: `mov edx, 3; xor ecx, ecx`, two spills and the timer.
+            code.extend([0xBA, 3, 0, 0, 0, 0x31, 0xC9]);
+            code.extend([0x4C, 0x89, 0x6C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x18]);
+            code.extend(call(BASE + PAGE + code.len(), BASE + TIMER));
+            code.push(0xC3);
+            code
+        };
+        let helper = |keeps: bool| {
+            // `sub rsp, 0x40; mov [rsp + 8], rdx` (or `rbx`), the task's vtable, `add rsp, 0x40`.
+            let mut code = vec![0x48, 0x83, 0xEC, 0x40, 0x48, 0x89];
+            code.extend([if keeps { 0x54 } else { 0x5C }, 0x24, 0x08]);
+            code.extend(rip(&[0x48, 0x8D, 0x05], BASE + HELPER + code.len(), DATA + VTABLE));
+            code.extend([0x48, 0x83, 0xC4, 0x40, 0xC3]);
+            code
+        };
+        let poll = |loads: bool| {
+            // `mov rdx, [rdi + 0xc8]` (or `mov edx, 1`), `mov ecx, [rdi + 0xd0]`, the timer.
+            let mut code = if loads {
+                vec![0x48, 0x8B, 0x97, 0xC8, 0, 0, 0]
+            } else {
+                vec![0xBA, 1, 0, 0, 0]
+            };
+            code.extend([0x8B, 0x8F, 0xD0, 0, 0, 0]);
+            code.extend(call(BASE + POLLS + code.len(), BASE + TIMER));
+            code.push(0xC3);
+            code
+        };
+        let mut timer = SYSV_ZERO.to_vec();
+        timer.extend([0, 0xC3]);
+        let mut data = vec![0; 0x80];
+        data[VTABLE + POLL..][..8].copy_from_slice(&(BASE + POLLS).to_le_bytes());
+        let check = |page: Vec<u8>, helper: Vec<u8>, poll: Vec<u8>| {
+            let functions = [
+                (PAGE, page),
+                (HELPER, helper),
+                (POLLS, poll),
+                (TIMER, timer.clone()),
+            ];
+            x86_functions(&functions, &data, |ix| {
+                let steps = ix.func(BASE + PAGE).unwrap().steps();
+                let mut sites = sysv_waits(ix, &steps);
+                sites.extend(x86_task_waits(ix, &steps, 32, SYSV_ZERO));
+                patches(ix, sites, 32, SYSV_ZERO).map(|pair| pair.map(|p| p.site))
+            })
+        };
+        assert_eq!(
+            check(page(3, 0xC9), helper(true), poll(true)),
+            Ok([BASE + PAGE + 1, BASE + PAGE + 16])
+        );
+        for (page, helper, poll) in [
+            (page(2, 0xC9), helper(true), poll(true)), // another time
+            (page(3, 0xC0), helper(true), poll(true)), // `xor eax, eax`: nanos not zeroed
+            (page(3, 0xC9), helper(false), poll(true)), // the helper keeps no seconds
+            (page(3, 0xC9), helper(true), poll(false)), // the poll has a time of its own
+        ] {
+            assert!(check(page, helper, poll).is_err());
+        }
+    }
 }

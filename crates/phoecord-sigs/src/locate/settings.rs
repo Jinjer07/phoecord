@@ -178,12 +178,24 @@ pub fn settings_visibility(ix: &Index<'_>) -> Found<Vec<VisibilityGuard>> {
                 .iter()
                 .any(|step| matches!(step.op, Op::Addr { .. }));
             // arm64 2.0.3 sets a flag between the subtract and the compare.
-            let subtracted = (at.saturating_sub(2)..at).rev().any(|from| {
-                subtracts(ix, &head[from]) == Some((reg, 9))
-                    && head[from + 1..at]
-                        .iter()
-                        .all(|step| step.writes & 1 << reg == 0)
-            });
+            let subtracted_by = |end: usize| {
+                (end.saturating_sub(2)..end).rev().any(|from| {
+                    subtracts(ix, &head[from]) == Some((reg, 9))
+                        && head[from + 1..end]
+                            .iter()
+                            .all(|step| step.writes & 1 << reg == 0)
+                })
+            };
+            // Windows Canary 2.0.102348 subtracts before it tests a flag, and branches on the
+            // flag to the compare: the subtract is before that branch.
+            let branched = || {
+                head[..at]
+                    .iter()
+                    .position(|step| step.op == Op::Branch(head[at].at))
+                    .is_some_and(subtracted_by)
+            };
+            let subtracted =
+                subtracted_by(at) || (ix.isa != crate::index::Isa::Aarch64 && branched());
             (matches!(head[at + 1].op, Op::Branch(_)) && table && subtracted).then_some(
                 VisibilityGuard {
                     cmp: head[at].at,
@@ -2185,5 +2197,47 @@ mod section_tests {
             let missed = carrier.unwrap_err();
             assert!(missed.contains(why), "{missed}");
         }
+    }
+}
+
+#[cfg(all(test, desktop_locators))]
+mod tests {
+    use super::*;
+    use crate::index::test_image::{BASE, DATA, rip, x86_functions};
+
+    /// Windows Canary 2.0.102348: `page - 9` first, then a test of a flag that branches to the
+    /// compare with 16.
+    #[test]
+    fn a_guard_the_flag_branches_to_is_found_at_its_compare() {
+        let func = |to_guard: bool| {
+            let mut code = vec![
+                0x48, 0x89, 0xD0, // mov rax, rdx
+                0x44, 0x0F, 0xB6, 0xC9, // movzx r9d, cl
+                0x41, 0x8D, 0x49, 0xF7, // lea ecx, [r9 - 9]
+                0xF6, 0xC2, 0x01, // test dl, 1
+                0x74, if to_guard { 6 } else { 5 }, // je: the guard, or the ret
+                0x83, 0xF9, 0x0B, // cmp ecx, 11: the flag's own range
+                0x77, 0x00, // ja
+                0xC3, // ret
+                0x83, 0xF9, 0x10, // cmp ecx, 16
+                0x77, 0x07, // ja
+            ];
+            code.extend(rip(&[0x4C, 0x8D, 0x0D], BASE + code.len(), DATA));
+            code.push(0xC3);
+            code
+        };
+        let found = x86_functions(&[(0, func(true))], &[0; 0x40], |ix| {
+            settings_visibility(ix).map(|guards| {
+                guards
+                    .iter()
+                    .map(|g| (g.cmp, g.bound))
+                    .collect::<Vec<_>>()
+            })
+        });
+        assert_eq!(found, Ok(vec![(BASE + 22, 16)]));
+        let missed = x86_functions(&[(0, func(false))], &[0; 0x40], |ix| {
+            settings_visibility(ix).map(|guards| guards.len())
+        });
+        assert!(missed.is_err());
     }
 }

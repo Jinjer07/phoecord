@@ -343,6 +343,7 @@ fn text_layout(ix: &Index<'_>, into_any: &Func<'_>) -> Found<TextLayout> {
     }
     layouts.sort_unstable();
     layouts.dedup();
+    let layouts = unshifted(layouts);
     let [(size, key_tag, key, highlights, text, caller)] = layouts[..] else {
         return Err(format!("SelectableText::new layouts: {layouts:x?}"));
     };
@@ -354,6 +355,28 @@ fn text_layout(ix: &Index<'_>, into_any: &Func<'_>) -> Found<TextLayout> {
         text,
         caller,
     })
+}
+
+/// A layout as `text_layout` compares them: size, key tag, key, highlights, text, caller.
+type Fields = (usize, usize, usize, usize, usize, usize);
+
+/// `layouts` without those that are another one moved up by a few bytes: a function that builds
+/// a `SelectableText` inside a larger value of its own writes the same fields at an offset (Canary
+/// 2.0.102348: `+0x88` on Windows, `+0x28` and `+0x70` on Linux).
+fn unshifted(layouts: Vec<Fields>) -> Vec<Fields> {
+    let shifted = |a: &Fields, b: &Fields| {
+        let by = a.1.wrapping_sub(b.1);
+        b.1 < a.1
+            && [a.0, a.2, a.3, a.4, a.5]
+                .into_iter()
+                .zip([b.0, b.2, b.3, b.4, b.5])
+                .all(|(a, b)| a.wrapping_sub(b) == by)
+    };
+    layouts
+        .iter()
+        .filter(|a| !layouts.iter().any(|b| shifted(a, b)))
+        .copied()
+        .collect()
 }
 
 fn new_layout(ix: &Index<'_>, func: &Func<'_>) -> Option<TextLayout> {
@@ -1175,4 +1198,30 @@ fn copies(ix: &Index<'_>, func: &Func<'_>, entry: Reg) -> usize {
         }
     });
     count.unwrap_or_else(|| read_extent(ix, func, entry))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Canary 2.0.102348: a text built inside larger values, 0x28 and 0x70 bytes in on Linux.
+    #[test]
+    fn a_layout_moved_up_in_a_larger_value_is_the_same_text() {
+        let text = (0x48, 0, 8, 0x10, 0x28, 0x40);
+        let at = |by: usize| {
+            (
+                text.0 + by,
+                text.1 + by,
+                text.2 + by,
+                text.3 + by,
+                text.4 + by,
+                text.5 + by,
+            )
+        };
+        assert_eq!(unshifted(vec![text, at(0x28), at(0x70)]), vec![text]);
+        assert_eq!(unshifted(vec![text]), vec![text]);
+        // A text with another field where it is not moved is another layout.
+        let other = (0xd0, 0x88, 0x90, 0x98, 0xb8, 0xc8);
+        assert_eq!(unshifted(vec![text, other]), vec![text, other]);
+    }
 }
