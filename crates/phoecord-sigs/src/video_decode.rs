@@ -28,6 +28,13 @@
 //!
 //! Like [`crate::media_gain`], it reads raw sections, not an [`crate::index::Index`]: the library
 //! is over 80 MB and is read while it loads. Registers and frame offsets are not compared.
+//!
+//! H265 has a second hardware path the chain does not hold: the engine's own "direct" DXVA HEVC
+//! decoder (`libdiscord.log`: `video playback: backend=native(dxva)`, then `Video decoder
+//! selected` with `dxva h265`). The engine adds it to its decoders unless the environment
+//! variable [`DIRECT_HEVC`] says `0`, `off` or `false` (read from Stable 2.0.102170 and Canary
+//! 2.0.102348: unset means on); then it logs `the direct DXVA HEVC decoder is off: HEVC decodes
+//! on Media Foundation alone`. [`names_direct_hevc`] says whether a build reads that variable.
 
 use crate::{Found, media_gain::Span};
 use iced_x86::{Code, Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
@@ -61,6 +68,19 @@ impl ChainTest {
         let rel = (rel as i32).to_le_bytes();
         [0x0F, 0x84, rel[0], rel[1], rel[2], rel[3]]
     }
+}
+
+/// The engine's switch for its direct DXVA HEVC decoder, read when the engine builds its decoders.
+pub const DIRECT_HEVC: &str = "LIBDISCORD_MEDIA_DIRECT_HEVC_DECODE";
+
+/// Whether the library's data names [`DIRECT_HEVC`], so that setting it turns the direct DXVA HEVC
+/// decoder off.
+pub fn names_direct_hevc(spans: &[Span<'_>]) -> bool {
+    let finder = memchr::memmem::Finder::new(DIRECT_HEVC.as_bytes());
+    spans
+        .iter()
+        .filter(|s| !s.executable)
+        .any(|s| finder.find(s.bytes).is_some())
 }
 
 /// Finds the test in the module's sections, or says how many places looked like it.
@@ -264,6 +284,30 @@ mod tests {
         let at = code.len() - 0x10 - 8;
         code[at] = 0x90;
         assert!(find(&code).is_err());
+    }
+
+    #[test]
+    fn the_hevc_switch_is_named_in_data_only() {
+        let mut data = b"...video decodersLIBDISCORD_MEDIA_DIRECT_HEVC_DECODE\xa0:^".to_vec();
+        let with = [Span {
+            addr: 0x2000,
+            bytes: &data,
+            executable: false,
+        }];
+        assert!(names_direct_hevc(&with));
+        let in_code = [Span {
+            addr: 0x2000,
+            bytes: &data,
+            executable: true,
+        }];
+        assert!(!names_direct_hevc(&in_code));
+        data.truncate(30);
+        let cut = [Span {
+            addr: 0x2000,
+            bytes: &data,
+            executable: false,
+        }];
+        assert!(!names_direct_hevc(&cut));
     }
 
     #[test]

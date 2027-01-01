@@ -11,10 +11,10 @@ use object::{
 };
 use phoecord_sigs::{
     media_gain::Span,
-    video_decode::{ChainTest, chain_test},
+    video_decode::{ChainTest, chain_test, names_direct_hevc},
 };
 
-fn read(data: &[u8]) -> Result<ChainTest, String> {
+fn read(data: &[u8]) -> Result<(ChainTest, bool), String> {
     let pe = PeFile64::parse(data).map_err(|e| e.to_string())?;
     let base = pe.relative_address_base() as usize;
     let mut spans = Vec::new();
@@ -32,11 +32,14 @@ fn read(data: &[u8]) -> Result<ChainTest, String> {
         }
     }
     let found = chain_test(&spans)?;
-    Ok(ChainTest {
-        branch: found.branch - base,
-        target: found.target - base,
-        ..found
-    })
+    Ok((
+        ChainTest {
+            branch: found.branch - base,
+            target: found.target - base,
+            ..found
+        },
+        names_direct_hevc(&spans),
+    ))
 }
 
 #[test]
@@ -51,8 +54,10 @@ fn the_hardware_chain_test_is_found_in_the_given_libraries() {
         let started = std::time::Instant::now();
         let found = read(&data);
         eprintln!("{name}: {found:x?} in {} ms", started.elapsed().as_millis());
-        let found = found.unwrap_or_else(|e| panic!("{name}: {e}"));
+        let (found, hevc) = found.unwrap_or_else(|e| panic!("{name}: {e}"));
         // As decoded by hand on Stable 2.0.102170 (0x308) and Canary 2.0.102280 (0x310).
         assert!(matches!(found.size, 0x308 | 0x310), "{name}");
+        // The direct DXVA HEVC switch, read on Stable 2.0.102170 and Canary 2.0.102348.
+        assert!(hevc, "{name}: no direct HEVC switch");
     }
 }
