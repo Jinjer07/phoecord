@@ -283,7 +283,7 @@ pub fn target_names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String
 pub fn dm_menu_builder(ix: &Index<'_>, push: usize) -> Found<usize> {
     let user = locate::menu::user_menu_builder(ix)?;
     let mut found = Vec::new();
-    for caller in ix.func(user)?.callers().iter() {
+    for caller in ix.func(user)?.flat_callers().iter() {
         let mut callees = caller.calls();
         callees.sort_unstable();
         callees.dedup();
@@ -310,9 +310,10 @@ pub fn dm_menu_builder(ix: &Index<'_>, push: usize) -> Found<usize> {
 /// [`DM_PUSHES`] `MenuItem`s itself, and no other function builds them ([`dm_menu_builder`]).
 pub fn dm_menu_inline(ix: &Index<'_>, push: usize) -> Found<usize> {
     let user = locate::menu::user_menu_builder(ix)?;
+    // macOS Canary 2.0.102350 has a branch island to the builder too, which is no caller.
     let caller = ix
         .func(user)?
-        .callers()
+        .flat_callers()
         .one("the user menu builder's caller")?;
     let pushes = caller.calls().into_iter().filter(|&c| c == push).count();
     if pushes < DM_PUSHES {
@@ -448,7 +449,7 @@ fn rows_step(ix: &Index<'_>, builder: usize, item_size: usize) -> Found<usize> {
     const AFTER: usize = 3;
     let caller = ix
         .func(builder)?
-        .callers()
+        .flat_callers()
         .one("the menu builder's caller")
         .ok();
     let found = match caller {
@@ -1455,6 +1456,28 @@ mod tests {
     use crate::image::Format;
     use crate::index::Isa;
     use crate::index::test_image::{BASE, image};
+
+    /// macOS Canary 2.0.102350: a branch island leads to the user menu's builder, beside the
+    /// builder's one caller.
+    #[test]
+    fn a_branch_island_to_a_menu_builder_is_no_caller() {
+        use crate::index::test_image::arm64_functions;
+        let words = [
+            0x9400_0006, // the caller: bl builder
+            0xD503_201F, // nop
+            0xD65F_03C0, // ret
+            0xD503_201F, // nop
+            0x1400_0002, // the island: b builder
+            0xD503_201F, // nop
+            0xB400_0020, // the builder: cbz x0, +4
+            0xD65F_03C0, // ret
+        ];
+        arm64_functions(&words, &[0, 4, 5, 6], |ix| {
+            let builder = ix.func(BASE + 4 * 6).unwrap();
+            assert!(builder.callers().one("caller").is_err());
+            assert_eq!(builder.flat_callers().one("caller").unwrap().start, BASE);
+        });
+    }
 
     /// [`rows_steps_among`] two functions, each `mov rax, [base + 10h]; imul rax, rax, 38h; ret`
     /// with the ModRM byte of its base.
