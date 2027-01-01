@@ -186,15 +186,19 @@ pub mod menu_gate;
 pub mod menu_sink;
 #[cfg(all(
     native_hooks,
-    any(windows, target_os = "linux"),
-    target_arch = "x86_64"
+    any(
+        all(any(windows, target_os = "linux"), target_arch = "x86_64"),
+        target_os = "macos"
+    )
 ))]
 pub mod node_image;
 pub mod radial_status;
 #[cfg(all(
     native_hooks,
-    any(windows, target_os = "linux"),
-    target_arch = "x86_64"
+    any(
+        all(any(windows, target_os = "linux"), target_arch = "x86_64"),
+        target_os = "macos"
+    )
 ))]
 pub mod reaction_nodes;
 /// WhoReacted's reactions on the proxy transport, asked of the proxy for the drawn rows.

@@ -1,11 +1,15 @@
-//! Chat reactions on x86-64 are cached views. The bar captures an ID in each button's
+//! Chat reactions on x86-64 and on macOS arm64 are cached views. The bar captures an ID in each button's
 //! render closure. That closure builds a tree of UI nodes, NOT the ordinary GPUI
 //! reaction element. Find the helper that finishes the emoji/count row, before the
 //! outer node gets its listeners. All addresses returned here are RVAs.
 
-use super::{header, mention_avatars::matches_arity};
+use super::{
+    header,
+    mention_avatars::{matches_arity, takes_args},
+};
 use crate::{
     Found,
+    arm64::Insn,
     image::Format,
     index::{Func, Index, Isa, Native, Op, Reg, Step, Value},
     only,
@@ -68,6 +72,9 @@ impl Layout {
     }
 }
 
+/// How many steps after its load the call through a vtable comes at most.
+const NEAR: usize = 8;
+
 /// Offsets into the cached view and its boxed `Fn` (after the two Rc counts).
 pub const DRAW: usize = 24;
 
@@ -87,8 +94,9 @@ pub struct ReactionNodes {
 }
 
 pub fn locate(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<ReactionNodes> {
-    if !matches!(ix.isa, Isa::X86_64 { .. }) || ix.image.format == Format::MachO {
-        return Err("reaction nodes need Windows or Linux x86-64".into());
+    let arm64 = ix.isa == Isa::Aarch64;
+    if arm64 != (ix.image.format == Format::MachO) {
+        return Err("reaction nodes need Windows or Linux x86-64, or macOS arm64".into());
     }
     let bar = ix
         .literal(b"reaction-count-{}-{}")
@@ -111,6 +119,12 @@ pub fn locate(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<ReactionNod
                     .into_iter()
                     .filter_map(|target| {
                         let f = ix.func(target).ok()?;
+                        if arm64 && layout != Layout::Split {
+                            return Some((
+                                None,
+                                parts_contents(ix, &f, header.child_node, layout)?,
+                            ));
+                        }
                         if layout == Layout::Split {
                             let inner = split_contents(ix, &f, header.child_node)?;
                             return Some((Some(target), inner));
@@ -135,7 +149,7 @@ pub fn locate(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<ReactionNod
 
 fn hosted(ix: &Index<'_>, f: &Func<'_>) -> bool {
     let steps = f.steps();
-    let Some(view) = ix.isa.arg(1) else {
+    let Some(view) = ix.isa.slot_arg(0) else {
         return false;
     };
     // The saved view owns a RefCell: load the render environment and its vtable
@@ -157,6 +171,27 @@ fn hosted(ix: &Index<'_>, f: &Func<'_>) -> bool {
             Op::Load { base: b, offset: y, size: 8, .. }
         ) if a == cell && b == cell && x == DRAW as isize && y == x + 8)
     });
+    if ix.isa == Isa::Aarch64 {
+        // The environment and its vtable are one `ldp`; the call through the vtable comes after
+        // the element's own setters.
+        let pair = steps.iter().take(24).any(|s| {
+            matches!(s.op, Op::LoadPair { base, offset, size: 8, .. }
+                if base == cell && offset == DRAW as isize)
+        });
+        let called = steps.windows(NEAR).any(|w| {
+            matches!(
+                w[0].op,
+                Op::Load {
+                    offset: 40,
+                    size: 8,
+                    ..
+                }
+            ) && w
+                .iter()
+                .any(|s| matches!(s.native, Native::Arm64(Insn::Blr { .. })))
+        });
+        return pair && called && takes_args(ix, f, 4, true);
+    }
     pair && matches_arity(ix, f, 4)
         && steps.iter().any(|s| {
             // Control Flow Guard: the target is loaded first and called through the guard.
@@ -197,17 +232,29 @@ fn closure<'a>(ix: &'a Index<'a>, table: usize) -> Option<(Func<'a>, Layout)> {
     }
     let f = ix.func(word(40)?).ok()?;
     let steps = f.steps();
-    let capture = ix.isa.arg(1)?;
-    let saved = steps.iter().take(24).find_map(|s| match s.op {
+    let capture = ix.isa.slot_arg(0)?;
+    let saved = steps.iter().take(32).find_map(|s| match s.op {
         Op::Move { dst, src } if src == capture => Some(dst),
         _ => None,
     })?;
     // Two consecutive SmolStr fields (the element key and emoji label) use
     // the Arc tag. The same closure separately reads the message snowflake.
     let reads = |offset| {
-        steps.iter().any(|s| {
-            matches!(s.op,
-            Op::CmpMem { base, offset: o, size: 1, value: 25 } if base == saved && o == offset)
+        steps.iter().any(|s| match s.op {
+            Op::CmpMem {
+                base,
+                offset: o,
+                size: 1,
+                value: 25,
+            } => base == saved && o == offset,
+            // arm64 loads the tag first.
+            Op::Load {
+                base,
+                offset: o,
+                size: 1,
+                ..
+            } => ix.isa == Isa::Aarch64 && base == saved && o == offset,
+            _ => false,
         })
     };
     let message = steps.iter().any(|s| {
@@ -217,7 +264,7 @@ fn closure<'a>(ix: &'a Index<'a>, table: usize) -> Option<(Func<'a>, Layout)> {
     (reads(layout.key() as isize)
         && reads((layout.key() + 24) as isize)
         && message
-        && matches_arity(ix, &f, 4))
+        && takes_args(ix, &f, 4, true))
     .then_some((f, layout))
 }
 
@@ -253,6 +300,33 @@ fn contents(ix: &Index<'_>, f: &Func<'_>, child: usize, layout: Layout) -> Optio
     (state && matches_arity(ix, &row, 2) && matches_arity(ix, f, 3)).then_some(*inner)
 }
 
+/// Whether `row` takes the row and its parts alone. On arm64 it may take the avatar's size in `s0`
+/// besides, and loads floats before its first call, which [`takes_args`] cannot tell from reads
+/// of a further argument.
+fn takes_row(ix: &Index<'_>, row: &Func<'_>) -> bool {
+    if ix.isa != Isa::Aarch64 {
+        return matches_arity(ix, row, 2);
+    }
+    let head = row.head(48);
+    let uses = |n: usize| {
+        let Some(reg) = ix.isa.arg(n) else {
+            return false;
+        };
+        head.iter()
+            .take_while(|s| !matches!(s.op, Op::Call(_)) && s.writes & (1 << reg) == 0)
+            .any(|s| match s.op {
+                Op::Move { src, .. } => src == reg,
+                Op::Load { base, .. } | Op::LoadPair { base, .. } | Op::Offset { base, .. } => {
+                    base == reg
+                }
+                Op::Store { value, base, .. } => base == reg || value == Value::Reg(reg),
+                Op::StorePair { values, base, .. } => base == reg || values.contains(&reg),
+                _ => false,
+            })
+    };
+    uses(0) && uses(1) && !(2..8).any(uses)
+}
+
 /// [`contents`] for [`Layout::Split`]: `button(message, &capture, &parts)` makes the row's box, has
 /// it filled by the function returned here, puts it in the button and ends with a run of
 /// decorations. The row is filled between two such runs of its own.
@@ -265,7 +339,33 @@ fn split_contents(ix: &Index<'_>, f: &Func<'_>, child: usize) -> Option<usize> {
     let (inner, run) = inner?;
     let row = ix.func(inner).ok()?;
     let runs = row.calls().iter().filter(|&&call| call == run).count();
-    (runs == 2 && matches_arity(ix, &row, 2) && matches_arity(ix, f, 3)).then_some(inner)
+    (runs == 2 && takes_row(ix, &row) && takes_args(ix, f, 3, false)).then_some(inner)
+}
+
+/// [`contents`] on arm64, where the button has a function of its own in every layout: the one
+/// callee that reads the capture out of its parts, between two runs of decorations.
+fn parts_contents(ix: &Index<'_>, f: &Func<'_>, child: usize, layout: Layout) -> Option<usize> {
+    let state = layout.parts_state()? as isize;
+    let parts = ix.isa.arg(1)?;
+    let calls = f.calls();
+    let found: Vec<usize> = calls
+        .windows(2)
+        .filter_map(|w| {
+            let [inner, run] = *w else { return None };
+            let row = ix.func(inner).ok()?;
+            let reads = row.head(16).iter().any(|s| {
+                matches!(s.op, Op::Load { base, offset, size: 8, .. }
+                    if base == parts && offset == state)
+            });
+            (reads
+                && row.calls().contains(&child)
+                && calls.iter().filter(|&&call| call == run).count() == 3
+                && takes_row(ix, &row))
+            .then_some(inner)
+        })
+        .collect();
+    (calls.contains(&child) && takes_args(ix, f, 3, false))
+        .then(|| only(found, "reaction contents").ok())?
 }
 
 /// Find the image node through the same push used by reaction emoji. A different
@@ -344,8 +444,11 @@ fn pushes_image(ix: &Index<'_>, push: usize, node: Reg, leaf: Reg, layout: Layou
         return false;
     }
     let callees = p.calls();
-    let [boxed, _] = callees.as_slice() else {
-        return false;
+    // arm64 lists the landing pad's calls too.
+    let boxed = match callees.as_slice() {
+        [boxed, _] => boxed,
+        [boxed, _, ..] if ix.isa == Isa::Aarch64 => boxed,
+        _ => return false,
     };
     let Ok(boxed) = ix.func(*boxed) else {
         return false;
@@ -356,7 +459,8 @@ fn pushes_image(ix: &Index<'_>, push: usize, node: Reg, leaf: Reg, layout: Layou
     let Some(first) = head.iter().position(|s| matches!(s.op, Op::Call(_))) else {
         return false;
     };
-    boxed.size() <= 256
+    // arm64's copy of the leaf is longer.
+    boxed.size() <= if ix.isa == Isa::Aarch64 { 320 } else { 256 }
         && boxes_image(ix.isa, &boxed.steps(), layout.image_bytes())
         && head[..first].iter().all(|s| s.writes & (1 << leaf) == 0)
         && matches!(head[first].op, Op::Call(target) if target == boxed.start)
@@ -367,24 +471,27 @@ fn pushes_image(ix: &Index<'_>, push: usize, node: Reg, leaf: Reg, layout: Layou
 
 fn boxes_image(isa: Isa, steps: &[Step], bytes: usize) -> bool {
     let len = isa.arg(2);
+    let arm64 = isa == Isa::Aarch64;
     let imm = |n, reg: &dyn Fn(Reg) -> bool| {
         steps
             .iter()
             .any(|s| matches!(s.op, Op::Imm { reg: to, value } if value == n && reg(to)))
     };
-    imm(bytes as u64, &|reg| Some(reg) == len)
+    // arm64 copies the leaf in place, sixteen bytes at a time, and has the tag in a register.
+    (arm64 || imm(bytes as u64, &|reg| Some(reg) == len))
         && imm((bytes + 16) as u64, &|_| true)
-        && steps.iter().any(|s| {
-            matches!(
-                s.op,
-                Op::Store {
-                    value: Value::Imm(7),
-                    offset: 0,
-                    size: 4,
-                    ..
-                }
-            )
-        })
+        && (arm64 && imm(7, &|_| true)
+            || steps.iter().any(|s| {
+                matches!(
+                    s.op,
+                    Op::Store {
+                        value: Value::Imm(7),
+                        offset: 0,
+                        size: 4,
+                        ..
+                    }
+                )
+            }))
 }
 
 fn square_image(ix: &Index<'_>, f: &Func<'_>, layout: Layout) -> bool {
@@ -392,6 +499,9 @@ fn square_image(ix: &Index<'_>, f: &Func<'_>, layout: Layout) -> bool {
         return false;
     }
     let steps = f.steps();
+    if ix.isa == Isa::Aarch64 {
+        return square_image_arm64(ix, f, &steps, layout);
+    }
     // On Win64 the float takes the third argument's place, so the flag is the fourth.
     let win64 = ix.isa == (Isa::X86_64 { win64: true });
     let Some(shape) = ix.isa.arg(if win64 { 3 } else { 2 }) else {
@@ -439,6 +549,43 @@ fn square_image(ix: &Index<'_>, f: &Func<'_>, layout: Layout) -> bool {
     square_fields(bytes, layout.image_bytes(), out, side)
 }
 
+/// [`square_image`] on arm64: `new(&url, side: s0, round: w1) -> leaf in x8`.
+fn square_image_arm64(ix: &Index<'_>, f: &Func<'_>, steps: &[Step], layout: Layout) -> bool {
+    /// The leaf's address as a result register.
+    const OUT: Reg = 8;
+    /// `stp s0, s0, [x8, #0x88]`: one side for both axes.
+    const SIDES: u32 = 0x2D11_0100;
+    let (Some(shape), Some(zero)) = (ix.isa.arg(1), ix.isa.zero()) else {
+        return false;
+    };
+    let word = |s: &Step| {
+        let bytes = ix.image.read(s.at, 4)?;
+        Some(u32::from_le_bytes(bytes.try_into().ok()?))
+    };
+    let mut flag = false;
+    let mut end = false;
+    let mut sides = false;
+    for s in steps {
+        sides |= word(s) == Some(SIDES);
+        if let Op::Store {
+            value,
+            base: OUT,
+            offset,
+            size,
+        } = s.op
+        {
+            // Nothing past the last field there is room for.
+            if offset < 0 || offset as usize + usize::from(size) > layout.image_bytes() {
+                return false;
+            }
+            flag |= value == Value::Reg(shape) && offset == 0x99 && size == 1;
+            let none = value == Value::Imm(0) || value == Value::Reg(zero);
+            end |= none && offset == 0x9c && size == 8;
+        }
+    }
+    flag && end && sides && layout != Layout::Original && f.calls().is_empty()
+}
+
 fn square_fields(bytes: &[u8], capacity: usize, out: Register, side: Register) -> bool {
     let mut decoder = Decoder::new(64, bytes, DecoderOptions::NONE);
     let mut sides = Vec::new();
@@ -470,6 +617,32 @@ fn square_fields(bytes: &[u8], capacity: usize, out: Register, side: Register) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_arm64_leaf_needs_its_side_shape_and_end() {
+        // Synthetic stores into the result, not client code.
+        const SIDES: u32 = 0x2D11_0100; // stp s0, s0, [x8, #0x88]
+        const ROUND: u32 = 0x3902_6501; // strb w1, [x8, #0x99]
+        const END: u32 = 0xF809_C11F; // stur xzr, [x8, #0x9c]
+        const FAR: u32 = 0xF900_591F; // str xzr, [x8, #0xb0]
+        const RET: u32 = 0xD65F_03C0;
+        let square = |words: &[u32], layout| {
+            crate::index::test_image::arm64(words, |ix| {
+                let f = ix.func(crate::index::test_image::BASE).unwrap();
+                square_image(ix, &f, layout)
+            })
+        };
+        for layout in [Layout::Expanded, Layout::Split] {
+            assert!(square(&[SIDES, ROUND, END, RET], layout));
+            assert!(!square(&[ROUND, END, RET], layout));
+            assert!(!square(&[SIDES, END, RET], layout));
+            assert!(!square(&[SIDES, ROUND, RET], layout));
+            assert!(
+                !square(&[SIDES, ROUND, END, FAR, RET], layout),
+                "past the leaf"
+            );
+        }
+    }
 
     #[test]
     fn a_leaf_needs_one_side_for_both_axes_and_must_fit() {

@@ -219,7 +219,7 @@ fn links_user_arm64(window: &[Step]) -> bool {
 /// [`matches_arity`] with arm64 read as System V is: every argument in a register, the last one
 /// read before it is overwritten, none after it. `slot` is whether the function also returns
 /// through `x8`, which takes no argument register there.
-fn takes_args(ix: &Index<'_>, f: &Func<'_>, count: usize, slot: bool) -> bool {
+pub(super) fn takes_args(ix: &Index<'_>, f: &Func<'_>, count: usize, slot: bool) -> bool {
     if ix.isa != Isa::Aarch64 {
         return matches_arity(ix, f, count);
     }
