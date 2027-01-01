@@ -6,6 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- macOS: QuickSwitcherFilter can be tried with `PHOECORD_MAC_TRY=quick_switcher` (#1657): people who are neither friends nor in a DM with you come last in the quick switcher, or are hidden. Found in the files of Stable 2.0.102170 and Canary 2.0.102275 to 2.0.102345, not tried live.
 - macOS: icon packs can be tried with `PHOECORD_MAC_TRY=icon_pack`, and EmojiSet's ZIP of emoji with `PHOECORD_MAC_TRY=emoji_set` (#1657). Without the first the Themes page now says that packs are not drawn, and why. Found in the files of Stable 2.0.102170 and Canary 2.0.102275 to 2.0.102345, not tried live.
 - macOS: PlainFolderIcon can be tried with `PHOECORD_MAC_TRY=plain_folder_icon` (#1657): a closed server folder shows the folder glyph in its colour instead of the small server icons, drawn by Discord itself as in an open folder. While a folder opens or closes its server icons still show. Found in the files of Stable 2.0.102170 and Canary 2.0.102275 to 2.0.102345, not tried live.
 

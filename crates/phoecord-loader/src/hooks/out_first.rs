@@ -6,11 +6,11 @@
 use crate::hook::{HookError, HookSet};
 
 /// Adds the detour of `target` to `set` and returns the address of the original, which takes the
-/// slot first too.
+/// slot first too. On arm64 the target takes at most six words, in registers.
 ///
 /// # Safety
-/// As [`HookSet::add`], `detour` being `extern "C-unwind"` with the slot and at most six more
-/// words, and the target returning its result in memory.
+/// As [`HookSet::add`], `detour` being `extern "C-unwind"` with the slot first, and the
+/// target returning its result in memory.
 pub unsafe fn add(set: &mut HookSet, target: usize, detour: usize) -> Result<usize, HookError> {
     #[cfg(target_os = "macos")]
     let detour = crate::macos::call::sret_entry(detour)?;
