@@ -317,12 +317,23 @@ fn report(scene: &Scene, status: Status) {
     }
 }
 
-/// The CSS that keeps Discord's own settings and the user panel readable while the panels are
-/// thinned out: they lie over the chat and the lists, which would show through. Its text is read
-/// under the theme's own rules.
+/// What keeps a solid background while the panels are thinned out: it lies over the chat and the
+/// lists, which would show through.
+///
+/// - `layer-trap-user-settings`: Discord's own settings.
+/// - `user-panels`: the user panel at the bottom left.
+/// - `orb-wallet`: the Orbs submenu of the account menu. The status and account submenus are
+///   menus on a surface colour; this one is a card filled with a panel colour
+///   (`background-base-low` on Windows Stable 2.0.102170), so the veil thinned it out too.
+const SOLID: [&str; 3] = ["layer-trap-user-settings", "user-panels", "orb-wallet"];
+
+/// The CSS that keeps [`SOLID`] readable while the panels are thinned out. Its text is read under
+/// the theme's own rules.
 pub fn settings_layer_css(colours: Colours) -> String {
+    let ids: Vec<String> = SOLID.iter().map(|id| format!("#{id}")).collect();
     format!(
-        "#layer-trap-user-settings, #user-panels {{ background: #{:06x}; }}",
+        "{} {{ background: #{:06x}; }}",
+        ids.join(", "),
         colours.base >> 8
     )
 }
@@ -473,16 +484,25 @@ mod tests {
         let bare = crate::theme::Theme::default();
         let dressed = dress(&bare, look);
         assert_eq!(dressed.veil, Some(190));
-        assert_eq!(dressed.elements.unwrap().dark.rules.len(), 2);
+        assert_eq!(dressed.elements.unwrap().dark.rules.len(), SOLID.len());
         let text = "[elements]\ncss = '''\n#sidebar-nav { gap: 4px; }\n'''\n";
         let (own, _) = crate::theme::Theme::from_toml(text, "t").unwrap();
         let dressed = dress(&own, look).elements.unwrap();
-        assert_eq!(dressed.dark.rules.len(), 3);
+        assert_eq!(dressed.dark.rules.len(), SOLID.len() + 1);
         // The theme's own rule is read last, so it wins.
         assert_eq!(
-            dressed.dark.rules[2],
+            dressed.dark.rules[SOLID.len()],
             own.elements.as_ref().unwrap().dark.rules[0]
         );
         assert_eq!(dress(&own, Look::default()), own);
+    }
+
+    /// The Orbs submenu is a card on a panel colour: it stays solid with the settings.
+    #[test]
+    fn the_orbs_submenu_stays_solid() {
+        assert_eq!(
+            settings_layer_css(Colours::default()),
+            "#layer-trap-user-settings, #user-panels, #orb-wallet { background: #1a1a1e; }"
+        );
     }
 }
