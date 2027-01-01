@@ -18,7 +18,7 @@ use crate::ui::voice;
 use phoecord_sigs::media_gain::{GainSites, VOLUME_CEILING};
 use phoecord_sigs::media_gain_arm64::{MODULE, gain_sites};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
 /// The ceiling in percent; set once, before dyld is asked to tell of images.
@@ -220,6 +220,28 @@ pub(super) unsafe fn engine_image(
     }))
 }
 
+/// The import slots (`__got`) of the engine library whose `__text` is mapped at `code`.
+///
+/// # Safety
+/// `code` is the address [`engine_image`] gave, of an image that stays loaded.
+pub(super) unsafe fn import_slots(code: usize) -> Option<&'static [AtomicUsize]> {
+    let mut info = std::mem::MaybeUninit::<libc::Dl_info>::zeroed();
+    // SAFETY: a place for the answer; an address of no image gives 0. What it names as the
+    // image's base is its mapped header.
+    let image = unsafe {
+        if libc::dladdr(code as *const _, info.as_mut_ptr()) == 0 {
+            return None;
+        }
+        load_commands(info.assume_init().dli_fbase.cast::<u8>().cast_const())
+    };
+    let (text, _) = engine_code(image)?;
+    let (addr, len) = section(image, b"__DATA_CONST", b"__got")?;
+    let at = code.checked_sub(text)?.checked_add(addr)?;
+    // SAFETY: the section, mapped where dyld slid the image; read and written as atomic words.
+    at.is_multiple_of(8)
+        .then(|| unsafe { std::slice::from_raw_parts(at as *const AtomicUsize, len / 8) })
+}
+
 /// Bytes of a 64-bit Mach header.
 const HEADER: usize = 32;
 
@@ -235,43 +257,57 @@ unsafe fn load_commands<'a>(header: *const u8) -> &'a [u8] {
     }
 }
 
-/// The link address and length of `__text` when `image`, a header with its load commands, is the
-/// engine library's (by the name it was linked with).
-fn engine_code(image: &[u8]) -> Option<(usize, usize)> {
-    const LC_ID_DYLIB: u32 = 0xD;
-    const LC_SEGMENT_64: u32 = 0x19;
+const LC_ID_DYLIB: u32 = 0xD;
+const LC_SEGMENT_64: u32 = 0x19;
+
+fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(*bytes.get(at..)?.first_chunk()?))
+}
+
+/// The load commands of `image`, a header with its load commands, and their kinds; `None` in the
+/// place of one that is cut off, the last.
+fn commands(image: &[u8]) -> impl Iterator<Item = Option<(u32, &[u8])>> {
+    let mut rest = image.get(HEADER..).unwrap_or_default();
+    std::iter::from_fn(move || {
+        let (kind, size) = (u32_at(rest, 0)?, u32_at(rest, 4)? as usize);
+        let command = rest.get(..size).filter(|c| c.len() >= 8);
+        rest = command.map_or(&[], |_| &rest[size..]);
+        Some(command.map(|c| (kind, c)))
+    })
+}
+
+/// The link address and length of a section of `image`, a header with its load commands.
+fn section(image: &[u8], segment: &[u8], name: &[u8]) -> Option<(usize, usize)> {
     /// Bytes of a segment command before its sections, and of a section.
     const SEGMENT: usize = 72;
     const SECTION: usize = 80;
-    let u32_at = |b: &[u8], at: usize| Some(u32::from_le_bytes(*b.get(at..)?.first_chunk()?));
     let u64_at = |b: &[u8], at: usize| Some(u64::from_le_bytes(*b.get(at..)?.first_chunk()?));
     let named = |b: &[u8], name: &[u8]| b.split(|&c| c == 0).next() == Some(name);
-    let mut commands = image.get(HEADER..)?;
-    let (mut engine, mut code) = (false, None);
-    while let (Some(kind), Some(size)) = (u32_at(commands, 0), u32_at(commands, 4)) {
-        let command = commands.get(..size as usize).filter(|c| c.len() >= 8)?;
-        match kind {
-            LC_ID_DYLIB => {
-                let name = command.get(u32_at(command, 8)? as usize..)?;
-                let name = name.split(|&c| c == 0).next()?;
-                engine = name.rsplit(|&c| c == b'/').next() == Some(MODULE.as_bytes());
-                if !engine {
-                    return None;
-                }
-            }
-            LC_SEGMENT_64 => {
-                let sections = command.get(SEGMENT..)?.as_chunks::<SECTION>().0;
-                for section in sections {
-                    if named(&section[..16], b"__text") && named(&section[16..32], b"__TEXT") {
-                        code = Some((u64_at(section, 32)? as usize, u64_at(section, 40)? as usize));
-                    }
-                }
-            }
-            _ => {}
+    let mut found = None;
+    for command in commands(image) {
+        let (kind, command) = command?;
+        if kind != LC_SEGMENT_64 {
+            continue;
         }
-        commands = &commands[size as usize..];
+        for one in command.get(SEGMENT..)?.as_chunks::<SECTION>().0 {
+            if named(&one[..16], name) && named(&one[16..32], segment) {
+                found = Some((u64_at(one, 32)? as usize, u64_at(one, 40)? as usize));
+            }
+        }
     }
-    code.filter(|_| engine)
+    found
+}
+
+/// The link address and length of `__text` when `image`, a header with its load commands, is the
+/// engine library's (by the name it was linked with).
+fn engine_code(image: &[u8]) -> Option<(usize, usize)> {
+    let (_, id) = commands(image).find_map(|c| c.filter(|(kind, _)| *kind == LC_ID_DYLIB))?;
+    let name = id.get(u32_at(id, 8)? as usize..)?;
+    let name = name.split(|&c| c == 0).next()?;
+    if name.rsplit(|&c| c == b'/').next() != Some(MODULE.as_bytes()) {
+        return None;
+    }
+    section(image, b"__TEXT", b"__text")
 }
 
 #[cfg(test)]
@@ -352,6 +388,7 @@ mod tests {
             None
         );
         assert_eq!(engine_code(&engine[..HEADER]), None);
+        assert_eq!(section(&engine, b"__DATA_CONST", b"__got"), None);
         // Cut off in the middle of a command.
         assert_eq!(engine_code(&engine[..engine.len() - 4]), None);
     }
@@ -365,6 +402,15 @@ mod tests {
         let file = std::fs::read(path).unwrap();
         // SAFETY: a whole Mach-O file starts with its header and load commands.
         let (addr, len) = engine_code(unsafe { load_commands(file.as_ptr()) }).unwrap();
+        // Where VoicePing's three import slots are (`macos::voice_flow`).
+        // SAFETY: as above.
+        let got = section(
+            unsafe { load_commands(file.as_ptr()) },
+            b"__DATA_CONST",
+            b"__got",
+        );
+        println!("__got {got:x?}");
+        assert!(got.is_some_and(|(at, len)| at % 8 == 0 && len >= 24));
         let started = Instant::now();
         let sites = gain_sites(addr, &file[addr..addr + len]).unwrap();
         println!("{sites:x?} in {} ms", started.elapsed().as_millis());

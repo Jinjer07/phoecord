@@ -50,6 +50,9 @@ pub mod suspend;
 pub mod video;
 /// VolumeBooster: the 200 % ceilings of the client and of its media engine (#1657).
 #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "dll"))]
+pub mod voice_flow;
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "dll"))]
 pub mod volume;
 /// The wheel before the client sees it, for ImageZoom (#1657).
 #[cfg(target_os = "macos")]

@@ -354,6 +354,15 @@ pub fn start(log: &crate::log::Logger, in_process: bool) {
     #[cfg(not(all(windows, target_arch = "x86_64")))]
     {
         let _ = in_process;
+        // macOS notes VoicePing's packets; the bypass's fakes are Windows only.
+        #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "dll"))]
+        if ping {
+            crate::macos::voice_flow::watch(log);
+        }
+        #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "dll"))]
+        if !bypass {
+            return;
+        }
         log.log("voice flow: not available on this system");
     }
 }
