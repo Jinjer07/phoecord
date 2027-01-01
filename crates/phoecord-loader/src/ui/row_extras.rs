@@ -13,9 +13,9 @@
 //!   (or "[no content, …]") and the pictures; the automod look leaves the avatar out, and
 //!   `messageBackgroundColor` puts the linked message on a panel of its own.
 //! - **WhoReacted** (P.7): a row of reactions with up to five avatars and "+N", from this
-//!   process's plugin or, on a proxy launch, the proxy's. Linux and Windows x86-64 instead use the native
-//!   button in `hooks::reaction_nodes`: Linux never adds this line, Windows only where the button's
-//!   hook did not go in.
+//!   process's plugin or, on a proxy launch, the proxy's. Linux and Windows x86-64, and macOS once tried,
+//!   instead use the native button in `hooks::reaction_nodes`: Linux never adds this line, Windows
+//!   and macOS only where the button's hook did not go in.
 //! - **ShikiCodeblocks**: the message's code blocks again, coloured with the theme's palette, in
 //!   a card (the client's own block stays above it: it cannot be replaced from here).
 //! - **ReadReceipts** (P.107): "Sent" or "Seen" under your last message in a DM, "Seen" with the

@@ -140,6 +140,7 @@ member nodes
 row owners
 header nodes
 message body colors
+reaction nodes
 pending delete
 codec list
 plugin spotify_auto_pause

@@ -1033,6 +1033,13 @@ impl Layouts {
                     .map_err(Clone::clone),
             ),
             (
+                "reaction nodes",
+                self.reaction_nodes
+                    .as_ref()
+                    .map(|v| format!("{v:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            (
                 "pending delete",
                 self.pending_delete
                     .as_ref()

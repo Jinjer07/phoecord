@@ -683,6 +683,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let own_deleted = prepare_pending_delete(log, &mut set, base);
     let pictures = prepare_attachment_size(log, &mut set, scan, base);
     let whole = prepare_message_whole(log, &mut set, base);
+    let reactors = prepare_reaction_buttons(log, &mut set, scan, base);
     let badges = prepare_badge_play(log, &mut set, base);
     let trust = prepare_always_trust(log, &mut set, scan, base);
     let jump = prepare_jump_to_blocked(log, &mut set, scan, base);
@@ -725,6 +726,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && own_deleted.is_none()
         && pictures.is_none()
         && whole.is_none()
+        && !reactors
         && badges.is_none()
         && trust.is_none()
         && jump.is_none()
@@ -839,6 +841,9 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                 // Told to the proxy's MessageLogger with the marks' subscription, which starts below.
                 crate::hooks::pending_delete::KEEPS_OWN
                     .store(true, std::sync::atomic::Ordering::Release);
+            }
+            if reactors {
+                crate::hooks::reaction_nodes::now_installed();
             }
             if whole.is_some() {
                 crate::hooks::message_whole::activate();
@@ -2317,6 +2322,29 @@ fn prepare_friends_page(
     }
     // SAFETY: the structural locators ran on the client's image, which is at `base`.
     unsafe { friends_page::prepare_configured(log, set, base, &config) }
+}
+
+/// WhoReacted's faces inside the reaction button (#1657), in place of the line under the message,
+/// if the plugin is on. Out until a live test (`skip::not_run_on_mac`): the line stays then.
+fn prepare_reaction_buttons(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> bool {
+    use crate::hooks::{reaction_nodes, skip};
+    use phoecord_transport::config::{Config, Paths};
+    const ID: &str = phoecord_plugins::who_reacted::PLUGIN_ID;
+    let on = Config::load(&Paths::resolve().config).is_ok_and(|c| c.is_enabled(ID));
+    if skip::skipped("patches") || !on {
+        return false;
+    }
+    if let Some(why) = skip::not_run_on_mac("reaction_nodes") {
+        log.log(&format!("{ID}: native buttons unchanged ({why})"));
+        return false;
+    }
+    // SAFETY: `scan` and `base` are the running client's, and the set is not installed yet.
+    unsafe { reaction_nodes::prepare(log, set, scan, base) }
 }
 
 /// HideMedia's stickers, if the plugin is on (#1657): the client takes its updates whole. What to log

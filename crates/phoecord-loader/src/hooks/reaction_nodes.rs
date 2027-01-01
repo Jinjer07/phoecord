@@ -19,7 +19,7 @@ use phoecord_plugins::{
 };
 use phoecord_sigs::locate::reaction_nodes::{DRAW, Layout};
 use phoecord_transport::config::{Config, Paths};
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     cell::Cell,
@@ -32,6 +32,11 @@ const SIDE: f32 = 21.6;
 /// Between the count and the first picture, with the button's own spacing about Vencord's 0.5em.
 const GAP: f32 = 6.;
 type Render = unsafe extern "C-unwind" fn(usize, usize, usize, usize) -> usize;
+/// On arm64 the row may take the avatar's size in `s0` besides ([`Layout::Split`]): it goes on as it
+/// came.
+#[cfg(target_os = "macos")]
+type Contents = unsafe extern "C-unwind" fn(usize, usize, f32) -> usize;
+#[cfg(not(target_os = "macos"))]
 type Contents = unsafe extern "C-unwind" fn(usize, usize) -> usize;
 type Make = unsafe extern "C-unwind" fn(usize, usize, usize) -> usize;
 
@@ -56,16 +61,16 @@ static STATE: OnceLock<State> = OnceLock::new();
 static BREAKER: Breaker = Breaker::new(PLUGIN_ID);
 
 /// Whether the buttons are hooked: the line under the message is not drawn then.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn installed() -> bool {
     INSTALLED.load(Ordering::Relaxed)
 }
 
 /// Said once the hooks of [`prepare`] are in.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn now_installed() {
     INSTALLED.store(true, Ordering::Relaxed);
 }
@@ -255,11 +260,27 @@ fn take_button(parts: usize, layout: Layout) -> Option<Button> {
     Some(button)
 }
 
+#[cfg(target_os = "macos")]
+unsafe extern "C-unwind" fn contents(row: usize, parts: usize, size: f32) -> usize {
+    // SAFETY: the client's own call, its arguments passed on once.
+    unsafe { filled(parts, |original| original(row, parts, size)) }
+}
+
+#[cfg(not(target_os = "macos"))]
 unsafe extern "C-unwind" fn contents(row: usize, parts: usize) -> usize {
+    // SAFETY: the client's own call, its arguments passed on once.
+    unsafe { filled(parts, |original| original(row, parts)) }
+}
+
+/// The row with its avatars after what the client puts in it, which `draw` does.
+///
+/// # Safety
+/// `parts` are those of the call `draw` passes on.
+unsafe fn filled(parts: usize, draw: impl FnOnce(Contents) -> usize) -> usize {
     let state = STATE.get().expect("prepared before install");
     let button = BREAKER.guard(&state.log, || None, || take_button(parts, state.layout));
-    // SAFETY: the client consumes its own parts and returns the row to continue building.
-    let mut node = unsafe { (state.contents)(row, parts) };
+    // The client consumes its own parts and returns the row to continue building.
+    let mut node = draw(state.contents);
     if let Some(button) = button {
         if node != 0 && !button.avatars.is_empty() {
             // SAFETY: as for the pictures below. An image without a source takes its place and
@@ -306,12 +327,12 @@ pub unsafe fn prepare(
         // SAFETY: optional unique structural matches, at the expected ABIs.
         // The set is not enabled until the trampolines are saved in STATE.
         unsafe {
-            let draw = set
-                .add(
-                    (base + target.render) as *const (),
-                    render as Render as *const (),
-                )
-                .map_err(|e| e.to_string())?;
+            let draw = super::out_first::add(
+                set,
+                base + target.render,
+                render as Render as *const () as usize,
+            )
+            .map_err(|e| e.to_string())?;
             let inner = set
                 .add(
                     (base + target.contents) as *const (),
@@ -327,7 +348,7 @@ pub unsafe fn prepare(
                 make: button.map(|b| std::mem::transmute::<usize, Make>(b.original() as usize)),
                 #[cfg(windows)]
                 unknown: Mutex::new(Bounded::new(512)),
-                render: std::mem::transmute::<usize, Render>(draw.original() as usize),
+                render: std::mem::transmute::<usize, Render>(draw),
                 contents: std::mem::transmute::<usize, Contents>(inner.original() as usize),
                 images: Images::at(base, target.image),
                 vtable: base + target.vtable,
