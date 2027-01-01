@@ -887,6 +887,9 @@ mod tests {
         // 2.0.x has no member row view by design; the member nodes report their own loss.
         "view wrap: member rows off (no member row view on this build",
         "UI hooks: off (hook set poisoned)",
+        // The settings sidebar kept in place on a click (`settings_scroll`): a fix of PhoeCord's
+        // own rows, no plugin's.
+        "settings sidebar: scroll hold off",
         // The animated background on macOS (`backdrop/mac.rs`): a theme part, not a plugin.
         "off: a panic",
         // The REST and Gateway hooks of a launch without the proxy: the next launch takes it.
