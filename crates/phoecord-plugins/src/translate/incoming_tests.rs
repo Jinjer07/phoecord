@@ -399,3 +399,36 @@ fn the_same_language_has_several_names() {
     assert!(unchanged(&tr("fr", "ok"), " ok ", "en"));
     assert!(!unchanged(&tr("fr", "Hello"), "Bonjour", "en"));
 }
+
+#[test]
+fn components_v2_partial_updates_keep_queued_and_edits_retranslate() {
+    let (_, p) = plugin();
+    let mut h = host()
+        .answer_fetch("GET", &url("Bonjour"), 200, HELLO)
+        .answer_fetch("GET", &url("Bonsoir"), 200, HELLO);
+    gateway(
+        &p,
+        &mut h,
+        "MESSAGE_CREATE",
+        r#"{"id":"5","channel_id":"8","content":"","author":{"id":"99","bot":true},"components":[{"type":17,"components":[{"type":10,"content":"Bonjour"}]}]}"#,
+    );
+    // Partial update omitting `components` must not drop the queued translation.
+    gateway(
+        &p,
+        &mut h,
+        "MESSAGE_UPDATE",
+        r#"{"id":"5","channel_id":"8","content":"","embeds":[]}"#,
+    );
+    run(&p, &mut h, 5);
+    assert_eq!(asked(&h), ["Bonjour"]);
+
+    // Components-only edit must re-translate.
+    gateway(
+        &p,
+        &mut h,
+        "MESSAGE_UPDATE",
+        r#"{"id":"5","channel_id":"8","components":[{"type":17,"components":[{"type":10,"content":"Bonsoir"}]}]}"#,
+    );
+    run(&p, &mut h, 5);
+    assert_eq!(asked(&h), ["Bonjour", "Bonsoir"]);
+}

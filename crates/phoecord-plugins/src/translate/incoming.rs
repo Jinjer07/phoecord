@@ -217,7 +217,7 @@ fn worth(message: &Val) -> Option<CachedText> {
     }
     // An embed that is not a bot's own is a link's preview.
     message_content(message)
-        .filter(|c| (!c.from_embed || c.embed.is_some()) && has_something(&c.text))
+        .filter(|c| (!c.is_embed() || c.nested.is_some()) && has_something(&c.text))
 }
 
 /// The other person of a one-to-one DM object.
@@ -364,8 +364,18 @@ impl Translate {
         else {
             return;
         };
-        // Updates that only add an embed say nothing about the text.
-        if message.get("content").is_none() && message.get("message_snapshots").is_none() {
+        let previous = self.translations.lock().contents.get(&id).cloned();
+        if Translations::omits_nested_text(message, previous.as_ref()) {
+            return;
+        }
+        // Updates that only add an embed or button row say nothing about the text.
+        let has_source = message.get("content").is_some()
+            || message.get("message_snapshots").is_some()
+            || (message.get("components").is_some()
+                && previous
+                    .as_ref()
+                    .is_some_and(|c| c.origin == SourceOrigin::Component));
+        if !has_source {
             return;
         }
         let mut chats = self.translations.chats();
@@ -385,13 +395,9 @@ impl Translate {
         }
         chats.done.insert(id, now);
         // A partial update does not name its author.
-        source.author = source.author.or_else(|| {
-            self.translations
-                .lock()
-                .contents
-                .get(&id)
-                .and_then(|c| c.author)
-        });
+        source.author = source
+            .author
+            .or_else(|| previous.as_ref().and_then(|c| c.author));
         chats.push(
             channel,
             Waiting {

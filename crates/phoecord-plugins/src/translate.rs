@@ -221,15 +221,23 @@ struct Pending {
     source_language: String,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SourceOrigin {
+    Content,
+    Snapshot,
+    Embed,
+    Component,
+}
+
 #[derive(Clone)]
 struct CachedText {
     authored: bool,
     author: Option<u64>,
     text: String,
-    from_embed: bool,
+    origin: SourceOrigin,
     /// The complete snapshot field, needed to update just its text on this client.
     snapshots: Option<Arc<Val>>,
-    embed: Option<EmbedTarget>,
+    nested: Option<NestedTarget>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -269,16 +277,74 @@ impl EmbedPart {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NestedKind {
+    Embeds,
+    Components,
+}
+
+impl NestedKind {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Embeds => "embeds",
+            Self::Components => "components",
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum NestedPart {
+    Embed(EmbedPart),
+    Component(Vec<usize>),
+}
+
+fn component_node<'a>(components: &'a Val, path: &[usize]) -> Option<&'a Val> {
+    let (&first, rest) = path.split_first()?;
+    let mut node = components.as_list().get(first)?;
+    for &index in rest {
+        node = node.get("components")?.as_list().get(index)?;
+    }
+    (node.get("type").and_then(Val::as_i64) == Some(10)).then_some(node)
+}
+
+fn component_text_mut<'a>(components: &'a mut Val, path: &[usize]) -> Option<&'a mut Val> {
+    let (&first, rest) = path.split_first()?;
+    let mut node = components.as_list_mut()?.get_mut(first)?;
+    for &index in rest {
+        node = node.get_mut("components")?.as_list_mut()?.get_mut(index)?;
+    }
+    (node.get("type").and_then(Val::as_i64) == Some(10))
+        .then_some(node)?
+        .get_mut("content")
+}
+
+impl NestedPart {
+    fn text<'a>(&self, list: &'a Val) -> Option<&'a str> {
+        match self {
+            Self::Embed(part) => part.text(list),
+            Self::Component(path) => component_node(list, path)?.str_at(&["content"]),
+        }
+    }
+
+    fn text_mut<'a>(&self, list: &'a mut Val) -> Option<&'a mut Val> {
+        match self {
+            Self::Embed(part) => part.text_mut(list),
+            Self::Component(path) => component_text_mut(list, path),
+        }
+    }
+}
+
 #[derive(Clone, PartialEq)]
-struct EmbedTarget {
+struct NestedTarget {
+    kind: NestedKind,
     original: Arc<Val>,
-    parts: Vec<EmbedPart>,
+    parts: Vec<NestedPart>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
 enum TextPatch {
     Text(String),
-    Embed(Vec<String>),
+    Fields(Vec<String>),
 }
 
 impl CachedText {
@@ -287,10 +353,14 @@ impl CachedText {
             authored: true,
             author: None,
             text,
-            from_embed: false,
+            origin: SourceOrigin::Content,
             snapshots: None,
-            embed: None,
+            nested: None,
         }
+    }
+
+    fn is_embed(&self) -> bool {
+        self.origin == SourceOrigin::Embed
     }
 
     fn replaceable(&self) -> bool {
@@ -298,50 +368,41 @@ impl CachedText {
     }
 
     fn text_patch(&self, text: String) -> TextPatch {
-        if self.embed.is_some() {
-            TextPatch::Embed(vec![text])
+        if self.nested.is_some() {
+            TextPatch::Fields(vec![text])
         } else {
             TextPatch::Text(text)
         }
     }
 
     fn fits(&self, patch: &TextPatch) -> bool {
-        let TextPatch::Embed(fields) = patch else {
-            return self.embed.is_none();
+        let TextPatch::Fields(fields) = patch else {
+            return self.nested.is_none();
         };
-        let Some(embed) = &self.embed else {
+        let Some(nested) = &self.nested else {
             return false;
         };
-        fields.len() == embed.parts.len()
-            && fields.iter().zip(&embed.parts).all(|(text, part)| {
-                text.encode_utf16().count() <= part.limit() && fits_message(text)
-            })
-            && embed.retained_units()
-                + fields
-                    .iter()
-                    .map(|text| text.encode_utf16().count())
-                    .sum::<usize>()
-                <= 6000
+        nested.fits(fields)
     }
 
     fn same_source(&self, other: &Self) -> bool {
         self.text == other.text
             && self.snapshots == other.snapshots
-            && self.embed == other.embed
+            && self.nested == other.nested
             && self.authored == other.authored
-            && self.from_embed == other.from_embed
+            && self.origin == other.origin
     }
 
     fn original_patch(&self) -> Option<TextPatch> {
-        if let Some(embed) = &self.embed {
-            return embed.read(&embed.original);
+        if let Some(nested) = &self.nested {
+            return nested.read(&nested.original);
         }
         Some(TextPatch::Text(self.text.clone()))
     }
 
     fn current_text(&self, message: &Val) -> Option<TextPatch> {
-        if let Some(embed) = &self.embed {
-            return embed.read(message.get("embeds")?);
+        if let Some(nested) = &self.nested {
+            return nested.read(message.get(nested.kind.key())?);
         }
         let text = if self.snapshots.is_some() {
             message
@@ -356,21 +417,22 @@ impl CachedText {
     }
 
     fn set_text(&self, message: &mut Val, patch: &TextPatch) -> bool {
-        if let (Some(embed), TextPatch::Embed(fields)) = (&self.embed, patch) {
-            if fields.len() != embed.parts.len() {
+        if let (Some(nested), TextPatch::Fields(fields)) = (&self.nested, patch) {
+            if fields.len() != nested.parts.len() {
                 return false;
             }
-            // Commit the embed array only after all of its paths were found.
-            let Some(mut list) = message.get("embeds").cloned() else {
+            // Commit the array only after all of its paths were found.
+            let key = nested.kind.key();
+            let Some(mut list) = message.get(key).cloned() else {
                 return false;
             };
-            for (part, text) in embed.parts.iter().zip(fields) {
+            for (part, text) in nested.parts.iter().zip(fields) {
                 let Some(field) = part.text_mut(&mut list) else {
                     return false;
                 };
                 *field = Val::Str(text.clone());
             }
-            message.set("embeds", list);
+            message.set(key, list);
             return true;
         }
         let TextPatch::Text(text) = patch else {
@@ -400,8 +462,8 @@ impl CachedText {
     }
 
     fn local_array(&self) -> Option<(&'static str, &Arc<Val>)> {
-        if let Some(embed) = &self.embed {
-            return Some(("embeds", &embed.original));
+        if let Some(nested) = &self.nested {
+            return Some((nested.kind.key(), &nested.original));
         }
         self.snapshots
             .as_ref()
@@ -409,16 +471,45 @@ impl CachedText {
     }
 
     fn remember_array(&mut self, original: Arc<Val>) {
-        if let Some(embed) = self.embed.as_mut() {
-            embed.original = original;
+        if let Some(nested) = self.nested.as_mut() {
+            nested.original = original;
         } else if self.snapshots.is_some() {
             self.snapshots = Some(original);
         }
     }
 }
 
-impl EmbedTarget {
-    fn retained_units(&self) -> usize {
+impl NestedTarget {
+    fn fits(&self, fields: &[String]) -> bool {
+        if fields.len() != self.parts.len() {
+            return false;
+        }
+        match self.kind {
+            NestedKind::Embeds => {
+                fields.iter().zip(&self.parts).all(|(text, part)| {
+                    let NestedPart::Embed(part) = part else {
+                        return false;
+                    };
+                    text.encode_utf16().count() <= part.limit() && fits_message(text)
+                }) && self.retained_embed_units()
+                    + fields
+                        .iter()
+                        .map(|text| text.encode_utf16().count())
+                        .sum::<usize>()
+                    <= 6000
+            }
+            NestedKind::Components => {
+                fields.iter().all(|text| fits_message(text))
+                    && fields
+                        .iter()
+                        .map(|text| text.encode_utf16().count())
+                        .sum::<usize>()
+                        <= 4000
+            }
+        }
+    }
+
+    fn retained_embed_units(&self) -> usize {
         let units = |text: Option<&str>| text.map_or(0, |text| text.encode_utf16().count());
         let mut total = 0;
         for embed in self.original.as_list() {
@@ -442,12 +533,12 @@ impl EmbedTarget {
         total.saturating_sub(translated)
     }
 
-    fn read(&self, embeds: &Val) -> Option<TextPatch> {
+    fn read(&self, list: &Val) -> Option<TextPatch> {
         self.parts
             .iter()
-            .map(|part| part.text(embeds).map(str::to_owned))
+            .map(|part| part.text(list).map(str::to_owned))
             .collect::<Option<Vec<_>>>()
-            .map(TextPatch::Embed)
+            .map(TextPatch::Fields)
     }
 }
 
@@ -643,7 +734,9 @@ impl Translations {
                 // The client takes this text, the original too: a replaced text is gone.
                 let sent = message.get("content").is_some()
                     || message.get("message_snapshots").is_some()
-                    || (!partial && message.get("embeds").is_some());
+                    || (!partial
+                        && (message.get("embeds").is_some()
+                            || message.get("components").is_some()));
                 let stale = messages.entries.get(&id).is_some_and(|e| {
                     (sent && e.replaced())
                         || content
@@ -912,16 +1005,21 @@ impl Translations {
 
     /// An update to the outer message can leave the nested text intact.
     fn omits_nested_text(message: &Val, previous: Option<&CachedText>) -> bool {
-        previous.is_some_and(|source| {
-            if source.snapshots.is_some() {
-                message.get("message_snapshots").is_none()
-            } else {
-                source.from_embed
-                    && message.get("embeds").is_none()
+        previous.is_some_and(|source| match source.origin {
+            SourceOrigin::Snapshot => message.get("message_snapshots").is_none(),
+            SourceOrigin::Embed => {
+                message.get("embeds").is_none()
                     && message
                         .str_at(&["content"])
                         .is_none_or(|text| text.trim().is_empty())
             }
+            SourceOrigin::Component => {
+                message.get("components").is_none()
+                    && message
+                        .str_at(&["content"])
+                        .is_none_or(|text| text.trim().is_empty())
+            }
+            SourceOrigin::Content => false,
         })
     }
 
@@ -941,7 +1039,10 @@ impl Translations {
         }
         let has_source = message.get("content").is_some()
             || message.get("message_snapshots").is_some()
-            || (message.get("embeds").is_some() && previous.is_some_and(|c| c.from_embed));
+            || (message.get("embeds").is_some()
+                && previous.is_some_and(|c| c.origin == SourceOrigin::Embed))
+            || (message.get("components").is_some()
+                && previous.is_some_and(|c| c.origin == SourceOrigin::Component));
         if !has_source {
             return;
         }
@@ -1477,8 +1578,8 @@ fn auto_on(host: &dyn Host) -> bool {
         .unwrap_or(false)
 }
 
-/// Prefer authored text, then a forwarded message. For embed-only messages
-/// select readable fields explicitly. Do not send preview URLs, authors,
+/// Prefer authored text, then a forwarded message, then embeds, then Components V2 TextDisplay
+/// nodes. Select readable fields explicitly; do not send preview URLs, authors, button labels,
 /// attachment metadata or the rest of the message object to the provider.
 fn message_content(m: &Val) -> Option<CachedText> {
     let author = m.id_at(&["author", "id"]);
@@ -1490,10 +1591,10 @@ fn message_content(m: &Val) -> Option<CachedText> {
         return Some(CachedText {
             text: text.to_owned(),
             author,
-            from_embed: false,
+            origin: SourceOrigin::Content,
             authored,
             snapshots: None,
-            embed: None,
+            nested: None,
         });
     }
     if let Some(snapshots) = m.get("message_snapshots")
@@ -1506,13 +1607,70 @@ fn message_content(m: &Val) -> Option<CachedText> {
         return Some(CachedText {
             text: text.to_owned(),
             author,
-            from_embed: false,
+            origin: SourceOrigin::Snapshot,
             authored: false,
             snapshots: authored.then(|| Arc::new(snapshots.clone())),
-            embed: None,
+            nested: None,
         });
     }
-    let embeds = m.get("embeds")?;
+    m.get("embeds")
+        .and_then(|embeds| extract_embeds_text(embeds, author, authored))
+        .or_else(|| {
+            m.get("components")
+                .and_then(|components| extract_components_text(components, author, authored))
+        })
+}
+
+fn push_card_snippet(text: &mut String, left: &mut usize, raw: &str) {
+    if *left <= 1 {
+        return;
+    }
+    if !text.is_empty() {
+        text.push('\n');
+        *left -= 1;
+    }
+    for c in raw.trim().chars().take(*left) {
+        text.push(c);
+        *left -= 1;
+    }
+}
+
+fn finish_nested_text(
+    kind: NestedKind,
+    list: &Val,
+    parts: Vec<NestedPart>,
+    mut text: String,
+    author: Option<u64>,
+    origin: SourceOrigin,
+) -> Option<CachedText> {
+    let nested = (!parts.is_empty()).then(|| {
+        let joined = parts
+            .iter()
+            .filter_map(|part| part.text(list))
+            .collect::<Vec<_>>()
+            .join("\n");
+        text = if parts.len() > 1 {
+            joined.chars().take(EMBED_CARD_CHARS).collect()
+        } else {
+            joined
+        };
+        NestedTarget {
+            kind,
+            original: Arc::new(list.clone()),
+            parts,
+        }
+    });
+    (!text.is_empty()).then_some(CachedText {
+        text,
+        author,
+        origin,
+        authored: false,
+        snapshots: None,
+        nested,
+    })
+}
+
+fn extract_embeds_text(embeds: &Val, author: Option<u64>, authored: bool) -> Option<CachedText> {
     let mut text = String::new();
     let mut left = EMBED_CARD_CHARS;
     let mut parts = Vec::new();
@@ -1525,19 +1683,9 @@ fn message_content(m: &Val) -> Option<CachedText> {
             .str_at(&["type"])
             .is_none_or(|kind| kind == "rich");
         if authored && rich && raw.encode_utf16().count() <= part.limit() {
-            parts.push(part);
+            parts.push(NestedPart::Embed(part));
         }
-        if left <= 1 {
-            return;
-        }
-        if !text.is_empty() {
-            text.push('\n');
-            left -= 1;
-        }
-        for c in raw.trim().chars().take(left) {
-            text.push(c);
-            left -= 1;
-        }
+        push_card_snippet(&mut text, &mut left, raw);
     };
     for (index, e) in embeds.as_list().iter().take(10).enumerate() {
         add(index, None, &["title"]);
@@ -1550,30 +1698,79 @@ fn message_content(m: &Val) -> Option<CachedText> {
         }
         add(index, None, &["footer", "text"]);
     }
-    let embed = (!parts.is_empty()).then(|| {
-        let joined = parts
-            .iter()
-            .filter_map(|part| part.text(embeds))
-            .collect::<Vec<_>>()
-            .join("\n");
-        text = if parts.len() > 1 {
-            joined.chars().take(EMBED_CARD_CHARS).collect()
-        } else {
-            joined
-        };
-        EmbedTarget {
-            original: Arc::new(embeds.clone()),
-            parts,
-        }
-    });
-    (!text.is_empty()).then_some(CachedText {
+    finish_nested_text(
+        NestedKind::Embeds,
+        embeds,
+        parts,
         text,
         author,
-        from_embed: true,
-        authored: false,
-        snapshots: None,
-        embed,
-    })
+        SourceOrigin::Embed,
+    )
+}
+
+fn collect_component_parts(
+    list: Option<&Val>,
+    depth: u8,
+    path: &mut Vec<usize>,
+    parts: &mut Vec<Vec<usize>>,
+) {
+    const MAX_COMPONENT_PARTS: usize = 40;
+    if depth > 4 || parts.len() >= MAX_COMPONENT_PARTS {
+        return;
+    }
+    for (index, item) in list.map(Val::as_list).unwrap_or(&[]).iter().enumerate() {
+        if parts.len() >= MAX_COMPONENT_PARTS {
+            break;
+        }
+        path.push(index);
+        if item.get("type").and_then(Val::as_i64) == Some(10) {
+            if item
+                .str_at(&["content"])
+                .is_some_and(|s| !s.trim().is_empty())
+            {
+                parts.push(path.clone());
+            }
+        } else if item.get("components").is_some() {
+            collect_component_parts(item.get("components"), depth + 1, path, parts);
+        }
+        path.pop();
+    }
+}
+
+fn extract_components_text(
+    components: &Val,
+    author: Option<u64>,
+    authored: bool,
+) -> Option<CachedText> {
+    let mut paths = Vec::new();
+    let mut cursor = Vec::new();
+    collect_component_parts(Some(components), 0, &mut cursor, &mut paths);
+    if paths.is_empty() {
+        return None;
+    }
+    let mut text = String::new();
+    let mut left = EMBED_CARD_CHARS;
+    let mut parts = Vec::new();
+    for path in paths {
+        let Some(raw) = component_node(components, &path)
+            .and_then(|node| node.str_at(&["content"]))
+            .filter(|s| !s.trim().is_empty())
+        else {
+            continue;
+        };
+        if authored {
+            parts.push(NestedPart::Component(path));
+        }
+        push_card_snippet(&mut text, &mut left, raw);
+    }
+    finish_nested_text(
+        NestedKind::Components,
+        components,
+        parts,
+        text,
+        author,
+        SourceOrigin::Component,
+    )
 }
 
 /// Per-channel and per-server targets apply to explicit message actions
@@ -2405,18 +2602,18 @@ impl Translate {
         }
     }
 
-    fn translate_embed_fields(
+    fn translate_nested_fields(
         &self,
         host: &mut dyn Host,
-        embed: &EmbedTarget,
+        nested: &NestedTarget,
         from: &str,
         to: &str,
     ) -> Option<(Translation, TextPatch)> {
         let markup = message_markup();
-        let fields = embed
+        let fields = nested
             .parts
             .iter()
-            .map(|part| Some(MarkupParts::new(part.text(&embed.original)?, markup)))
+            .map(|part| Some(MarkupParts::new(part.text(&nested.original)?, markup)))
             .collect::<Option<Vec<_>>>()?;
         let words: Vec<_> = fields.iter().flat_map(MarkupParts::words).collect();
         if words.is_empty() {
@@ -2445,7 +2642,7 @@ impl Translate {
             text: cards.join("\n"),
             source_language,
         };
-        Some((card, TextPatch::Embed(rendered)))
+        Some((card, TextPatch::Fields(rendered)))
     }
 
     /// Translates message `id` of `channel` and keeps what goes under it. With `auto` (nobody
@@ -2527,41 +2724,40 @@ impl Translate {
             .author
             .is_some_and(|id| host.self_ids().contains(&id));
         let inline = self.translations.in_rows() && source.replaceable() && channel != 0 && !own;
-        let (result, ready_inline, candidate) = if inline
-            && let Some(embed) = source.embed.as_ref().filter(|embed| embed.parts.len() > 1)
-        {
-            match self.translate_embed_fields(host, embed, from, to) {
-                Some((card, patch)) if source.fits(&patch) => (Ok(card), true, Some(patch)),
-                Some((card, _)) => {
-                    host.log("translate: inline size refused");
-                    (Ok(card), false, None)
+        let (result, ready_inline, candidate) =
+            if inline && let Some(nested) = source.nested.as_ref().filter(|n| n.parts.len() > 1) {
+                match self.translate_nested_fields(host, nested, from, to) {
+                    Some((card, patch)) if source.fits(&patch) => (Ok(card), true, Some(patch)),
+                    Some((card, _)) => {
+                        host.log("translate: inline size refused");
+                        (Ok(card), false, None)
+                    }
+                    None => {
+                        host.log("translate: inline markup refused");
+                        (
+                            self.provider(host, &source.text, from, to, false, None).0,
+                            false,
+                            None,
+                        )
+                    }
                 }
-                None => {
-                    host.log("translate: inline markup refused");
-                    (
-                        self.provider(host, &source.text, from, to, false, None).0,
-                        false,
-                        None,
-                    )
-                }
-            }
-        } else {
-            let keep = auto.then_some(to);
-            let (result, whole) = self.provider(host, &source.text, from, to, inline, keep);
-            let whole = whole
-                .map(|text| source.text_patch(text))
-                .filter(|patch| source.fits(patch));
-            let ready = whole.is_some();
-            let candidate = whole.or_else(|| {
-                if !inline {
-                    return None;
-                }
-                inline_card_text(&source.text, &result.as_ref().ok()?.text)
-                    .map(|candidate| source.text_patch(candidate.text))
-                    .filter(|patch| source.fits(patch))
-            });
-            (result, ready, candidate)
-        };
+            } else {
+                let keep = auto.then_some(to);
+                let (result, whole) = self.provider(host, &source.text, from, to, inline, keep);
+                let whole = whole
+                    .map(|text| source.text_patch(text))
+                    .filter(|patch| source.fits(patch));
+                let ready = whole.is_some();
+                let candidate = whole.or_else(|| {
+                    if !inline {
+                        return None;
+                    }
+                    inline_card_text(&source.text, &result.as_ref().ok()?.text)
+                        .map(|candidate| source.text_patch(candidate.text))
+                        .filter(|patch| source.fits(patch))
+                });
+                (result, ready, candidate)
+            };
         let native = local && ready_inline;
         let shown = match &result {
             Ok(tr) => MessageTranslation::Translated {
@@ -3427,7 +3623,7 @@ mod tests {
         });
         let source = message_content(&j(&message.to_string())).unwrap();
         assert_eq!(source.text.chars().count(), EMBED_CARD_CHARS);
-        let Some(TextPatch::Embed(fields)) = source.original_patch() else {
+        let Some(TextPatch::Fields(fields)) = source.original_patch() else {
             panic!("expected embedded fields");
         };
         assert_eq!(fields, [description, "Footer".to_owned()]);
@@ -5214,5 +5410,124 @@ mod tests {
         );
         let text = model.content_of(10).unwrap();
         assert_eq!(model.display_text(&text), "oi @pk e @moko, ve @…");
+    }
+
+    #[test]
+    fn components_v2_containers_and_sections_replace_and_restore_without_touching_buttons() {
+        let message = r###"{"id":"5","channel_id":"8","content":"","type":0,"flags":32768,"author":{"id":"99","bot":true},"embeds":[],"components":[{"type":17,"accent_color":16729344,"components":[{"type":10,"content":"## PhoeCord badges\nA small flame."},{"type":14,"divider":true,"spacing":1},{"type":9,"components":[{"type":10,"content":"- **PhoeCord Developer**: for <@&45>"}],"accessory":{"type":2,"style":1,"label":"Get my badge","custom_id":"get-badge"}},{"type":1,"components":[{"type":2,"style":2,"label":"Choose badges","custom_id":"choose-badges"},{"type":2,"style":2,"label":"Remove it","custom_id":"remove-badge"}]}]}]}"###;
+        let original = j(message);
+        let expected = j(&message
+            .replace("PhoeCord badges", "Insígnias PhoeCord")
+            .replace("A small flame.", "Uma pequena chama.")
+            .replace("PhoeCord Developer", "Desenvolvedor PhoeCord")
+            .replace(": for ", ": para "));
+        let request = "[1] PhoeCord badges\n[2] A small flame.\n[3] PhoeCord Developer\n[4] : for";
+        for automatic in [false, true] {
+            let (model, p) = with_model();
+            model.show_in_rows();
+            let mut host = Rec::default().answer_fetch(
+                "GET",
+                &url("auto", "pt", &encode_component(request)),
+                200,
+                r#"{"translation":"[1] Insígnias PhoeCord [2] Uma pequena chama. [3] Desenvolvedor PhoeCord [4] : para","sourceLanguage":"en"}"#,
+            );
+            host.settings
+                .insert("receivedOutput".into(), Val::Str("pt".into()));
+            host.settings
+                .insert("replaceText".into(), Val::Bool(automatic));
+            gateway(&p, &mut host, "MESSAGE_CREATE", message);
+            click(&p, &mut host, 5);
+            if !automatic {
+                assert!(host.dispatched.is_empty());
+                assert!(matches!(
+                    model.get(5),
+                    Some(MessageTranslation::Translated {
+                        can_replace: true,
+                        ..
+                    })
+                ));
+                p.on_event(
+                    &mut host,
+                    Event::Ui(UiEvent::MenuAction {
+                        entry: MENU_SHOW_INLINE,
+                        message_id: 5,
+                        channel_id: 8,
+                    }),
+                );
+            }
+            let mut queued = host.dispatched.pop().unwrap();
+            assert_eq!(goes_out(&p, &mut host, &mut queued), Verdict::Changed);
+            assert_eq!(queued.at(&["d", "components"]), expected.get("components"));
+            assert!(queued.at(&["d", "embeds"]).is_none());
+            assert!(queued.at(&["d", "content"]).is_none());
+
+            // Partial updates omitting `components` must not wipe the local translation.
+            gateway(
+                &p,
+                &mut host,
+                "MESSAGE_UPDATE",
+                r#"{"id":"5","channel_id":"8","content":"","embeds":[]}"#,
+            );
+            assert!(model.offers(MENU_DISMISS, 5));
+            dismiss(&p, &mut host);
+            let mut restored = host.dispatched.pop().unwrap();
+            assert_eq!(goes_out(&p, &mut host, &mut restored), Verdict::Changed);
+            assert_eq!(
+                restored.at(&["d", "components"]),
+                original.get("components")
+            );
+            assert_eq!(host.fetch_calls.len(), 1);
+        }
+    }
+
+    #[test]
+    fn components_v2_edits_invalidate_queued_translations_and_legacy_buttons_stay_empty() {
+        let buttons_only = r#"{"id":"6","channel_id":"8","content":"","embeds":[],"components":[{"type":1,"components":[{"type":2,"label":"Get my badge","custom_id":"get-badge"}]}]}"#;
+        assert!(message_content(&j(buttons_only)).is_none());
+
+        let v2 = r#"{"id":"5","channel_id":"8","content":"","type":0,"author":{"id":"99","bot":true},"components":[{"type":17,"components":[{"type":10,"content":"Bonjour"}]}]}"#;
+        let (model, p) = with_model();
+        model.show_in_rows();
+        let mut host = bonjour();
+        gateway(&p, &mut host, "MESSAGE_CREATE", v2);
+        click(&p, &mut host, 5);
+        let mut queued = host.dispatched.pop().unwrap();
+        gateway(
+            &p,
+            &mut host,
+            "MESSAGE_UPDATE",
+            r#"{"id":"5","components":[{"type":17,"components":[{"type":10,"content":"Bonsoir"}]}]}"#,
+        );
+        assert_eq!(model.content_of(5).as_deref(), Some("Bonsoir"));
+        assert_eq!(goes_out(&p, &mut host, &mut queued), Verdict::Drop);
+    }
+
+    #[test]
+    fn components_v2_oversized_translation_falls_back_to_card() {
+        let message = r#"{"id":"5","channel_id":"8","content":"","type":0,"author":{"id":"99","bot":true},"components":[{"type":17,"components":[{"type":10,"content":"Title"},{"type":10,"content":"Bonjour"}]}]}"#;
+        let reply = serde_json::json!({
+            "translation": format!("[1] {} [2] Hello", "a".repeat(4000)),
+            "sourceLanguage": "en"
+        })
+        .to_string();
+        let (model, p) = with_model();
+        model.show_in_rows();
+        let mut host = Rec::default().answer_fetch(
+            "GET",
+            &url("auto", "en", &encode_component("[1] Title\n[2] Bonjour")),
+            200,
+            &reply,
+        );
+        gateway(&p, &mut host, "MESSAGE_CREATE", message);
+        click(&p, &mut host, 5);
+        assert!(host.dispatched.is_empty());
+        assert!(matches!(
+            model.get(5),
+            Some(MessageTranslation::Translated {
+                native: false,
+                can_replace: false,
+                ..
+            })
+        ));
     }
 }
