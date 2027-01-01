@@ -317,24 +317,37 @@ fn report(scene: &Scene, status: Status) {
     }
 }
 
-/// What keeps a solid background while the panels are thinned out: it lies over the chat and the
+/// What gets a solid background while the panels are thinned out: it lies over the chat and the
 /// lists, which would show through.
 ///
 /// - `layer-trap-user-settings`: Discord's own settings.
 /// - `user-panels`: the user panel at the bottom left.
-/// - `orb-wallet`: the Orbs submenu of the account menu. The status and account submenus are
-///   menus on a surface colour; this one is a card filled with a panel colour
-///   (`background-base-low` on Windows Stable 2.0.102170), so the veil thinned it out too.
-const SOLID: [&str; 3] = ["layer-trap-user-settings", "user-panels", "orb-wallet"];
+const SOLID: [&str; 2] = ["layer-trap-user-settings", "user-panels"];
 
-/// The CSS that keeps [`SOLID`] readable while the panels are thinned out. Its text is read under
-/// the theme's own rules.
+/// Floating surfaces Discord fills with a panel colour, which the veil thins out with the panels.
+/// They get an opaque colour only where their own is see-through (`background-opaque`), so a
+/// profile's own theme colours and gradients stay.
+///
+/// - `orb-wallet`: the Orbs submenu of the account menu, a card in `background-base-low` (the
+///   status and account submenus are menus on a surface colour, which the veil leaves).
+/// - `profile-theme`: the surface of a profile without theme colours of its own, in
+///   `background-base-lower`: the full profile window, and the profile popout.
+///
+/// Read in the files of Windows Stable 2.0.102170 and Canary 2.0.102348.
+const OPAQUE: [&str; 2] = ["orb-wallet", "profile-theme"];
+
+/// The CSS that keeps [`SOLID`] and [`OPAQUE`] readable while the panels are thinned out. Its
+/// text is read under the theme's own rules.
 pub fn settings_layer_css(colours: Colours) -> String {
-    let ids: Vec<String> = SOLID.iter().map(|id| format!("#{id}")).collect();
+    let ids = |names: &[&str]| -> String {
+        let ids: Vec<String> = names.iter().map(|id| format!("#{id}")).collect();
+        ids.join(", ")
+    };
+    let base = colours.base >> 8;
     format!(
-        "{} {{ background: #{:06x}; }}",
-        ids.join(", "),
-        colours.base >> 8
+        "{} {{ background: #{base:06x}; }}\n{} {{ background-opaque: #{base:06x}; }}",
+        ids(&SOLID),
+        ids(&OPAQUE)
     )
 }
 
@@ -484,25 +497,40 @@ mod tests {
         let bare = crate::theme::Theme::default();
         let dressed = dress(&bare, look);
         assert_eq!(dressed.veil, Some(190));
-        assert_eq!(dressed.elements.unwrap().dark.rules.len(), SOLID.len());
+        assert_eq!(
+            dressed.elements.unwrap().dark.rules.len(),
+            SOLID.len() + OPAQUE.len()
+        );
         let text = "[elements]\ncss = '''\n#sidebar-nav { gap: 4px; }\n'''\n";
         let (own, _) = crate::theme::Theme::from_toml(text, "t").unwrap();
         let dressed = dress(&own, look).elements.unwrap();
-        assert_eq!(dressed.dark.rules.len(), SOLID.len() + 1);
+        assert_eq!(dressed.dark.rules.len(), SOLID.len() + OPAQUE.len() + 1);
         // The theme's own rule is read last, so it wins.
         assert_eq!(
-            dressed.dark.rules[SOLID.len()],
+            dressed.dark.rules[SOLID.len() + OPAQUE.len()],
             own.elements.as_ref().unwrap().dark.rules[0]
         );
         assert_eq!(dress(&own, Look::default()), own);
     }
 
-    /// The Orbs submenu is a card on a panel colour: it stays solid with the settings.
+    /// The Orbs submenu and a profile without theme colours are filled with a panel colour: they
+    /// get an opaque one where theirs is see-through, a profile's own colours stay.
     #[test]
-    fn the_orbs_submenu_stays_solid() {
+    fn the_orbs_submenu_and_plain_profiles_stay_solid() {
+        use crate::theme::elements::props::Prop;
+        let css = settings_layer_css(Colours::default());
         assert_eq!(
-            settings_layer_css(Colours::default()),
-            "#layer-trap-user-settings, #user-panels, #orb-wallet { background: #1a1a1e; }"
+            css,
+            "#layer-trap-user-settings, #user-panels { background: #1a1a1e; }\n\
+             #orb-wallet, #profile-theme { background-opaque: #1a1a1e; }"
         );
+        let sheet = crate::theme::elements::Elements::parse(&[css], &Default::default());
+        let opaque = sheet
+            .dark
+            .rules
+            .iter()
+            .filter(|rule| matches!(rule.props[..], [Prop::BackgroundOpaque(_)]))
+            .count();
+        assert_eq!(opaque, OPAQUE.len());
     }
 }
