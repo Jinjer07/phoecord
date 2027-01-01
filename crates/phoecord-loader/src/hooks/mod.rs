@@ -220,7 +220,13 @@ pub mod toolbar;
 #[cfg(all(windows, target_arch = "x86_64", feature = "dll"))]
 pub mod voice_flow;
 /// VoicePing's `others`: who sends which audio stream, from the voice gateway.
-#[cfg(all(windows, target_arch = "x86_64", feature = "dll"))]
+#[cfg(all(
+    feature = "dll",
+    any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    )
+))]
 pub mod voice_gateway;
 /// VoiceChatDoubleClick (P.74): a voice channel joins on the second click.
 pub mod voice_join;

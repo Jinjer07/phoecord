@@ -685,6 +685,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let whole = prepare_message_whole(log, &mut set, base);
     let reactors = prepare_reaction_buttons(log, &mut set, scan, base);
     let call_card = prepare_call_card(log, &mut set, scan, base);
+    let ping_cards = prepare_ping_cards(log, &mut set, scan, base, call_card);
     let badges = prepare_badge_play(log, &mut set, base);
     let trust = prepare_always_trust(log, &mut set, scan, base);
     let jump = prepare_jump_to_blocked(log, &mut set, scan, base);
@@ -729,6 +730,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && whole.is_none()
         && !reactors
         && !call_card
+        && !ping_cards
         && badges.is_none()
         && trust.is_none()
         && jump.is_none()
@@ -846,6 +848,10 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
             }
             if reactors {
                 crate::hooks::reaction_nodes::now_installed();
+            }
+            if ping_cards {
+                super::voice_flow::note_voices();
+                log.log("voice ping: members' cards in the channel list, not run on a Mac before");
             }
             if call_card {
                 log.log("call timer: hover card in the channel list, not run on a Mac before");
@@ -2419,6 +2425,97 @@ fn prepare_reaction_buttons(
     unsafe { reaction_nodes::prepare(log, set, scan, base) }
 }
 
+/// The client's functions a hover card is built with.
+fn card_builders(
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> Result<crate::hooks::element::Builders, String> {
+    use crate::hooks::element::{Builders, Styling};
+    let found = scan.element_builders().map_err(|e| e.to_string())?;
+    let text = scan.element_text().map_err(|e| e.to_string())?;
+    let styling = scan.element_styling().map_err(|e| e.to_string())?;
+    scan.element_layout().map_err(|e| e.to_string())?;
+    // SAFETY: each address is the unique match of that function's locator in this image, and the
+    // style's layout was located in it.
+    Ok(unsafe {
+        Builders::at(
+            base + found.rva as usize,
+            base + found.target.push_child_rva as usize,
+            base + found.target.into_any_rva as usize,
+        )
+        .with_text(base + text.rva as usize)
+        .with_styling(Styling::at(
+            base + styling.rva as usize,
+            base + styling.target.interactivity_rva as usize,
+            base + styling.target.default_style_rva as usize,
+            base + styling.target.alloc_rva as usize,
+        ))
+        .with_layout()
+    })
+}
+
+/// VoicePing's `others` (#1657), if it is on: who sends which stream, read at the voice gateway's
+/// decoder, and a card over each call member's voice row in the channel list. Whether both are in
+/// `set`. The packets come from [`super::voice_flow`], so `voice_ping` must run too. Out until a
+/// live test (`skip::not_run_on_mac`).
+fn prepare_ping_cards(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+    beside_timer: bool,
+) -> bool {
+    use crate::hooks::{element, skip, voice_gateway, voice_ping, voice_row_over};
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    if !crate::voice_ping::wanted(&config).is_some_and(|o| o.others)
+        || ["patches", "voice_ping_others"]
+            .iter()
+            .any(|part| skip::skipped(part))
+    {
+        return false;
+    }
+    let before = set.len();
+    let mut read = || -> Result<(), String> {
+        let why = skip::not_run_on_mac("voice_ping_others");
+        if let Some(why) = why.or_else(|| skip::not_run_on_mac("voice_ping")) {
+            return Err(why);
+        }
+        let targets = scan.structural.map(|s| &s.targets);
+        let targets = targets.ok_or("no structural locators on this build")?;
+        let decoder = *targets.tweaks.voice_gateway.as_ref()?;
+        let over = targets.layouts.voice_row_over.as_ref()?;
+        let builders = card_builders(scan, base)?;
+        let tr = phoecord_i18n::Localizer::new(&crate::ui::settings::language(&config));
+        let word = |key: &str| element::intern(&tr.t(key)).unwrap_or("");
+        let words = crate::voice_quality::Words {
+            lost: word("voice-ping-lost"),
+            jitter: word("voice-ping-jitter"),
+        };
+        let out: crate::hooks::guard::LogFn =
+            std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+        // Switched off while running, the proxy's plugin list is not known here: until a restart.
+        let enabled: voice_ping::Enabled = Box::new(|| true);
+        // SAFETY: the builders are the client's own.
+        let card =
+            unsafe { voice_ping::MemberCard::new(builders, words, enabled, beside_timer, out) };
+        let layer = Box::new(voice_ping::MemberLayer(card));
+        // SAFETY: both targets are their locators' answers for this image, and the layer's keeps
+        // the user where the locator read it.
+        unsafe {
+            voice_gateway::prepare(set, base + decoder)
+                .and_then(|()| voice_row_over::prepare(set, base + over.render, over.user, layer))
+        }
+        .map_err(|e| e.to_string())
+    };
+    if let Err(e) = read() {
+        let _ = set.roll_back(before);
+        log.log(&format!("voice ping: no members' cards ({e})"));
+        return false;
+    }
+    true
+}
+
 /// CallTimer's hover card over the voice rows of the channel list (#1657), if the plugin is on:
 /// whether its detour is in `set`. Out until a live test (`skip::not_run_on_mac`).
 fn prepare_call_card(
@@ -2427,7 +2524,7 @@ fn prepare_call_card(
     scan: &crate::found::Scan<'_>,
     base: usize,
 ) -> bool {
-    use crate::hooks::{call_times, element, skip, voice_row_over};
+    use crate::hooks::{call_times, skip, voice_row_over};
     use phoecord_transport::config::{Config, Paths};
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
     let Some(format) = crate::ui::call_timer::wanted(&config) else {
@@ -2448,27 +2545,7 @@ fn prepare_call_card(
             Some(over) => over.as_ref().map_err(Clone::clone)?,
             None => return Err("no structural locators on this build".into()),
         };
-        let found = scan.element_builders().map_err(|e| e.to_string())?;
-        let text = scan.element_text().map_err(|e| e.to_string())?;
-        let styling = scan.element_styling().map_err(|e| e.to_string())?;
-        scan.element_layout().map_err(|e| e.to_string())?;
-        // SAFETY: each address is the unique match of that function's locator in this image, and
-        // the style's layout was located in it.
-        let builders = unsafe {
-            element::Builders::at(
-                base + found.rva as usize,
-                base + found.target.push_child_rva as usize,
-                base + found.target.into_any_rva as usize,
-            )
-            .with_text(base + text.rva as usize)
-            .with_styling(element::Styling::at(
-                base + styling.rva as usize,
-                base + styling.target.interactivity_rva as usize,
-                base + styling.target.default_style_rva as usize,
-                base + styling.target.alloc_rva as usize,
-            ))
-            .with_layout()
-        };
+        let builders = card_builders(scan, base)?;
         let times = call_times::start().map_err(|e| format!("no thread: {e}"))?;
         let out: crate::hooks::guard::LogFn =
             std::sync::Arc::new(|line: &str| Logger::from_env().log(line));

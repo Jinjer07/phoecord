@@ -6,6 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- macOS: VoicePing's `others`, the card on a call member's voice row with their lost packets and jitter, can be tried with `PHOECORD_MAC_TRY=voice_ping,voice_ping_others` (#1657). Not tried live.
 - macOS: CallTimer's hover card on users in voice can be tried with `PHOECORD_MAC_TRY=call_timer_card` (#1657). The layer it is drawn on is found in the files of Stable 2.0.102170 and Canary 2.0.102275 to 2.0.102346, not tried live.
 - macOS: UserVoiceShow's voice badge in the member list can have its tooltip (the server and the channel) and its click, which opens the channel, to try with `PHOECORD_MAC_TRY=user_voice_show,voice_marks` (#1657). Only for channels you see yourself. Found in the files of Stable 2.0.102170 and Canary 2.0.102275 to 2.0.102346, not tried live.
 - macOS: VoicePing can be tried with `PHOECORD_MAC_TRY=voice_ping` (#1657): your ping to the voice server above the voice panel, with its graph and its warning. What `others` shows of the other people in the call is not on macOS yet. Found in the files of Canary 2.0.102346, not tried live.

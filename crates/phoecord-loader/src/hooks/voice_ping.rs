@@ -295,10 +295,16 @@ impl crate::hooks::voice_user_row::Part for MemberCard {
 }
 
 /// The same card in Discord's new channel list, over the layer on each row.
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 pub struct MemberLayer(pub MemberCard);
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 impl crate::hooks::voice_row_over::Layer for MemberLayer {
     unsafe fn draw(&self, user: Option<u64>, out: usize) {
         // SAFETY: forwarded from the caller's contract.

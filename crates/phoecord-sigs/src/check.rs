@@ -327,10 +327,6 @@ const WINDOWS_ONLY: &[&str] = &[
     "go_live",
     "go_live_cameras",
     "self_mute",
-    // VoicePing's `others` (`hooks::voice_gateway`): the voice engine's packets are read on
-    // Windows only.
-    "voice gateway text",
-    "voice_gateway",
     "attach button",
     "modifier state",
     "modifier_update",

@@ -4,8 +4,8 @@
 //! [`ProcessMemory`] (a wrong guess is a refused read, never a fault), and hands it on unchanged
 //! with every argument as it came. What it says goes to [`crate::voice_quality`].
 //!
-//! Windows x64 only, like the rest of VoicePing. Static on Canary 2.0.102280 and Stable
-//! 2.0.102170: not seen live yet.
+//! Windows x64 and macOS arm64, where `out` is in `x8` ([`crate::hooks::out_first`]). Static on
+//! Canary 2.0.102280 and Stable 2.0.102170, on macOS also Canary 2.0.102346: not seen live yet.
 
 use crate::hook::{HookError, HookSet};
 use crate::hooks::ProcessMemory;
@@ -87,8 +87,9 @@ pub unsafe fn prepare(set: &mut HookSet, target: usize) -> Result<(), HookError>
     }
     // SAFETY: forwarded from the caller's contract; `decode` takes the decoder's words and passes
     // them all on.
-    let hook = unsafe { set.add(target as *const (), decode as DecodeFn as *const ()) }?;
-    ORIGINAL.store(hook.original() as usize, Ordering::Release);
+    let original =
+        unsafe { crate::hooks::out_first::add(set, target, decode as DecodeFn as usize) }?;
+    ORIGINAL.store(original, Ordering::Release);
     Ok(())
 }
 
