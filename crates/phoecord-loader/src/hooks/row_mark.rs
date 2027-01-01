@@ -1,4 +1,5 @@
-//! A tooltip and a click on a mark PhoeCord adds to a member's row (Discord 2.0.x, Windows):
+//! A tooltip and a click on a mark PhoeCord adds to a member's row (Discord 2.0.x, Windows
+//! and macOS):
 //! UserVoiceShow's voice badge, which says where the member is and opens the channel.
 //!
 //! The rows are the client's UI nodes ([`super::member_nodes`]). The tooltip is the client's own,
@@ -12,7 +13,13 @@
 //! The client counts the references to a message and would free it with its own allocator, so each
 //! is made with a reference that is never given back: one small box for a user, for as long as
 //! Discord runs.
-#![cfg_attr(not(all(windows, target_arch = "x86_64")), allow(dead_code))]
+#![cfg_attr(
+    not(any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    )),
+    allow(dead_code)
+)]
 
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
@@ -35,18 +42,45 @@ struct VTable {
     drop: usize,
     size: usize,
     align: usize,
-    type_id: extern "C" fn(*mut [u8; 16], usize) -> *mut [u8; 16],
+    type_id: TypeIdFn,
 }
 
+/// `type_id(out, value) -> out`.
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+type TypeIdFn = extern "C" fn(*mut [u8; 16], usize) -> *mut [u8; 16];
+/// The same with `out` in `x8`, as a C function has it for a struct over two words.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+type TypeIdFn = extern "C" fn(usize) -> ThreeWords;
+
+/// A value returned through `x8`: a `SmolStr`, or the room a `type_id` fills the first two of.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[repr(C)]
+struct ThreeWords([std::mem::MaybeUninit<u64>; 3]);
+
 /// A type of nobody's: 16 random bytes, which the client compares with its own types' hashes.
-const TYPE: [u8; 16] = [
+static TYPE: [u8; 16] = [
     0x5e, 0x1b, 0xc7, 0x42, 0x90, 0x3d, 0xf8, 0x6a, 0x27, 0xb4, 0x0c, 0xe9, 0x71, 0xd6, 0x83, 0x3f,
 ];
 
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 extern "C" fn type_id(out: *mut [u8; 16], _: usize) -> *mut [u8; 16] {
     // SAFETY: the caller's room for the 16 bytes a `type_id` returns.
     unsafe { out.write_unaligned(TYPE) };
     out
+}
+
+/// Writes the 16 bytes only: the client gives no room for more.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[unsafe(naked)]
+extern "C" fn type_id(_: usize) -> ThreeWords {
+    std::arch::naked_asm!(
+        "adrp x9, {id}@PAGE",
+        "add x9, x9, {id}@PAGEOFF",
+        "ldp x9, x10, [x9]",
+        "stp x9, x10, [x8]",
+        "ret",
+        id = sym TYPE,
+    )
 }
 
 static VTABLE: VTable = VTable {
@@ -91,10 +125,16 @@ unsafe fn user_of(message: usize) -> Option<u64> {
     }
 }
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 pub use install::{dress, prepare, ready};
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 mod install {
     use super::{message, user_of};
     use crate::hook::{HookError, HookSet};
@@ -106,7 +146,11 @@ mod install {
     /// `tooltip(node, &text, 0, 0, 0) -> node`, moving the text.
     type TooltipFn =
         unsafe extern "C" fn(*mut c_void, *const [u8; 24], u8, usize, u32) -> *mut c_void;
+    /// `string(ptr, len)`, returned through `x8`.
+    #[cfg(target_os = "macos")]
+    type StringFn = unsafe extern "C" fn(*const u8, usize) -> super::ThreeWords;
     /// `string(out, ptr, len) -> out`.
+    #[cfg(windows)]
     type StringFn = unsafe extern "C" fn(*mut [u8; 24], *const u8, usize) -> *mut [u8; 24];
     /// `node_mut(&mut node) -> *mut Node`.
     type NodeMutFn = unsafe extern "C" fn(*mut *mut c_void) -> *mut u8;
@@ -191,12 +235,16 @@ mod install {
         let Some(state) = STATE.get().filter(|_| READY.load(Ordering::Acquire)) else {
             return node;
         };
+        #[cfg(windows)]
         let mut words = [0u8; 24];
         // SAFETY: the caller's contract; the string is the client's own, which the tooltip takes
         // over, and the message goes into the empty field of a node nobody else holds yet.
         unsafe {
+            #[cfg(windows)]
             (state.string)(&raw mut words, text.as_ptr(), text.len());
-            node = (state.tooltip)(node, &raw const words, 0, 0, 0);
+            #[cfg(target_os = "macos")]
+            let words = (state.string)(text.as_ptr(), text.len());
+            node = (state.tooltip)(node, (&raw const words).cast(), 0, 0, 0);
             if node.is_null() {
                 return node;
             }
@@ -260,10 +308,19 @@ mod tests {
             assert_eq!(held.weak, 1);
             let vtable = &*(first[1] as *const VTable);
             assert_eq!((vtable.drop, vtable.size, vtable.align), (0, 8, 8));
-            let mut id = [0u8; 16];
-            let out = &raw mut id;
-            assert_eq!((vtable.type_id)(out, first[0] + 16), out);
-            assert_eq!(id, TYPE);
+            #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+            {
+                let mut id = [0u8; 16];
+                let out = &raw mut id;
+                assert_eq!((vtable.type_id)(out, first[0] + 16), out);
+                assert_eq!(id, TYPE);
+            }
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            {
+                let id = (vtable.type_id)(first[0] + 16).0;
+                let id = [id[0], id[1]].map(|half| half.assume_init().to_le_bytes());
+                assert_eq!(id.concat(), TYPE);
+            }
         }
     }
 

@@ -196,7 +196,12 @@ pub struct RowFlags {
 /// [`pieces`] from the voice `badge` and what the proxy said of the row, as far as `on` asks. A
 /// platform or status this build does not know is left out. `crowned`: the client draws its crown
 /// on the owner's row, which then gets no tag, as on Windows.
-pub fn row_pieces(row: &WireRow, on: RowFlags, badge: Option<Badge>, crowned: bool) -> Vec<Piece> {
+pub fn row_pieces(
+    row: &WireRow,
+    on: RowFlags,
+    badge: Option<(Badge, Option<Hint>)>,
+    crowned: bool,
+) -> Vec<Piece> {
     let marks: &[Icon] = if on.timeouts && row.timed_out {
         &[Icon::Timeout]
     } else {
@@ -219,7 +224,6 @@ pub fn row_pieces(row: &WireRow, on: RowFlags, badge: Option<Badge>, crowned: bo
         text: text.clone(),
         color: *color,
     });
-    let badge = badge.map(|badge| (badge, None));
     pieces(badge, marks, tag.as_ref(), &platforms)
 }
 
@@ -723,7 +727,6 @@ mod install {
         });
         for piece in pieces {
             // A piece with a hint is a node of its own, which is what gets the tooltip.
-            #[cfg(windows)]
             if let (Some(svg), Some(path), Some(hint)) = (state.svg, piece.icon, &piece.hint) {
                 // SAFETY: as below; the node is PhoeCord's own until the row takes it.
                 let next = unsafe {
@@ -1060,6 +1063,7 @@ mod tests {
                 ("toaster".into(), "online".into()),
             ],
             tag: Some(("[Admin]".into(), 0x00FF00)),
+            place: None,
         };
         assert!(row_pieces(&row, RowFlags::default(), None, false).is_empty());
         let on = RowFlags {
@@ -1077,7 +1081,7 @@ mod tests {
         };
         let badge = Badge::of(None);
         assert_eq!(
-            row_pieces(&row, on, Some(badge), false),
+            row_pieces(&row, on, Some((badge, None)), false),
             pieces(
                 Some((badge, None)),
                 &[Icon::Timeout],
@@ -1087,7 +1091,7 @@ mod tests {
         );
         let none = WireRow::default();
         assert_eq!(
-            row_pieces(&none, on, Some(badge), false),
+            row_pieces(&none, on, Some((badge, None)), false),
             pieces(Some((badge, None)), &[], None, &[])
         );
         // The client's crown on the owner's row stands for the tag.
