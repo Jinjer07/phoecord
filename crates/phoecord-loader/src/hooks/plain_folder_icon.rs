@@ -27,6 +27,9 @@
 //! under the panic guard (a panic switches it off for good: the stock grid runs). The layer and
 //! icon hooks are not installed then.
 //!
+//! On macOS (arm64, #1657) a closed folder is always drawn as an open one, without the picture to
+//! fall back on ([`mac`]).
+//!
 //! Not checked live: how the picture looks (an image layer draws the SVG in its own colours, not
 //! the folder's) and the folder's look while it opens (`slide`). Off until
 //! `[plugins.plain_folder_icon] enabled = true`. Read when the client starts: a change needs a
@@ -604,6 +607,167 @@ mod install {
         unsafe {
             (pic.source)(ours.0.as_mut_ptr(), ICON.as_ptr(), ICON.len());
             (pic.layer)(out, this, ours.0.as_ptr())
+        }
+    }
+}
+
+/// The closed folder on macOS arm64. The renderer's call of the grid for a closed folder is known by
+/// the address it returns to, and what the open folder's builder takes is there at that call
+/// (`phoecord_sigs::locate::folder_icon::ClosedCall`): a few instructions before the grid send that
+/// one call on to the builder. Every other call, a folder that opens or closes included, runs the
+/// grid as it came.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub mod mac {
+    use crate::hook::{HookError, HookSet};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Where the closed folder's call returns to; 0, which no call does, until [`prepare`].
+    static RET: AtomicUsize = AtomicUsize::new(0);
+    static PROPS: AtomicUsize = AtomicUsize::new(0);
+    static BUILD: AtomicUsize = AtomicUsize::new(0);
+    static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+
+    /// The open folder's builder, as addresses in this process.
+    #[derive(Clone, Copy, Debug)]
+    pub struct Closed {
+        pub build: usize,
+        pub ret: usize,
+        /// The builder's props, from the slot its result goes to.
+        pub props: isize,
+    }
+
+    /// The grid's entry: `grid(x8: out, .., s0: slide, .., [sp]: name's length, [sp + 8]: cx)`. For
+    /// the closed folder's call `build(x8: out, x0: out + props, x1: &cx)` runs in its place and
+    /// returns to the renderer. `x16` and `x17` are free at a function's entry.
+    #[unsafe(naked)]
+    unsafe extern "C" fn entry() {
+        std::arch::naked_asm!(
+            "adrp x16, {ret}@PAGE",
+            "ldr x16, [x16, {ret}@PAGEOFF]",
+            "cmp x30, x16",
+            "b.ne 2f",
+            "fmov w16, s0",
+            "cbnz w16, 2f",
+            "adrp x16, {props}@PAGE",
+            "ldr x16, [x16, {props}@PAGEOFF]",
+            "add x0, x8, x16",
+            "add x1, sp, #8",
+            "adrp x16, {build}@PAGE",
+            "ldr x16, [x16, {build}@PAGEOFF]",
+            "br x16",
+            "2:",
+            "adrp x16, {original}@PAGE",
+            "ldr x16, [x16, {original}@PAGEOFF]",
+            "br x16",
+            ret = sym RET,
+            props = sym PROPS,
+            build = sym BUILD,
+            original = sym ORIGINAL,
+        );
+    }
+
+    /// Adds the detour of the grid at `grid` to `set`.
+    ///
+    /// # Safety
+    /// `grid` must be the folder grid of this image, taking the badge's name, and `closed` what the
+    /// structural locator read from its renderer, both as addresses in this process.
+    pub unsafe fn prepare(set: &mut HookSet, grid: usize, closed: Closed) -> Result<(), HookError> {
+        PROPS.store(closed.props.cast_unsigned(), Ordering::Release);
+        BUILD.store(closed.build, Ordering::Release);
+        // SAFETY: forwarded from the caller's contract; the detour jumps on with every argument as
+        // it came, or to the builder with what the renderer itself hands it.
+        let hook = unsafe { set.add(grid as *const (), entry as *const ()) }?;
+        ORIGINAL.store(hook.original() as usize, Ordering::Release);
+        RET.store(closed.ret, Ordering::Release);
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        // `_phoecord_test_folder(out, cx, slide)` calls the grid as the renderer does, from two
+        // places: the closed folder's, which returns to `_phoecord_test_folder_closed`, when `x2`
+        // is zero, and another one.
+        std::arch::global_asm!(
+            ".text",
+            ".p2align 2",
+            ".globl _phoecord_test_folder",
+            "_phoecord_test_folder:",
+            "sub sp, sp, #32",
+            "stp x29, x30, [sp, #16]",
+            "mov x8, x0",
+            "mov x9, #24",
+            "stp x9, x1, [sp]",
+            "mov x0, #7",
+            "mov x1, #8",
+            "cbnz x2, 3f",
+            "bl {entry}",
+            ".globl _phoecord_test_folder_closed",
+            "_phoecord_test_folder_closed:",
+            "b 4f",
+            "3:",
+            "bl {entry}",
+            "4:",
+            "ldp x29, x30, [sp, #16]",
+            "add sp, sp, #32",
+            "ret",
+            entry = sym entry,
+        );
+
+        unsafe extern "C" {
+            fn phoecord_test_folder(out: *mut [usize; 3], cx: usize, elsewhere: usize, slide: f32);
+            fn phoecord_test_folder_closed();
+        }
+
+        /// What the builder was given: 1, its props and the context its second argument points to.
+        #[unsafe(naked)]
+        unsafe extern "C" fn build() {
+            std::arch::naked_asm!(
+                "ldr x9, [x1]",
+                "mov x10, #1",
+                "stp x10, x0, [x8]",
+                "str x9, [x8, #16]",
+                "ret",
+            );
+        }
+
+        /// What the grid was given: 2, its first argument and the context on the stack.
+        #[unsafe(naked)]
+        unsafe extern "C" fn grid() {
+            std::arch::naked_asm!(
+                "ldr x9, [sp, #8]",
+                "mov x10, #2",
+                "stp x10, x0, [x8]",
+                "str x9, [x8, #16]",
+                "ret",
+            );
+        }
+
+        #[test]
+        fn only_a_closed_folder_is_drawn_as_an_open_one() {
+            BUILD.store(build as *const () as usize, Ordering::Release);
+            ORIGINAL.store(grid as *const () as usize, Ordering::Release);
+            PROPS.store((-0x20isize).cast_unsigned(), Ordering::Release);
+            let call = |elsewhere, slide| {
+                let mut out = [0; 3];
+                let at = &raw mut out;
+                // SAFETY: the stand-ins above write the three words of `out`.
+                unsafe { phoecord_test_folder(at, 0x55, elsewhere, slide) };
+                (out, at as usize)
+            };
+            // Nothing is taken over before the address is known.
+            assert_eq!(call(0, 0.0).0, [2, 7, 0x55]);
+            RET.store(
+                phoecord_test_folder_closed as *const () as usize,
+                Ordering::Release,
+            );
+            let (drawn, out) = call(0, 0.0);
+            assert_eq!(drawn, [1, out - 0x20, 0x55]);
+            // A folder that opens, and a call from another place.
+            assert_eq!(call(0, 0.5).0, [2, 7, 0x55]);
+            assert_eq!(call(1, 0.0).0, [2, 7, 0x55]);
+            RET.store(0, Ordering::Release);
         }
     }
 }
