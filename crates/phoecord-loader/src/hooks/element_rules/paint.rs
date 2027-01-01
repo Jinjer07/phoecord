@@ -465,6 +465,14 @@ fn restyle(quad: &mut Quad, host: &Quad, prop: &Prop) {
                 quad.put(solid, tint(under, *color));
             }
         }
+        Prop::BackgroundOpaque(color) => {
+            let (background, solid) = (host.shape.background, host.shape.solid());
+            let under = host.get(solid);
+            if host.bytes[background..background + 4] == [0; 4] && super::layout::see_through(under)
+            {
+                quad.put(solid, super::layout::opaque(*color));
+            }
+        }
         Prop::BorderColor(_) | Prop::Edge(Edges::BorderWidth, ..) if quad.bordered() => {
             put(quad, prop);
         }

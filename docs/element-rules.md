@@ -105,6 +105,7 @@ Example, for a short title bar: `#phoecord-title-buttons { top: 90px; }` or `#ph
 |---|---|---|
 | `background: #16181d`, `background: rgb(22 24 29 / 50%)` | yes | any colour `[colors]` reads |
 | `background-tint: #ffffff20` | yes | the colour of a solid background Discord set itself, its alpha times the tint's, whatever rules set before: the hover and selection fills Discord's components draw keep their states and fades. On a container or `::box` |
+| `background-opaque: #1a1a1e` | yes | the colour, opaque, in place of a solid background Discord set itself that lets what is behind it show through; an opaque background, a gradient or none stays. On a container or `::box` |
 | `backdrop-filter: blur(20px)`, `backdrop-filter: none` | yes | on a container whose selector is IDs alone: what lies behind its own box is blurred, inside its `border-radius`, and its background is painted over it, so give it a see-through one. A box with no background gets an almost invisible one, so that it is painted at all. `none` turns a blur off. Only `blur(<length>)`, no other filter. Needs Discord's effect layers, found on Windows, Linux and macOS (the log says when they are missing) |
 | `color: #fff` | yes | on a container, also the text painted inside it, unless its `:hover` sets a colour; on `svg`, the icon |
 | `border: 2px solid #333`, `border: 1px solid rgb(83, 96, 121)` | yes | solid only |

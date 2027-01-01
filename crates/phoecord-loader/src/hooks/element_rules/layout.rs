@@ -951,7 +951,7 @@ unsafe fn hover_box(
         }
         if props
             .iter()
-            .all(|prop| matches!(prop, Prop::BackgroundTint(_)))
+            .all(|prop| matches!(prop, Prop::BackgroundTint(_) | Prop::BackgroundOpaque(_)))
         {
             return None;
         }
@@ -1082,6 +1082,16 @@ fn backdrop_background(style: &Style) {
     }
 }
 
+/// Whether a solid colour lets what is behind it show through, and is seen at all.
+pub(super) fn see_through(colour: [f32; 4]) -> bool {
+    colour[3] > 0.0 && colour[3] < 1.0
+}
+
+/// `color` with its alpha at one.
+pub(super) fn opaque(color: crate::theme::Hsla) -> [f32; 4] {
+    [color.h, color.s, color.l, 1.0]
+}
+
 /// Writes `props` into a `StyleRefinement`, a tint over `under`.
 fn write<'a>(style: &Style, under: Option<[f32; 4]>, props: impl IntoIterator<Item = &'a Prop>) {
     let at = style.at;
@@ -1100,6 +1110,11 @@ fn write<'a>(style: &Style, under: Option<[f32; 4]>, props: impl IntoIterator<It
             Prop::BackgroundTint(color) => {
                 if let Some(under) = under {
                     style.solid_background(tint(under, *color));
+                }
+            }
+            Prop::BackgroundOpaque(color) => {
+                if under.is_some_and(see_through) {
+                    style.solid_background(opaque(*color));
                 }
             }
             Prop::TextColor(color) => style.hsla(at.text_color, hsla(*color)),
@@ -1379,6 +1394,33 @@ pub(crate) mod tests {
         style.solid_background([0.5, 0.5, 0.5, 0.4]);
         backdrop_background(&style);
         assert_eq!(style.solid(), Some([0.5, 0.5, 0.5, 0.4]));
+    }
+
+    /// `background-opaque` fills only a see-through solid background Discord set: an opaque one
+    /// and a clear one (a zeroed refinement reads as one) stay.
+    #[test]
+    fn an_opaque_background_replaces_only_a_see_through_one() {
+        let at = offsets();
+        let fill = Prop::BackgroundOpaque(crate::theme::Hsla {
+            h: 0.6,
+            s: 0.1,
+            l: 0.1,
+            a: 0.5,
+        });
+        for (own, after) in [
+            (Some([0.0, 0.0, 0.2, 0.3]), Some([0.6, 0.1, 0.1, 1.0])),
+            (Some([0.9, 0.5, 0.4, 1.0]), Some([0.9, 0.5, 0.4, 1.0])),
+            (Some([0.0, 0.0, 0.0, 0.0]), Some([0.0, 0.0, 0.0, 0.0])),
+        ] {
+            let mut bytes = vec![0u8; 0x280];
+            // SAFETY: a buffer of `at.bytes` bytes.
+            let style = unsafe { Style::at(bytes.as_mut_ptr(), at) };
+            if let Some(own) = own {
+                style.solid_background(own);
+            }
+            write(&style, style.solid(), [&fill]);
+            assert_eq!(style.solid(), after, "{own:?}");
+        }
     }
 
     /// A tint recolours only a solid background Discord set, its alpha times the tint's; a flex

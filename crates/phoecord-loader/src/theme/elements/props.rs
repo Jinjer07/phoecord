@@ -20,6 +20,9 @@ pub enum Prop {
     /// The color of a solid background Discord set itself, its alpha times
     /// the tint's.
     BackgroundTint(Color),
+    /// This colour, opaque, in place of a solid background Discord set itself that lets what is
+    /// behind it show through; an opaque one, a gradient or none stays.
+    BackgroundOpaque(Color),
     /// How far what lies behind a container's own box is blurred, from
     /// `backdrop-filter: blur(<length>)`; `none` is a length of zero.
     BackdropFilter(Len),
@@ -232,6 +235,7 @@ pub(crate) fn declaration(name: &str, text: &str) -> Result<Vec<Prop>, String> {
     let prop = match name {
         "background" | "background-color" => Prop::Background(color(one()?)?),
         "background-tint" => Prop::BackgroundTint(color(one()?)?),
+        "background-opaque" => Prop::BackgroundOpaque(color(one()?)?),
         "color" => Prop::TextColor(color(one()?)?),
         "border-color" => Prop::BorderColor(color(one()?)?),
         "border" => {
@@ -468,8 +472,9 @@ impl Edges {
 /// do anything. The loader leaves out the rest.
 pub(crate) const fn accepts(target: Target, block: Block, prop: &Prop) -> bool {
     use Prop::{
-        AxisGap, BackdropFilter, Background, BackgroundTint, BorderColor, Content, Edge,
-        FontFamily, FontSize, FontWeight, Gap, Hidden, LineHeight, Position, Size, TextColor,
+        AxisGap, BackdropFilter, Background, BackgroundOpaque, BackgroundTint, BorderColor,
+        Content, Edge, FontFamily, FontSize, FontWeight, Gap, Hidden, LineHeight, Position, Size,
+        TextColor,
     };
     let rectangle = matches!(
         prop,
@@ -501,7 +506,9 @@ pub(crate) const fn accepts(target: Target, block: Block, prop: &Prop) -> bool {
         }
         (Target::Text | Target::Icon, Block::Set) => matches!(prop, TextColor(_)),
         (Target::Image, Block::Set) => matches!(prop, Edge(Edges::Radius, ..)),
-        (Target::Box, Block::Set) => rectangle || matches!(prop, BackgroundTint(_)),
+        (Target::Box, Block::Set) => {
+            rectangle || matches!(prop, BackgroundTint(_) | BackgroundOpaque(_))
+        }
         (Target::Before | Target::After, Block::Set) => {
             rectangle
                 || font
