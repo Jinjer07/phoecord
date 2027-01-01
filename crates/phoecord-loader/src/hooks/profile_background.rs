@@ -383,7 +383,11 @@ pub const CARD_ID: &str = "phoecord-profile-card";
 /// above the name and its fill pinned under the banner, `div:nth-child(1)`, which loses whatever
 /// background it has: its colour is no solid one a tint reaches), seen live on Stable 2.0.102170.
 /// A banner picture of the person's own is an element of its own, painted over, so it stays.
+/// The theme layer's own `profile-theme` is cleared too: the animated background's rule that makes
+/// a see-through one opaque ([`crate::backdrop::settings_layer_css`]) is read before these, and
+/// would hide the picture under it.
 pub const RULES: &str = "\
+#phoecord-profile-card #profile-theme, \
 #phoecord-profile-card #profile-reveal, #phoecord-profile-card #profile-card-reveal, \
 #phoecord-profile-card #profile, #phoecord-profile-card #profile-body, \
 #phoecord-profile-card #profile-banner, \
@@ -811,7 +815,7 @@ mod tests {
         assert!(read.problems.is_empty(), "{:?}", read.problems);
         // One for each selector, and the `::box` one that keeps the paint hook on for the full
         // profile's panel.
-        assert_eq!(read.dark.rules.len(), 9, "one rule for each selector");
+        assert_eq!(read.dark.rules.len(), 10, "one rule for each selector");
     }
 
     /// Byte-addressed memory of a test.
