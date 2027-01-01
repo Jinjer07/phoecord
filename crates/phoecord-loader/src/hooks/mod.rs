@@ -462,6 +462,9 @@ pub mod settings_host;
 pub mod settings_menu;
 #[cfg(native_hooks)]
 pub mod settings_page;
+/// Keeps the settings sidebar in place when a row of PhoeCord's is clicked.
+#[cfg(windows)]
+pub mod settings_scroll;
 /// PhoeCord's section in the settings sidebar (task 2.3.24).
 #[cfg(native_hooks)]
 pub mod settings_sidebar;

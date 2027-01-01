@@ -1113,10 +1113,27 @@ unsafe extern "C-unwind" fn forward<const PAGE: u8, const SLOT: usize>(
     if stayed.unwrap_or(false) {
         return 0;
     }
+    // The client's click of a row of PhoeCord's goes to the carrier page, which may open its
+    // sub-pages above the section or scroll to its row: the sidebar is held where it was.
+    #[cfg(windows)]
+    let hold = PAGE != 0
+        && std::panic::catch_unwind(|| {
+            crate::hooks::settings_scroll::before_click(&ProcessMemory, window)
+        })
+        .is_ok();
     let client = CLIENT_CALLS[SLOT].load(Ordering::Acquire);
     // SAFETY: a wrapper is only installed after `wrappers` stored the client's own function for
     // this slot, which takes what the wrapper was given.
-    unsafe { std::mem::transmute::<usize, CallFn>(client)(data, window, app, fourth) }
+    let answer =
+        unsafe { std::mem::transmute::<usize, CallFn>(client)(data, window, app, fourth) };
+    #[cfg(windows)]
+    if hold {
+        let _ = std::panic::catch_unwind(|| {
+            // SAFETY: still the click, on the client's UI thread, outside a draw.
+            unsafe { crate::hooks::settings_scroll::after_click(&ProcessMemory) }
+        });
+    }
+    answer
 }
 
 fn calls<const PAGE: u8>() -> [usize; 3] {
@@ -1205,6 +1222,11 @@ pub unsafe fn prepare(
     host: Arc<Host>,
     log: LogFn,
 ) -> Result<(), HookError> {
+    let scroll = crate::hooks::settings_scroll::prepare(list_function);
+    log(&match scroll {
+        Some(slot) => format!("settings sidebar: the design table's list method at {slot:#x}"),
+        None => "settings sidebar: scroll hold off (the list method's slot is not read)".into(),
+    });
     keep_state(sidebar, host, log)?;
     // SAFETY: forwarded from the caller's contract; `entry` restores every argument register
     // and jumps to the original with the stack as it was.
@@ -1412,8 +1434,9 @@ fn alloc_near(near: usize) -> Option<usize> {
     None
 }
 
-/// The list is the fourth argument. Four pushes and `sub rsp, 0x28` leave the stack aligned for
-/// the call; the original is then jumped to, so its stack arguments are where it looks for them.
+/// The list is the fourth argument, the design system's state the second (`rdx`, left as the
+/// function got it). Four pushes and `sub rsp, 0x28` leave the stack aligned for the call; the
+/// original is then jumped to, so its stack arguments are where it looks for them.
 #[cfg(windows)]
 #[unsafe(naked)]
 unsafe extern "C" fn entry() {
@@ -1431,9 +1454,22 @@ unsafe extern "C" fn entry() {
         "pop rdx",
         "pop rcx",
         "jmp qword ptr [rip + {original}]",
-        hook = sym on_entry,
+        hook = sym on_function_entry,
         original = sym ORIGINAL,
     );
+}
+
+/// [`on_entry`] for the list function's entry, which also gets the design system's state, vtable
+/// and table (its second argument, still in `rdx`) for the scroll hold.
+#[cfg(windows)]
+extern "C" fn on_function_entry(list: usize, triple: usize) {
+    if let Some(state) = STATE.get() {
+        let log = &state.log;
+        let _ = std::panic::catch_unwind(|| {
+            crate::hooks::settings_scroll::note_table(triple, &|line| log(line))
+        });
+    }
+    on_entry(list);
 }
 
 /// What a settings search needs from the sidebar's render
