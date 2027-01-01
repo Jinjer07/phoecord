@@ -13,7 +13,7 @@ import { tr } from "./tr.ts";
 export type { Guide, GuideBlock, GuideSection } from "./types.ts";
 
 /** The release and the day the guides were last checked against. */
-export const CHECKED = { version: "1.6.26", date: "2026-12-31" };
+export const CHECKED = { version: "1.6.27", date: "2027-01-01" };
 
 /** The order on the list; the home page shows the first nine. */
 const ORDER = [
@@ -45,7 +45,7 @@ export const GUIDE_WORDS = {
     back: "All guides",
     more: "More guides",
     questions: "Questions",
-    checked: "Checked against PhoeCord {v}, 28 December 2026.",
+    checked: "Checked against PhoeCord {v}, 1 January 2027.",
     note: "Modifying the Discord client is against Discord's Terms of Service, as with Vencord and every other client mod.",
     download: "Download PhoeCord",
     help: "Ask in our Discord",
@@ -59,7 +59,7 @@ export const GUIDE_WORDS = {
     back: "Все инструкции",
     more: "Другие инструкции",
     questions: "Вопросы",
-    checked: "Сверено с PhoeCord {v} 28 декабря 2026 года.",
+    checked: "Сверено с PhoeCord {v} 1 января 2027 года.",
     note: "Модификация клиента Discord нарушает Условия использования Discord, как Vencord и любой другой мод.",
     download: "Скачать PhoeCord",
     help: "Спросить в нашем Discord",
@@ -73,7 +73,7 @@ export const GUIDE_WORDS = {
     back: "Tüm rehberler",
     more: "Diğer rehberler",
     questions: "Sorular",
-    checked: "PhoeCord {v} ile karşılaştırılarak kontrol edildi, 28 Aralık 2026.",
+    checked: "PhoeCord {v} ile karşılaştırılarak kontrol edildi, 1 Ocak 2027.",
     note: "Discord istemcisini değiştirmek, Vencord ve diğer tüm istemci modlarında olduğu gibi, Discord'un Hizmet Koşulları'na aykırıdır.",
     download: "PhoeCord'u indir",
     help: "Discord sunucumuzda sor",

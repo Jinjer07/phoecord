@@ -1,6 +1,6 @@
 # Plugins
 
-Checked against the code on 2026-12-25 (1.6.0; what 1.6.1 to 1.6.26 changed, and the settings, defaults and limits the rows name, on 2026-12-29) and against Vencord's plugin list on 2026-11-23 (173 entries). The site's tests check that every plugin registered in the code has a row here that starts with "done" or "partial". AlwaysTrust, NoUnblockToJump and ShowAllMessageButtons have no card on the Plugins page: they are switched in `config.toml`.
+Checked against the code on 2026-12-25 (1.6.0; what 1.6.1 to 1.6.27 changed, and the settings, defaults and limits the rows name, on 2026-12-29) and against Vencord's plugin list on 2026-11-23 (173 entries). The site's tests check that every plugin registered in the code has a row here that starts with "done" or "partial". AlwaysTrust, NoUnblockToJump and ShowAllMessageButtons have no card on the Plugins page: they are switched in `config.toml`.
 
 **Checked by test.** A row that ends so has a scenario test (`cargo test -p phoecord-proxy --test scenarios`): the real plugin chain between a stand-in client and a stand-in Discord. It says the plugin's traffic does what the row says on made-up data; it is not the same as seen live, and it says nothing about what is drawn.
 
