@@ -204,7 +204,14 @@ enum Spot {
 /// the overlay, though the overlay already waited three seconds after the stack's last draw. So
 /// once the stack has drawn, the overlay stays off for the run; before that it waits for the
 /// call's first seconds, as the first render of a call can come before the stack's.
-fn choose(armed: bool, drew_now: bool, ever: bool, refused: bool, call_from: u32, now: u32) -> Spot {
+fn choose(
+    armed: bool,
+    drew_now: bool,
+    ever: bool,
+    refused: bool,
+    call_from: u32,
+    now: u32,
+) -> Spot {
     if !armed {
         return Spot::Overlay;
     }
@@ -391,12 +398,24 @@ mod tests {
         // A render without the stack, long after it last drew (Luna's two timers).
         assert_eq!(choose(true, false, true, false, 5, 60_000), Spot::Nowhere);
         // The call's first render, before the stack's first draw.
-        assert_eq!(choose(true, false, false, false, 1_000, 1_000), Spot::Nowhere);
-        assert_eq!(choose(true, false, false, false, 1_000, 3_500), Spot::Nowhere);
+        assert_eq!(
+            choose(true, false, false, false, 1_000, 1_000),
+            Spot::Nowhere
+        );
+        assert_eq!(
+            choose(true, false, false, false, 1_000, 3_500),
+            Spot::Nowhere
+        );
         // The stack never drew in the call's first seconds: the overlay takes over.
-        assert_eq!(choose(true, false, false, false, 1_000, 4_000), Spot::Overlay);
+        assert_eq!(
+            choose(true, false, false, false, 1_000, 4_000),
+            Spot::Overlay
+        );
         // The stack refused the time: the overlay, except in a render where it drew.
-        assert_eq!(choose(true, false, true, true, 1_000, 60_000), Spot::Overlay);
+        assert_eq!(
+            choose(true, false, true, true, 1_000, 60_000),
+            Spot::Overlay
+        );
         assert_eq!(choose(true, true, true, true, 1_000, 60_000), Spot::Stack);
     }
 
