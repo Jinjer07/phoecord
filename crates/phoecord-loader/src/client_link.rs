@@ -16,8 +16,8 @@
 //! running client is handed the link by LaunchServices, as a click on a `discord://` link in
 //! another app does: `open -a <this client's .app> <link>` ([`mac_arguments`]), which both builds
 //! take through their `application:openURLs:` (Stable 2.0.102170, Canary 2.0.102275). Only
-//! ChannelTabs' bookmarks go that way, behind `PHOECORD_MAC_TRY=channel_tabs`, until it has run on
-//! a Mac. Seen live on Windows Stable 2.0.102170 (UserVoiceShow's badge, 2026-12-29).
+//! ChannelTabs' bookmarks and the click on UserVoiceShow's badge go that way, behind
+//! `PHOECORD_MAC_TRY=channel_tabs` and `voice_marks`, until they have run on a Mac. Seen live on Windows Stable 2.0.102170 (UserVoiceShow's badge, 2026-12-29).
 
 use phoecord_core::client_link::{ClientLink, ClientPlace};
 use phoecord_transport::client_link::{Asked, ClientLinkSink, on_screen};
@@ -106,17 +106,26 @@ impl ClientLinkSink for Here {
     }
 }
 
-/// macOS: hands ChannelTabs' bookmark to the running client by `open` ([`mac_arguments`]). Any
-/// other plugin's link is refused, as before; so is the bookmark until a live test names
-/// `channel_tabs` in `PHOECORD_MAC_TRY`.
-fn mac_go(plugin: &str, asked: &Asked) -> Result<(), String> {
-    if plugin != phoecord_plugins::channel_tabs::PLUGIN_ID {
-        return Err("opening a link in the client works on Windows only".into());
+/// The name in `skip::NOT_RUN_ON_MAC` of what opens `plugin`'s links on macOS: ChannelTabs'
+/// bookmarks and the click on UserVoiceShow's badge.
+fn mac_part(plugin: &str) -> Option<&'static str> {
+    match plugin {
+        phoecord_plugins::channel_tabs::PLUGIN_ID => Some("channel_tabs"),
+        "user_voice_show" => Some("voice_marks"),
+        _ => None,
     }
+}
+
+/// macOS: hands a link of [`mac_part`]'s plugins to the running client by `open`
+/// ([`mac_arguments`]), once `PHOECORD_MAC_TRY` names the part. Any other plugin's is refused.
+fn mac_go(plugin: &str, asked: &Asked) -> Result<(), String> {
+    let part = mac_part(plugin).ok_or("opening a link in the client works on Windows only")?;
     #[cfg(target_os = "macos")]
-    if let Some(why) = crate::hooks::skip::not_run_on_mac("channel_tabs") {
+    if let Some(why) = crate::hooks::skip::not_run_on_mac(part) {
         return Err(why);
     }
+    #[cfg(not(target_os = "macos"))]
+    let _ = part;
     let args = std::env::args_os().map(|a| a.to_string_lossy().into_owned());
     if let Some(why) = alone(args.skip(1), std::env::var_os(ALONE_VAR).is_some()) {
         return Err(why.into());
@@ -234,13 +243,15 @@ mod tests {
     }
 
     #[test]
-    fn only_the_bookmarks_go_through_open_on_a_mac() {
+    fn only_bookmarks_and_voice_badges_go_through_open_on_a_mac() {
         let asked = Asked {
             link: ClientPlace::Profile(42),
             account: 0,
             several: false,
         };
-        let refused = mac_go("user_voice_show", &asked).unwrap_err();
+        assert_eq!(mac_part("user_voice_show"), Some("voice_marks"));
+        assert_eq!(mac_part("channel_tabs"), Some("channel_tabs"));
+        let refused = mac_go("timezones", &asked).unwrap_err();
         assert!(refused.contains("Windows only"), "{refused}");
     }
 

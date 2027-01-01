@@ -857,6 +857,19 @@ pub struct WireRow {
     /// StaffTags' tag: its text and colour (`0xRRGGBB`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tag: Option<(String, u32)>,
+    /// Where the user is in voice, only when the account on screen sees that channel
+    /// (UserVoiceShow's hint and click).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<WirePlace>,
+}
+
+/// `phoecord_plugins::user_voice_show::Place` on the wire.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WirePlace {
+    pub guild: u64,
+    pub channel: u64,
+    /// `Server / #channel`.
+    pub label: String,
 }
 
 /// `phoecord_plugins::spotify_controls::Links` on the wire.
@@ -2537,6 +2550,11 @@ mod tests {
             timed_out: true,
             platforms: vec![("mobile".into(), "idle".into())],
             tag: Some(("[Admin]".into(), 0x00FF00)),
+            place: Some(super::WirePlace {
+                guild: 42,
+                channel: 43,
+                label: "Alpha / #Lounge".into(),
+            }),
         };
         for row in [row, WireRow::default()] {
             let reply = Msg::MemberValue { id: 1, row };

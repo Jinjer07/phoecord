@@ -902,6 +902,12 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                     "{VOICE}: voice badges in the member list, not run on a Mac before"
                 ));
             }
+            if members.hints {
+                crate::hooks::row_mark::ready();
+                log.log(&format!(
+                    "{HINTS}: hint and click on the voice badges, not run on a Mac before"
+                ));
+            }
             if members.marks != Default::default() {
                 let marks = members.marks;
                 log.log(&format!(
@@ -1351,6 +1357,18 @@ const VOICE: &str = "user_voice_show";
 /// ShowHiddenThings' timeout mark, PlatformIndicators' platforms and StaffTags' tag.
 const MARKS: &str = "member_marks";
 
+/// The name in `skip::NOT_RUN_ON_MAC` of the voice badge's hint and click.
+const HINTS: &str = "voice_marks";
+
+/// The link the client opens the voice channel `place` by.
+fn link_to(place: &crate::ipc::WirePlace) -> phoecord_core::client_link::ClientLink {
+    phoecord_core::client_link::ClientLink {
+        guild: Some(place.guild),
+        channel: place.channel,
+        message: None,
+    }
+}
+
 /// What the member list's rows were prepared to draw.
 #[derive(Clone, Copy, Default)]
 struct MemberRows {
@@ -1358,6 +1376,8 @@ struct MemberRows {
     voice: bool,
     /// The other marks, drawn from the proxy's answers (`hooks::member_facts`).
     marks: crate::hooks::member_nodes::RowFlags,
+    /// The badge's hint and click (`hooks::row_mark`).
+    hints: bool,
 }
 
 impl MemberRows {
@@ -1406,6 +1426,7 @@ fn prepare_member_rows(
             platforms: flag("platform_indicators", "list"),
             staff: config.is_enabled(staff_tags::PLUGIN_ID),
         },
+        hints: false,
     };
     rows.voice = rows.voice && !held(VOICE);
     if rows.marks != RowFlags::default() && held(MARKS) {
@@ -1452,7 +1473,17 @@ fn prepare_member_rows(
             size: svg.size,
         }),
     };
-    let asked = if rows.marks == RowFlags::default() {
+    let before = set.len();
+    let wants_hints = rows.voice && !skip::skipped(HINTS);
+    let why = skip::not_run_on_mac(HINTS).or_else(|| {
+        let none = || "the calls are not found on this build".to_owned();
+        (nodes.mark.is_none() || fns.svg.is_none()).then(none)
+    });
+    if wants_hints && let Some(why) = &why {
+        log.log(&format!("{HINTS}: no hint or click on the badge ({why})"));
+    }
+    rows.hints = wants_hints && why.is_none();
+    let asked = if rows.marks == RowFlags::default() && !rows.hints {
         None
     } else {
         match member_facts::start() {
@@ -1460,9 +1491,36 @@ fn prepare_member_rows(
             Err(e) => return fail(&format!("no thread to ask the proxy: {e}")),
         }
     };
-    let MemberRows { voice, marks } = rows;
+    if rows.hints
+        && let (Some(mark), Some(asked)) = (&nodes.mark, asked.clone())
+    {
+        let clicked = Box::new(move |user| {
+            let guild = open_server::current().unwrap_or(0);
+            // The last answer: they may have moved since the row was drawn.
+            let place = asked.get((guild, user), Instant::now());
+            let place = place.and_then(|row| row.place);
+            let opened = place
+                .ok_or_else(|| "not in a channel you see".to_owned())
+                .and_then(|place| crate::client_link::open(VOICE, link_to(&place)));
+            Logger::from_env().log(&match opened {
+                Ok(()) => "voice badge: clicked".to_owned(),
+                Err(e) => format!("voice badge: clicked, not opened ({e})"),
+            });
+        });
+        let mark = mark.clone().map(|at| base + at);
+        // SAFETY: the structural locator's answer for this image, as absolute addresses.
+        if let Err(e) = unsafe { crate::hooks::row_mark::prepare(set, &mark, clicked) } {
+            let _ = set.roll_back(before);
+            rows.hints = false;
+            log.log(&format!("{HINTS}: no hint or click on the badge ({e})"));
+        }
+    }
+    let MemberRows {
+        voice,
+        marks,
+        hints,
+    } = rows;
     let badge = move |user| IN_VOICE.badge_of(user).filter(|_| voice);
-    let before = set.len();
     // SAFETY: each address is the structural locators' answer for this image, at `base`.
     let prepared = unsafe {
         member_nodes::prepare_entries(
@@ -1473,11 +1531,20 @@ fn prepare_member_rows(
             Box::new(move |user| {
                 // Nothing but the badge until the proxy's first answer.
                 let guild = open_server::current().unwrap_or(0);
+                let badge = badge(user);
+                // For the hint alone, only who has a badge is asked about.
                 let row = asked
                     .as_ref()
+                    .filter(|_| marks != RowFlags::default() || badge.is_some())
                     .and_then(|asked| asked.get((guild, user), Instant::now()))
                     .unwrap_or_default();
-                member_nodes::row_pieces(&row, marks, badge(user), crowned)
+                let place = row.place.as_ref().filter(|_| hints);
+                let hint = place.map(|place| member_nodes::Hint {
+                    text: place.label.clone(),
+                    user,
+                });
+                let badge = badge.map(|badge| (badge, hint));
+                member_nodes::row_pieces(&row, marks, badge, crowned)
             }),
             Box::new(move |user| {
                 let voice = if badge(user).is_some() {

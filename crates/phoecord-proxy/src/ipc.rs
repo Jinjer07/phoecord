@@ -1943,8 +1943,21 @@ fn member_row(guild: Option<u64>, user: u64) -> ipc::WireRow {
         .into_iter()
         .map(|i| (i.platform.id().to_owned(), i.status.id().to_owned()))
         .collect();
+    let place = phoecord_plugins::user_voice_show::shared_voice()
+        .place_of(
+            user,
+            &phoecord_plugins::permissions_viewer::shared_permissions(),
+            phoecord_transport::on_screen::of_the_client(),
+        )
+        .ok()
+        .map(|place| ipc::WirePlace {
+            guild: place.guild,
+            channel: place.channel,
+            label: place.label,
+        });
     let mut row = ipc::WireRow {
         platforms,
+        place,
         ..ipc::WireRow::default()
     };
     let Some(guild) = guild else {
