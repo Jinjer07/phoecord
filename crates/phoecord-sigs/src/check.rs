@@ -294,6 +294,10 @@ pub const OPTIONAL_TABLE: &[&str] = &[
     // A node's `style_mut` on arm64, for the clip of the status bubble's box; `node style` is it
     // on x86-64.
     "node_style_mut",
+    // The volume menu's slider made again, on arm64 since Canary 2.0.102344.
+    "volume_menu_slider_renew",
+    "volume_menu_user_compare",
+    "volume_menu_stream_compare",
 ];
 
 /// View renders a build may not have: 2.0.x draws member rows as UI nodes (the `member nodes`

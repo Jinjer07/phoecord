@@ -57,13 +57,12 @@ pub fn install(log: &Logger, scan: &Scan<'_>, base: usize) {
     ];
     let mut on = Vec::new();
     for (name, sites) in groups {
-        let raised = sites
-            .iter()
-            .map(|&site| {
-                let found = scan.volume_load(site).map_err(|e| e.to_string())?;
-                Ok((base + found.rva as usize, Raise::Percent(ceiling)))
+        let raised = located(scan, sites)
+            .map(|rvas| {
+                rvas.into_iter()
+                    .map(|rva| (base + rva as usize, Raise::Percent(ceiling)))
+                    .collect::<Vec<_>>()
             })
-            .collect::<Result<Vec<_>, String>>()
             // SAFETY: each address is the unique match of its locator in this image, mapped for
             // the life of the process.
             .and_then(|places| unsafe { raise_all(&places) });
@@ -80,6 +79,20 @@ pub fn install(log: &Logger, scan: &Scan<'_>, base: usize) {
         on.join(", ")
     ));
     watch_engine(log, ceiling);
+}
+
+/// Where the client makes the ceiling of `sites`. With the menus' slider come the places that
+/// make it again at 200 % when its volume changed elsewhere, on a build that has them.
+fn located(scan: &Scan<'_>, sites: &[Site]) -> Result<Vec<u32>, String> {
+    let mut rvas = Vec::new();
+    for &site in sites {
+        rvas.push(scan.volume_load(site).map_err(|e| e.to_string())?.rva);
+        if site == Site::MenuSliderMax {
+            let renewal = scan.volume_menu_renewal().map_err(|e| e.to_string())?;
+            rvas.extend(renewal.into_iter().flatten());
+        }
+    }
+    Ok(rvas)
 }
 
 /// What an instruction that makes a ceiling is to make instead.

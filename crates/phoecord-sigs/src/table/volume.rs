@@ -10,7 +10,7 @@
 //! loader's offset gives.
 //!
 //! arm64 makes the ceiling in a register instead of loading it: [`super::volume_arm64`] finds the
-//! same seven volume names there.
+//! same seven volume names there, and three of a slider the menu makes again.
 //!
 //! One exception: since Canary 2.0.101584 the avatar crop slider's range is one 64-bit
 //! immediate, `mov r64, 0x40000000_3F800000` (the minimum `1.0` and the maximum `2.0`), and
@@ -27,9 +27,13 @@ use std::collections::HashMap;
 /// why it missed.
 pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found<usize>)> {
     let volume = if ix.isa == Isa::Aarch64 {
-        super::volume_arm64::names(ix)
+        super::volume_arm64::names(ix).to_vec()
     } else {
-        volume_names(ix)
+        let renewal = super::volume_arm64::RENEWAL.map(|name| {
+            let why = "the menu's renewed slider is looked for on arm64 only";
+            (name, Err(why.to_owned()))
+        });
+        volume_names(ix).into_iter().chain(renewal).collect()
     };
     let zoom = one(
         Loads::of(ix, 2.0).matching(avatar_zoom),
