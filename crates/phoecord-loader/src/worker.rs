@@ -7815,16 +7815,7 @@ fn prepare_linux_pending_delete(log: &Logger, set: &mut crate::hook::HookSet, ba
     use crate::hooks::pending_delete;
     use phoecord_transport::config::{Config, Paths};
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
-    let ignore_self = config
-        .plugins
-        .get("message_logger")
-        .and_then(|t| t.get("ignoreSelf").or_else(|| t.get("ignore_self")))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    if !config.is_enabled("message_logger")
-        || ignore_self
-        || crate::hooks::skip::skipped("pending_delete")
-    {
+    if !pending_delete::wanted(&config) {
         return;
     }
     let found = match crate::structural::layouts().map(|l| &l.pending_delete) {
@@ -7874,17 +7865,7 @@ fn pending_delete_hook(
     config: &phoecord_transport::config::Config,
 ) -> bool {
     use crate::hooks::pending_delete;
-    let ignore_self = config
-        .plugins
-        .get("message_logger")
-        .and_then(|t| t.get("ignoreSelf").or_else(|| t.get("ignore_self")))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    // Under `ignoreSelf` your own deletions are not kept: the client takes them off itself.
-    if !config.is_enabled("message_logger")
-        || ignore_self
-        || crate::hooks::skip::skipped("pending_delete")
-    {
+    if !pending_delete::wanted(config) {
         return false;
     }
     let Some(layouts) = crate::structural::layouts() else {
