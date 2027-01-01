@@ -358,7 +358,45 @@ fn locate_set_global(ix: &Index<'_>, type_ids: &[TypeIdAt]) -> Found<(usize, usi
     }
     found.sort_unstable();
     found.dedup();
+    // macOS Canary 2.0.102349 sets the theme in the function that starts the app too, which keeps
+    // its second argument (not a theme) and boxes another global of a theme's size range.
+    if found.len() > 1 {
+        let copies = |&(start, _, size): &(usize, usize, usize)| {
+            ix.func(start)
+                .is_ok_and(|func| copies_arg1(ix, &func.steps(), size))
+        };
+        let whole = found.iter().copied().filter(copies).collect::<Vec<_>>();
+        if !whole.is_empty() {
+            found = whole;
+        }
+    }
     one("App::set_global::<ManaTheme>", &found)
+}
+
+/// Whether `steps` read the last word of the `size` bytes their second argument points to, through
+/// the register it is first moved into.
+fn copies_arg1(ix: &Index<'_>, steps: &[Step], size: usize) -> bool {
+    let Some(arg1) = ix.isa.arg(1) else {
+        return false;
+    };
+    let Some((at, kept)) = steps
+        .iter()
+        .take_while(|step| !crate::index::flow::calls(step))
+        .enumerate()
+        .find_map(|(at, step)| match step.op {
+            Op::Move { dst, src } if src == arg1 => Some((at, dst)),
+            _ => None,
+        })
+    else {
+        return false;
+    };
+    steps[at + 1..]
+        .iter()
+        .take_while(|step| step.writes & (1 << kept) == 0)
+        .any(|step| {
+            matches!(step.op, Op::Load { base, offset, size: 8, .. }
+                if base == kept && usize::try_from(offset) == Ok(size - 8))
+        })
 }
 
 /// Locates `SemanticColors::get_mut(&mut self, name: &str) -> Option<&mut u32>`.
@@ -1857,5 +1895,28 @@ mod tests {
     fn a_field_dropped_some_other_way_is_refused() {
         let why = decode(with_another_field(false), 0xc8).unwrap_err();
         assert!(why.contains("+0xa8"), "{why}");
+    }
+
+    /// macOS Canary 2.0.102349: `set_global` moves the whole theme out of its second argument; the
+    /// function that starts the app keeps that argument too, and hands it on.
+    #[test]
+    fn only_a_setter_reads_its_second_argument_to_the_end() {
+        use crate::index::test_image::{BASE, arm64};
+        let copies = |words: &[u32]| {
+            arm64(words, |ix| {
+                copies_arg1(ix, &ix.func(BASE).unwrap().steps(), 0xc8)
+            })
+        };
+        const KEEP: u32 = 0xAA01_03F3; // mov x19, x1
+        const CALL: u32 = 0x9400_0003; // bl, past the end of the function
+        const LAST: u32 = 0xF940_6268; // ldr x8, [x19, #0xc0]
+        const RET: u32 = 0xD65F_03C0;
+        assert!(copies(&[KEEP, CALL, LAST, RET, RET]));
+        // ldr x8, [x19, #0xb8]: not the last word.
+        assert!(!copies(&[KEEP, CALL, 0xF940_5E68, RET, RET]));
+        // mov x2, x19: handed on.
+        assert!(!copies(&[KEEP, 0xAA13_03E2, CALL, RET, RET]));
+        // mov x19, x0: read through another pointer by then.
+        assert!(!copies(&[KEEP, CALL, 0xAA00_03F3, LAST, RET]));
     }
 }
