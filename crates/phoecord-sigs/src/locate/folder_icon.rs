@@ -104,7 +104,8 @@ pub struct LayerLayout {
 
 pub const FIELDS: usize = 9;
 /// Returned by value, so a hook needs a buffer of exactly one of these.
-pub const MASK_SIZES: [usize; 2] = [0x1B8, 0x1E0];
+/// 0x1C8 is macOS Canary 2.0.102345's.
+pub const MASK_SIZES: [usize; 3] = [0x1B8, 0x1C8, 0x1E0];
 pub const SOURCE_BYTES: usize = 0x20;
 /// A layer is 0x38 bytes on the builds read so far.
 pub const LAYER_BYTES: usize = 0x40;

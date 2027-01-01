@@ -194,6 +194,13 @@ fn run(insns: &[Insn], base: usize, page: u8, flags: u64) -> Option<bool> {
             Insn::Cset { rd, cond } => {
                 regs[usize::from(rd)] = Some(u64::from(holds(cond, compared?)?));
             }
+            // csel, of 32 bits (Canary 2.0.102345).
+            Insn::Other(word) if word & 0xFFE0_0C00 == 0x1A80_0000 => {
+                let cond = (word >> 12 & 0xF) as u8;
+                let from = if holds(cond, compared?)? { 5 } else { 16 };
+                regs[(word & 0x1F) as usize] =
+                    Some(narrow(value(&regs, (word >> from & 0x1F) as u8)?, false));
+            }
             Insn::Other(word) => match other(word, &regs)? {
                 (31, tested) if word & 0x7F80_0000 == 0x7200_0000 => {
                     compared = Some(Compared::Clear(tested == 0));
@@ -312,6 +319,28 @@ mod tests {
     fn read(words: &[u32], starts: &[usize]) -> Found<PageRule> {
         let callees = || starts.iter().map(|start| BASE + 4 * start).collect();
         arm64_functions(words, starts, |ix| among(ix, callees()))
+    }
+
+    /// Canary 2.0.102345 hides a page by one flag whatever another says.
+    #[test]
+    fn one_of_two_registers_is_picked() {
+        let code = [
+            flag(32),    // ubfx x0, x1, #32, #1
+            0xF268_003F, // tst x1, #1 << 24
+            0x1A80_13E0, // csel w0, wzr, w0, ne
+            RET,
+        ];
+        let code = code
+            .iter()
+            .flat_map(|w| w.to_le_bytes())
+            .collect::<Vec<_>>();
+        let insns = arm64::decode_all(&code, BASE)
+            .map(|(_, insn)| insn)
+            .collect::<Vec<_>>();
+        let shown = |flags| run(&insns, BASE, 25, flags);
+        assert_eq!(shown(1 << 32), Some(true));
+        assert_eq!(shown(0), Some(false));
+        assert_eq!(shown(1 << 32 | 1 << 24), Some(false));
     }
 
     #[test]
