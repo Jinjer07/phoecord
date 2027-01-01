@@ -702,6 +702,10 @@ pub fn serve_connection<R: BufRead, W: Write>(
                     GATE_TICK,
                 );
             }
+            Msg::MediaWholeSub => {
+                let _whole = phoecord_plugins::hide_media::client_takes_whole();
+                break keep_alive(&mut writer, &Msg::MediaWholePush, GATE_TICK);
+            }
             Msg::FriendsSub => {
                 break serve_friends(
                     &mut writer,
@@ -770,6 +774,7 @@ pub fn serve_connection<R: BufRead, W: Write>(
             | Msg::StreamerPush { .. }
             | Msg::PeoplePush { .. }
             | Msg::FriendsPush { .. }
+            | Msg::MediaWholePush
             | Msg::SpotifyPush { .. }
             | Msg::MicPush { .. }
             | Msg::ReplayPush { .. }
@@ -1624,6 +1629,16 @@ fn serve_people<W: Write>(
         if people.wait(seen, tick) != seen {
             std::thread::sleep(GATE_DEBOUNCE);
         }
+    }
+}
+
+/// Sends `line` at each `tick` until the loader is gone. Returns why it ended, for the log.
+fn keep_alive<W: Write>(writer: &mut W, line: &Msg, tick: Duration) -> String {
+    loop {
+        if let Err(e) = reply_to(writer, line) {
+            return format!("keep-alive: write failed: {e}");
+        }
+        std::thread::sleep(tick);
     }
 }
 

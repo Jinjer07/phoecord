@@ -78,6 +78,17 @@ pub fn subscribe(
     sub: Msg,
     read: impl Fn(&mut dyn BufRead) -> String + Send + 'static,
 ) {
+    subscribe_while(what, sub, || true, read);
+}
+
+/// [`subscribe`] until `wanted` is false, asked before each connection.
+#[cfg(target_os = "macos")]
+pub fn subscribe_while(
+    what: &'static str,
+    sub: Msg,
+    wanted: impl Fn() -> bool + Send + 'static,
+    read: impl Fn(&mut dyn BufRead) -> String + Send + 'static,
+) {
     use std::io::{BufReader, Write};
     use std::time::{Duration, Instant};
     const RECONNECT: Duration = Duration::from_secs(2);
@@ -85,7 +96,7 @@ pub fn subscribe(
     let forever = move || {
         let mut pause = RECONNECT;
         let mut said = false;
-        loop {
+        while wanted() {
             let began = Instant::now();
             let Ok(name) = crate::pipe::current_pipe_name() else {
                 return;

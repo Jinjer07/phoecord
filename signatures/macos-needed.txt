@@ -95,6 +95,7 @@ server tooltip
 channel sidebar
 channel row
 channel toolbar
+message update parse
 ready text
 ready session
 resolve font

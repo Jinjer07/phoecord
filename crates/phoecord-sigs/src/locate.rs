@@ -1877,9 +1877,6 @@ pub const LOCATORS: &[Locator] = &[
         name: "message update parse",
         families: DESKTOP,
         run: |ix| {
-            if ix.isa == crate::index::Isa::Aarch64 {
-                return Ok("arm64 not supported yet".to_owned());
-            }
             let registry = ix.registry()?;
             let id = registry
                 .id("MESSAGE_UPDATE")
