@@ -681,6 +681,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let trust = prepare_always_trust(log, &mut set, scan, base);
     let jump = prepare_jump_to_blocked(log, &mut set, scan, base);
     let burst = prepare_super_reaction(log, &mut set, base);
+    let plain = prepare_plain_folder_icon(log, &mut set, base);
     let format = prepare_format_bar(log, &mut set, scan, base);
     let organized = prepare_settings_menu(log, &mut set, base);
     let mentions = prepare_mention_avatars(log, &mut set, scan, base);
@@ -718,6 +719,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && trust.is_none()
         && jump.is_none()
         && burst.is_none()
+        && plain.is_none()
         && format.is_none()
         && organized.is_none()
         && mentions.is_none()
@@ -823,8 +825,8 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
             }
             for on in [
                 quotes, split, search, viewer, emojis, gif_paste, upload, codecs, column, headers,
-                voices, friends, edit_last, badges, trust, jump, burst, format, organized, widths,
-                roles, folders,
+                voices, friends, edit_last, badges, trust, jump, burst, plain, format, organized,
+                widths, roles, folders,
             ]
             .into_iter()
             .flatten()
@@ -2175,6 +2177,56 @@ fn prepare_super_reaction(
         Ok(()) => Some(format!(
             "{id}: the reaction picker opens with Super Reaction on"
         )),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e.to_string())
+        }
+    }
+}
+
+/// PlainFolderIcon, if the user switched it on (#1657): a closed server folder drawn as an open one.
+/// What to log once the detour is installed. Out until a live test (`skip::not_run_on_mac`).
+fn prepare_plain_folder_icon(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{
+        plain_folder_icon::{self, mac},
+        skip,
+    };
+    use phoecord_transport::config::{Config, Paths};
+    let id = plain_folder_icon::ID;
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || !plain_folder_icon::wanted(&config) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{id}: off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac(id) {
+        return off(&why);
+    }
+    let grid = match crate::structural::current().map(|s| &s.targets.folder_grid) {
+        Some(Ok(grid)) => *grid,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural locators on this build"),
+    };
+    let Some(closed) = grid.closed else {
+        return off("the closed folder's call was not found");
+    };
+    let closed = mac::Closed {
+        build: base + closed.glyph,
+        ret: base + closed.ret,
+        props: closed.props,
+    };
+    let before = set.len();
+    // SAFETY: the grid is the unique match of the structural locator in the image at `base`, which
+    // read the closed call from the function that calls it; it finds one only where the grid takes
+    // the badge's name.
+    match unsafe { mac::prepare(set, base + grid.grid, closed) } {
+        Ok(()) => Some(format!("{id}: a closed folder is drawn as an open one")),
         Err(e) => {
             let _ = set.roll_back(before);
             off(&e.to_string())

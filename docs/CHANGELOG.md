@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Added
+
+- macOS: PlainFolderIcon can be tried with `PHOECORD_MAC_TRY=plain_folder_icon` (#1657): a closed server folder shows the folder glyph in its colour instead of the small server icons, drawn by Discord itself as in an open folder. While a folder opens or closes its server icons still show. Found in the files of Stable 2.0.102170 and Canary 2.0.102275 to 2.0.102345, not tried live.
+
 ### Fixed
 
 - macOS (Apple Silicon) Canary 2.0.102345: PhoeCord finds the closed server folder's icons and the client's rule for which settings pages it shows again (#1657). No plugin uses either on a Mac yet. Found in the files of the build, not tried live.
