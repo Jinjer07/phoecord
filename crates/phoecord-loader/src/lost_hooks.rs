@@ -890,6 +890,9 @@ mod tests {
         // The settings sidebar kept in place on a click (`settings_scroll`): a fix of PhoeCord's
         // own rows, no plugin's.
         "settings sidebar: scroll hold off",
+        // SoftwareVideoDecode's note that it switched the engine's own DXVA HEVC decoder off: what
+        // the plugin is for, not a lost hook.
+        "the engine's direct DXVA HEVC decoder is off",
         // The animated background on macOS (`backdrop/mac.rs`): a theme part, not a plugin.
         "off: a panic",
         // The REST and Gateway hooks of a launch without the proxy: the next launch takes it.
