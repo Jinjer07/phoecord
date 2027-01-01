@@ -436,6 +436,20 @@ fn draws_editor(ix: &Index<'_>, body: &[Step], editor: usize) -> bool {
                 size: 8,
                 value: Value::Reg(reg),
             } if homes.contains(&reg) && frame(base) => Some((base, offset)),
+            Op::StorePair {
+                values: [first, second],
+                base,
+                offset,
+                size: 8,
+            } if frame(base) => {
+                if homes.contains(&first) {
+                    Some((base, offset))
+                } else if homes.contains(&second) {
+                    Some((base, offset + 8))
+                } else {
+                    None
+                }
+            }
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -514,6 +528,11 @@ fn draws_editor(ix: &Index<'_>, body: &[Step], editor: usize) -> bool {
                 } else if saved.contains(&regs.get(pane))
                     || reloaded.as_ref() == Some(&regs.get(pane))
                     || reloads.contains(&regs.get(pane))
+                    // Canary 2.0.102344 reloads the pane between the offset and the clone.
+                    || ix.isa == Isa::Aarch64
+                        && slots.iter().any(|&(base, at)| {
+                            regs.load(regs.get(base), at, 8).offset(offset) == regs.get(pane)
+                        })
                 {
                     clone = Some(regs.get(slot));
                     cloned = clone.clone();
@@ -790,11 +809,7 @@ mod tests {
     /// The editors an arm64 render draws that spills its pane, reloads it and clones the entity at
     /// 0x10 and the one at 0x1a80, each before a lookup of the id at `sp + looked_up`.
     fn drawn_arm64(looked_up: [u32; 2]) -> Vec<usize> {
-        const NOP: u32 = 0xD503_201F;
-        const CLONE: usize = 90;
-        const PANIC: usize = 92;
-        const NAME_AT: usize = 100;
-        let mut words = vec![
+        let saved = [
             0xAA00_03F9, // mov x25, x0
             0xF900_57F9, // str x25, [sp, #0xa8]
             0xAA1F_03F9, // mov x25, xzr
@@ -804,6 +819,17 @@ mod tests {
             vec![0x9100_4300],              // add x0, x24, #0x10
             vec![0x5283_5009, 0x8B09_0300], // mov w9, #0x1a80; add x0, x24, x9
         ];
+        drawn_arm64_from(saved, take, looked_up)
+    }
+
+    /// [`drawn_arm64`] for a render that saves its pane with `saved` and takes the addresses of
+    /// its two entities with `take`.
+    fn drawn_arm64_from(saved: [u32; 4], take: [Vec<u32>; 2], looked_up: [u32; 2]) -> Vec<usize> {
+        const NOP: u32 = 0xD503_201F;
+        const CLONE: usize = 90;
+        const PANIC: usize = 92;
+        const NAME_AT: usize = 100;
+        let mut words = saved.to_vec();
         for (take, id) in take.into_iter().zip(looked_up) {
             words.extend(take);
             words.push(0x9101_03E8); // add x8, sp, #0x40
@@ -842,6 +868,31 @@ mod tests {
         assert_eq!(drawn_arm64([0x80, 0x40]), [0x1A80]);
         assert_eq!(drawn_arm64([0x40, 0x80]), [0x10]);
         assert!(drawn_arm64([0x80, 0x80]).is_empty());
+    }
+
+    /// Canary 2.0.102344: the pane is saved in a pair and reloaded, into a register calls do not
+    /// keep, after the editor's offset.
+    #[test]
+    fn an_arm64_editor_is_found_when_its_pane_comes_back_after_the_offset() {
+        let saved = |pair| {
+            [
+                0xAA00_03F9, // mov x25, x0
+                pair,
+                0xAA1F_03F9, // mov x25, xzr
+                0xD503_201F, // nop
+            ]
+        };
+        let take = [
+            vec![0xF940_57E9, 0x9100_4120], // ldr x9, [sp, #0xa8]; add x0, x9, #0x10
+            // mov w19, #0x1a80; ldr x9, [sp, #0xa8]; add x0, x9, x19
+            vec![0x5283_5013, 0xF940_57E9, 0x8B13_0120],
+        ];
+        let drawn = |pair| drawn_arm64_from(saved(pair), take.clone(), [0x80, 0x40]);
+        // stp x25, x26, [sp, #0xa8]; stp x26, x25, [sp, #0xa0]
+        assert_eq!(drawn(0xA90A_EBF9), [0x1A80]);
+        assert_eq!(drawn(0xA90A_67FA), [0x1A80]);
+        // stp x26, x27, [sp, #0xa8]: something else's pair.
+        assert!(drawn(0xA90A_EFFA).is_empty());
     }
 
     #[test]
