@@ -5,7 +5,9 @@
 //! Where it is drawn: first inside the user area's panel stack, pinned from the stack's own top
 //! left on the voice panel's first line ([`crate::hooks::user_stack`], found structurally), so it
 //! does not depend on how tall the voice panel is. Where that is not available (its locators
-//! missed, a hook was refused, or a frame where it did not draw) the overlay below draws it.
+//! missed, a hook was refused, or it has not drawn in the call's first seconds) the overlay
+//! below draws it. Once the stack has drawn the time, the overlay stays off for the rest of the
+//! run ([`choose`]): the two never show at once.
 //!
 //! The time is drawn as pieces of fixed strings ([`crate::ui::call_timer::pieces`]) in a flex row
 //! ([`Builders::block`]), because a text element's string is never freed. Without the style
@@ -113,6 +115,10 @@ pub struct CallTimerHook<M, E> {
     due: AtomicU32,
     /// When the time was last drawn into the panel stack ([`now_ms`]); 0 before that.
     stack_at: AtomicU32,
+    /// When the panel was first drawn in the call that runs ([`now_ms`]); 0 outside a call.
+    call_from: AtomicU32,
+    /// Whether the log has said that the stack stopped drawing for a while.
+    stale_said: AtomicBool,
     /// What the panel's last render was logged as: 0 nothing yet, 1 no call, 2 the overlay, 3 the
     /// stack, 4 the stack missed (overlay used).
     logged: AtomicU8,
@@ -141,6 +147,8 @@ impl<M: Memory + Send + Sync + 'static, E: Elapsed> CallTimerHook<M, E> {
             unasked: AtomicBool::new(false),
             due: AtomicU32::new(0),
             stack_at: AtomicU32::new(0),
+            call_from: AtomicU32::new(0),
+            stale_said: AtomicBool::new(false),
             logged: AtomicU8::new(0),
         }
     }
@@ -176,6 +184,42 @@ fn still_shown(at: u32, now: u32) -> bool {
     at != 0 && !has_come(now, at.wrapping_add(STACK_STAYS_MS))
 }
 
+/// Where a render of the panel puts the time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Spot {
+    /// The stack has drawn it during this render.
+    Stack,
+    /// The stack shows it: the overlay would be a second timer.
+    Nowhere,
+    /// The overlay on the panel's root.
+    Overlay,
+}
+
+/// Where the time goes, from what the panel stack did: `armed` its hooks are in, `drew_now` it
+/// drew during the render that has just run, `ever` it has drawn the time in this run, `refused`
+/// it could not build or pin it. `call_from` is when the panel was first drawn in this call.
+///
+/// The stack is not always drawn with the panel: Luna's screenshot of 2027-01-01 (Windows, a
+/// screen shared) had the time on the voice line from the stack and a second one under it from
+/// the overlay, though the overlay already waited three seconds after the stack's last draw. So
+/// once the stack has drawn, the overlay stays off for the run; before that it waits for the
+/// call's first seconds, as the first render of a call can come before the stack's.
+fn choose(armed: bool, drew_now: bool, ever: bool, refused: bool, call_from: u32, now: u32) -> Spot {
+    if !armed {
+        return Spot::Overlay;
+    }
+    if drew_now {
+        return Spot::Stack;
+    }
+    if refused {
+        return Spot::Overlay;
+    }
+    if ever || (call_from != 0 && still_shown(call_from, now)) {
+        return Spot::Nowhere;
+    }
+    Spot::Overlay
+}
+
 /// The row: the pieces side by side, small and quiet, only as wide as they are.
 pub(crate) fn row_style() -> Style {
     Style {
@@ -196,26 +240,51 @@ impl<M: Memory + Send + Sync + 'static, E: Elapsed> ViewHook for CallTimerHook<M
         let Some(elapsed) = self.elapsed.elapsed() else {
             self.note(1, "call timer: panel drawn, no call known");
             user_stack::take_drawn();
+            self.call_from.store(0, Ordering::Release);
             // The client does not draw the panel again when the news of a join arrives, so it
             // is asked to look once a second.
             self.ask_for_next_second(call, Duration::ZERO);
             return;
         };
+        let now = now_ms().max(1);
+        let _ = self
+            .call_from
+            .compare_exchange(0, now, Ordering::AcqRel, Ordering::Acquire);
         // Drawn into the panel stack by the render that has just run: only the next frame is
-        // asked for. A frame where it was not drawn (and the stack hooks are in) falls back to
-        // the overlay, saying so once.
+        // asked for. Once the stack has drawn, a render without it draws nothing: the stack's
+        // time is on the screen, and the overlay would be a second one.
         let stacked = user_stack::armed();
-        if stacked && user_stack::take_drawn() {
-            self.stack_at.store(now_ms().max(1), Ordering::Release);
-            self.note(3, "call timer: time drawn in the panel stack");
-            self.ask_for_next_second(call, elapsed);
-            return;
-        }
-        // A render that did not go through the stack: the stack's time is still on the screen, and
-        // the overlay would be a second one.
-        if stacked && still_shown(self.stack_at.load(Ordering::Acquire), now_ms()) {
-            self.ask_for_next_second(call, elapsed);
-            return;
+        let drew_now = stacked && user_stack::take_drawn();
+        let last = self.stack_at.load(Ordering::Acquire);
+        let spot = choose(
+            stacked,
+            drew_now,
+            last != 0,
+            user_stack::refused(),
+            self.call_from.load(Ordering::Acquire),
+            now,
+        );
+        match spot {
+            Spot::Stack => {
+                self.stack_at.store(now, Ordering::Release);
+                self.note(3, "call timer: time drawn in the panel stack");
+                self.ask_for_next_second(call, elapsed);
+                return;
+            }
+            Spot::Nowhere => {
+                if last != 0
+                    && !still_shown(last, now)
+                    && !self.stale_said.swap(true, Ordering::AcqRel)
+                {
+                    (self.log)(&format!(
+                        "call timer: the panel stack has not drawn for {} ms, the overlay stays off (one timer)",
+                        now.wrapping_sub(last)
+                    ));
+                }
+                self.ask_for_next_second(call, elapsed);
+                return;
+            }
+            Spot::Overlay => {}
         }
         // Checked before anything is built: an element made for nothing would never be dropped.
         if !holds_element(&self.memory, call.out) {
@@ -313,6 +382,23 @@ mod tests {
     use crate::found::View;
     use crate::hooks::element::stand_in;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn once_the_stack_has_drawn_the_overlay_never_does() {
+        // No stack hooks: the overlay is the only place.
+        assert_eq!(choose(false, false, false, false, 0, 10), Spot::Overlay);
+        assert_eq!(choose(true, true, false, false, 5, 10), Spot::Stack);
+        // A render without the stack, long after it last drew (Luna's two timers).
+        assert_eq!(choose(true, false, true, false, 5, 60_000), Spot::Nowhere);
+        // The call's first render, before the stack's first draw.
+        assert_eq!(choose(true, false, false, false, 1_000, 1_000), Spot::Nowhere);
+        assert_eq!(choose(true, false, false, false, 1_000, 3_500), Spot::Nowhere);
+        // The stack never drew in the call's first seconds: the overlay takes over.
+        assert_eq!(choose(true, false, false, false, 1_000, 4_000), Spot::Overlay);
+        // The stack refused the time: the overlay, except in a render where it drew.
+        assert_eq!(choose(true, false, true, true, 1_000, 60_000), Spot::Overlay);
+        assert_eq!(choose(true, true, true, true, 1_000, 60_000), Spot::Stack);
+    }
 
     #[test]
     fn the_overlay_waits_until_the_stack_has_stopped_drawing() {

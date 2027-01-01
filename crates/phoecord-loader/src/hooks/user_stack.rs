@@ -75,10 +75,17 @@ pub fn at(streaming: bool, room: f32) -> Placement {
 static ARMED: AtomicBool = AtomicBool::new(false);
 /// The wrapper drew since the panel was last looked at.
 static DREW: AtomicBool = AtomicBool::new(false);
+/// The stack refused the time (it could not be built or pinned there): the overlay draws it.
+static REFUSED: AtomicBool = AtomicBool::new(false);
 
 /// Whether the stack hooks are installed, so [`take_drawn`] says anything.
 pub fn armed() -> bool {
     ARMED.load(Ordering::Acquire)
+}
+
+/// Whether the stack has refused the time in this run, so only the overlay can show it.
+pub fn refused() -> bool {
+    REFUSED.load(Ordering::Acquire)
 }
 
 /// Whether the time was drawn into the stack during the render that has just run; clears it.
@@ -198,6 +205,7 @@ impl<M: Memory> Drawing<M> {
     }
 
     fn fail(&self, why: String) {
+        REFUSED.store(true, Ordering::Release);
         if !self.failed.swap(true, Ordering::AcqRel) {
             (self.log)(&format!(
                 "call timer: panel stack: {why}, the overlay draws the time"
