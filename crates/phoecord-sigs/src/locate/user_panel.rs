@@ -249,7 +249,7 @@ fn node_parts_arm64(ix: &Index<'_>, render: &Func<'_>) -> Found<UserPanel> {
 
 /// The function `target` reaches past lone `b` branch islands (two on macOS Canary 2.0.102295),
 /// `None` past [`ISLANDS`] of them.
-fn past_islands(ix: &Index<'_>, mut target: usize) -> Option<usize> {
+pub(crate) fn past_islands(ix: &Index<'_>, mut target: usize) -> Option<usize> {
     for _ in 0..ISLANDS {
         let head = crate::index::op::decode_head(ix.image, ix.isa, target, target + 4, 1);
         match head.first().map(|step| step.op) {

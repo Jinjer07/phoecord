@@ -684,6 +684,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let pictures = prepare_attachment_size(log, &mut set, scan, base);
     let whole = prepare_message_whole(log, &mut set, base);
     let reactors = prepare_reaction_buttons(log, &mut set, scan, base);
+    let call_card = prepare_call_card(log, &mut set, scan, base);
     let badges = prepare_badge_play(log, &mut set, base);
     let trust = prepare_always_trust(log, &mut set, scan, base);
     let jump = prepare_jump_to_blocked(log, &mut set, scan, base);
@@ -727,6 +728,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && pictures.is_none()
         && whole.is_none()
         && !reactors
+        && !call_card
         && badges.is_none()
         && trust.is_none()
         && jump.is_none()
@@ -844,6 +846,9 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
             }
             if reactors {
                 crate::hooks::reaction_nodes::now_installed();
+            }
+            if call_card {
+                log.log("call timer: hover card in the channel list, not run on a Mac before");
             }
             if whole.is_some() {
                 crate::hooks::message_whole::activate();
@@ -2412,6 +2417,74 @@ fn prepare_reaction_buttons(
     }
     // SAFETY: `scan` and `base` are the running client's, and the set is not installed yet.
     unsafe { reaction_nodes::prepare(log, set, scan, base) }
+}
+
+/// CallTimer's hover card over the voice rows of the channel list (#1657), if the plugin is on:
+/// whether its detour is in `set`. Out until a live test (`skip::not_run_on_mac`).
+fn prepare_call_card(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> bool {
+    use crate::hooks::{call_times, element, skip, voice_row_over};
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    let Some(format) = crate::ui::call_timer::wanted(&config) else {
+        return false;
+    };
+    if ["patches", "voice_card", "call_timer_card"]
+        .iter()
+        .any(|part| skip::skipped(part))
+    {
+        return false;
+    }
+    let before = set.len();
+    let mut read = || -> Result<(), String> {
+        if let Some(why) = skip::not_run_on_mac("call_timer_card") {
+            return Err(why);
+        }
+        let over = match scan.structural.map(|s| &s.targets.layouts.voice_row_over) {
+            Some(over) => over.as_ref().map_err(Clone::clone)?,
+            None => return Err("no structural locators on this build".into()),
+        };
+        let found = scan.element_builders().map_err(|e| e.to_string())?;
+        let text = scan.element_text().map_err(|e| e.to_string())?;
+        let styling = scan.element_styling().map_err(|e| e.to_string())?;
+        scan.element_layout().map_err(|e| e.to_string())?;
+        // SAFETY: each address is the unique match of that function's locator in this image, and
+        // the style's layout was located in it.
+        let builders = unsafe {
+            element::Builders::at(
+                base + found.rva as usize,
+                base + found.target.push_child_rva as usize,
+                base + found.target.into_any_rva as usize,
+            )
+            .with_text(base + text.rva as usize)
+            .with_styling(element::Styling::at(
+                base + styling.rva as usize,
+                base + styling.target.interactivity_rva as usize,
+                base + styling.target.default_style_rva as usize,
+                base + styling.target.alloc_rva as usize,
+            ))
+            .with_layout()
+        };
+        let times = call_times::start().map_err(|e| format!("no thread: {e}"))?;
+        let out: crate::hooks::guard::LogFn =
+            std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+        // SAFETY: the builders are the client's own.
+        let card = unsafe { call_times::Card::new(builders, format, times, out) };
+        // SAFETY: the render is its locator's answer for this image, which read where the layer
+        // keeps the user there.
+        unsafe { voice_row_over::prepare(set, base + over.render, over.user, Box::new(card)) }
+            .map_err(|e| e.to_string())
+    };
+    if let Err(e) = read() {
+        let _ = set.roll_back(before);
+        log.log(&format!("call timer: no hover card ({e})"));
+        return false;
+    }
+    true
 }
 
 /// HideMedia's stickers, if the plugin is on (#1657): the client takes its updates whole. What to log

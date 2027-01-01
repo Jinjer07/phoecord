@@ -569,7 +569,7 @@ pub struct Layouts {
     #[serde(default = "not_decoded")]
     pub voice_list_row: Found<usize>,
     /// The layer over a voice row of the new channel list ([`voice_over::voice_row_over`],
-    /// `hooks::voice_row_over`, CallTimer's hover card) on 2.0.x Windows, its render as an RVA.
+    /// `hooks::voice_row_over`, CallTimer's hover card) on 2.0.x Windows and macOS, its render as an RVA.
     #[serde(default = "not_decoded")]
     pub voice_row_over: Found<voice_over::VoiceRowOver>,
 }

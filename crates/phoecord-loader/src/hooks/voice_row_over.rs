@@ -19,14 +19,22 @@ pub fn row_user(mem: &impl Memory, view: usize, at: usize) -> Option<u64> {
     (id != 0).then_some(id)
 }
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(feature = "dll", target_os = "macos", target_arch = "aarch64")
+))]
 pub use hook::{Layer, prepare};
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(feature = "dll", target_os = "macos", target_arch = "aarch64")
+))]
 mod hook {
     use super::row_user;
     use crate::hook::{HookError, HookSet};
     use crate::hooks::ProcessMemory;
+    use crate::hooks::out_first;
+    #[cfg(windows)]
     use crate::hooks::voice_user_card::{Card, List};
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::OnceLock;
@@ -42,6 +50,7 @@ mod hook {
         unsafe fn draw(&self, user: Option<u64>, out: usize);
     }
 
+    #[cfg(windows)]
     impl Layer for Card {
         unsafe fn draw(&self, user: Option<u64>, out: usize) {
             // SAFETY: forwarded from the caller's contract.
@@ -87,8 +96,8 @@ mod hook {
         USER_AT.store(user_at, Ordering::Release);
         // SAFETY: forwarded from the caller's contract; `render` has the ABI of the function it
         // covers and passes its arguments on as they came.
-        let hook = unsafe { set.add(target as *const (), render as RenderFn as *const ()) }?;
-        ORIGINAL.store(hook.original() as usize, Ordering::Release);
+        let original = unsafe { out_first::add(set, target, render as RenderFn as usize) }?;
+        ORIGINAL.store(original, Ordering::Release);
         Ok(())
     }
 
@@ -191,11 +200,13 @@ mod tests {
 
     /// The detour over a stand-in render: the arguments and the result pass through, and only the
     /// layer of a user the plugin has a time for gets the card, in a `div` as large as the layer.
-    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[cfg(any(
+        all(windows, target_arch = "x86_64"),
+        all(feature = "dll", target_os = "macos", target_arch = "aarch64")
+    ))]
     #[test]
     fn the_card_goes_over_the_layer_of_a_user_with_a_time() {
         use crate::hooks::element::stand_in;
-        use crate::hooks::voice_user_card::Card;
         use crate::ui::call_timer::Format;
         use std::sync::atomic::Ordering;
         use std::sync::{Arc, Mutex};
@@ -219,13 +230,40 @@ mod tests {
 
         // A user of this test only: the call's model is the process's.
         let user = 990_000_000_000_000_011;
-        joins(user);
         let lines = Arc::new(Mutex::new(Vec::<String>::new()));
         let sink = lines.clone();
         let log: crate::hooks::guard::LogFn =
             Arc::new(move |l| sink.lock().unwrap().push(l.into()));
-        // SAFETY: the stand-in builders.
-        let card = unsafe { Card::new(stand_in::BUILDERS, Format::Stopwatch, false, log) };
+        #[cfg(windows)]
+        let card = {
+            joins(user);
+            // SAFETY: the stand-in builders.
+            unsafe {
+                crate::hooks::voice_user_card::Card::new(
+                    stand_in::BUILDERS,
+                    Format::Stopwatch,
+                    false,
+                    log,
+                )
+            }
+        };
+        // The proxy has answered for this user; nobody answers the other questions.
+        #[cfg(target_os = "macos")]
+        let card = {
+            use std::time::{Duration, Instant};
+            let hour = Duration::from_secs(3600);
+            let (times, _asked) = crate::hooks::ask::Asked::new(hour, hour);
+            times.answer(user, Some(Instant::now()));
+            // SAFETY: the stand-in builders.
+            unsafe {
+                crate::hooks::call_times::Card::new(
+                    stand_in::BUILDERS,
+                    Format::Stopwatch,
+                    Arc::new(times),
+                    log,
+                )
+            }
+        };
         assert!(hook::LAYERS[0].set(Box::new(card)).is_ok());
         hook::USER_AT.store(USER_AT, Ordering::Release);
         hook::ORIGINAL.store(original as *const () as usize, Ordering::Release);

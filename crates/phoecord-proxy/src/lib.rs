@@ -801,6 +801,12 @@ impl ipc::UiHost for Proxy {
         })
     }
 
+    fn user_call(&self, user: u64) -> Option<std::time::Duration> {
+        use phoecord_plugins::call_timer;
+        self.runs(call_timer::PLUGIN_ID)
+            .then(|| call_timer::shared_call().in_channel(user))?
+    }
+
     fn voice_replay(&self) -> Option<u32> {
         use phoecord_plugins::voice_time_machine::{PLUGIN_ID, SECONDS, seconds_of};
         self.runs(PLUGIN_ID).then(|| {
