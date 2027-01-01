@@ -441,7 +441,7 @@ static ROW: AtomicBool = AtomicBool::new(false);
 
 /// Keeps the hooks the server list in a row needs in from now on, with or without a theme's rules.
 /// Before [`start`] located them they go in as it does.
-#[cfg(target_arch = "x86_64")]
+#[cfg(native_hooks)]
 pub(crate) fn want_row(log: &Logger) {
     if ROW.swap(true, Ordering::AcqRel) || FOUND.get().is_none() {
         return;
@@ -477,13 +477,13 @@ pub(crate) fn lens_wanted() -> bool {
 }
 
 /// Whether the container layout's hook runs for the server list in a row.
-#[cfg(target_arch = "x86_64")]
+#[cfg(native_hooks)]
 pub(crate) fn lays_row() -> bool {
     ROW.load(Ordering::Relaxed) && DIV_IN.load(Ordering::Relaxed) && !IS_OFF.load(Ordering::Relaxed)
 }
 
 /// Why it does not, when it does not.
-#[cfg(target_arch = "x86_64")]
+#[cfg(native_hooks)]
 pub(crate) fn row_off() -> Option<String> {
     let missing = MISSING
         .lock()

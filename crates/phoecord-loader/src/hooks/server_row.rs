@@ -28,11 +28,12 @@ use crate::hooks::element_rules::layout::{
     LENGTH_AUTO, NO_ID, Style, base_of, children, fraction, gpui_px,
 };
 use crate::hooks::element_rules::{self, FOUND, Found};
+#[cfg(target_arch = "x86_64")]
 use crate::hooks::folder_nodes::Part;
 pub(crate) use crate::hooks::rail_parts::vec_of;
 use crate::hooks::rail_parts::{
-    AreaFn, AreaNodeFn, Captures, ContainsFn, Element, TransitionFn, div_in, folder_of,
-    has_style_mut, node_style, settle,
+    AreaFn, AreaNodeFn, Captures, ContainsFn, Element, TransitionFn, add_slotted, div_in,
+    folder_of, has_style_mut, node_style, settle,
 };
 use crate::log::Logger;
 use phoecord_sigs::locate::gpui_layout::StyleOffsets;
@@ -79,15 +80,37 @@ const PIXELS: u64 = 0;
 /// GPUI's `Placement::Top`, `Placement::Bottom` and `Placement::Right`.
 const ABOVE: usize = 0;
 const BELOW: usize = 1;
+#[cfg(target_arch = "x86_64")]
 const RIGHT: u8 = 3;
 
 /// `f32 width()`.
 type WidthFn = unsafe extern "C-unwind" fn() -> f32;
 /// `fn(out, &AnyView, &mut StyleRefinement, cached: bool) -> out`, which boxes a view.
 type BoxFn = unsafe extern "C-unwind" fn(usize, usize, usize, usize) -> usize;
+#[cfg(target_arch = "x86_64")]
 /// What gives an entry the tooltip with its name: `fn(out, ..) -> out`. The last arguments are
 /// past those some of them take.
 type TooltipFn = unsafe extern "C-unwind" fn(
+    usize,
+    usize,
+    usize,
+    usize,
+    usize,
+    usize,
+    usize,
+    usize,
+    usize,
+) -> usize;
+/// The same with the sixteen words of `macos::call::sret_entry_wide`.
+#[cfg(target_arch = "aarch64")]
+type WideFn = unsafe extern "C-unwind" fn(
+    usize,
+    usize,
+    usize,
+    usize,
+    usize,
+    usize,
+    usize,
     usize,
     usize,
     usize,
@@ -109,6 +132,7 @@ struct Live {
     placements: Vec<usize>,
     /// Where in the settings that argument points at the side is, for a call of the tooltip's
     /// builder.
+    #[cfg(target_arch = "x86_64")]
     fields: Vec<Option<usize>>,
 }
 
@@ -180,8 +204,13 @@ impl State {
     }
 }
 
-/// Whether the plugin is on, and whether it puts the row at the bottom.
+/// Whether the plugin is on, and whether it puts the row at the bottom. On macOS only where the row
+/// is tried: what makes room for the row must not do so for one that does not come.
 pub fn configured(config: &phoecord_transport::config::Config) -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    if crate::hooks::skip::not_run_on_mac("server_row").is_some() {
+        return None;
+    }
     config.is_enabled(PLUGIN).then(|| {
         config
             .plugins
@@ -265,6 +294,7 @@ pub unsafe fn prepare(
         boxes: found.width.boxes,
         bottom,
         placements: tooltips.iter().map(|t| t.placement).collect(),
+        #[cfg(target_arch = "x86_64")]
         fields: tooltips.iter().map(|t| t.field).collect(),
     };
     if found.area_node && !has_style_mut() {
@@ -273,9 +303,10 @@ pub unsafe fn prepare(
     if LIVE.set(live).is_err() {
         return Err("prepared twice".into());
     }
-    let mut hooks: Vec<(usize, usize, &AtomicUsize)> = vec![
-        (found.width.func, width as *const () as usize, &WIDTH),
-        (found.width.boxed, boxed as *const () as usize, &BOXED),
+    // Whether the function returns through a slot, which arm64 passes in `x8`.
+    let mut hooks: Vec<(usize, usize, bool, &AtomicUsize)> = vec![
+        (found.width.func, width as *const () as usize, false, &WIDTH),
+        (found.width.boxed, boxed as *const () as usize, true, &BOXED),
         (
             found.area,
             if found.area_node {
@@ -283,28 +314,89 @@ pub unsafe fn prepare(
             } else {
                 area as *const () as usize
             },
+            !found.area_node,
             &AREA,
         ),
         (
             found.transition,
             transition as *const () as usize,
+            true,
             &TRANSITION,
         ),
     ];
-    let detours: [TooltipFn; 4] = [tooltip::<0>, tooltip::<1>, tooltip::<2>, tooltip::<3>];
-    for ((tip, detour), original) in tooltips.iter().zip(detours).zip(&TOOLTIPS) {
-        if tip.field.is_none() {
-            hooks.push((tip.entry, detour as *const () as usize, original));
+    #[cfg(target_arch = "x86_64")]
+    {
+        let detours: [TooltipFn; 4] = [tooltip::<0>, tooltip::<1>, tooltip::<2>, tooltip::<3>];
+        for ((tip, detour), original) in tooltips.iter().zip(detours).zip(&TOOLTIPS) {
+            if tip.field.is_none() {
+                hooks.push((tip.entry, detour as *const () as usize, false, original));
+            }
         }
     }
-    for (target, detour, original) in hooks {
+    for (target, detour, slotted, original) in hooks.drain(..) {
         // SAFETY: forwarded from the caller's contract; each detour has its target's signature
         // and passes every argument on.
-        let hook = unsafe { set.add(target as *const (), detour as *const ()) }
-            .map_err(|e| format!("{target:#x}: {e}"))?;
+        let trampoline = unsafe {
+            if slotted {
+                add_slotted(set, target, detour)
+            } else {
+                set.add(target as *const (), detour as *const ())
+                    .map(|hook| hook.original() as usize)
+            }
+        }
+        .map_err(|e| format!("{target:#x}: {e}"))?;
         // Before the set is installed, so a detour never runs without it.
-        original.store(hook.original() as usize, Ordering::Release);
+        original.store(trampoline, Ordering::Release);
     }
+    #[cfg(target_arch = "aarch64")]
+    {
+        let detours: [WideFn; 4] = [
+            tooltip_wide::<0>,
+            tooltip_wide::<1>,
+            tooltip_wide::<2>,
+            tooltip_wide::<3>,
+        ];
+        for ((tip, detour), original) in tooltips.iter().zip(detours).zip(&TOOLTIPS) {
+            if tip.field.is_some() {
+                return Err("the tooltips' builder is not hooked on arm64".into());
+            }
+            // SAFETY: as above.
+            let trampoline = unsafe { add_wide(set, tip.entry, detour) }
+                .map_err(|e| format!("{:#x}: {e}", tip.entry))?;
+            original.store(trampoline, Ordering::Release);
+        }
+    }
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: the caller's contract.
+    unsafe { redirect_tooltips(tooltips) }?;
+    Ok(())
+}
+
+/// Hooks the function at `target`, which returns through a slot and takes more arguments than
+/// [`add_slotted`] hands on. Returns what calls the original with the slot first.
+///
+/// # Safety
+/// `target` is the entry of such a function in this process, and `detour` passes every word on.
+#[cfg(target_arch = "aarch64")]
+unsafe fn add_wide(
+    set: &mut crate::hook::HookSet,
+    target: usize,
+    detour: WideFn,
+) -> Result<usize, crate::hook::HookError> {
+    let detour = crate::macos::call::sret_entry_wide(detour as *const () as usize)?;
+    // SAFETY: forwarded from the caller's contract.
+    let hook = unsafe { set.add(target as *const (), detour as *const ()) }?;
+    Ok(crate::macos::call::sret_thunk_wide(
+        hook.original() as usize
+    )?)
+}
+
+/// Hooks the tooltips whose side is in their builder's settings.
+///
+/// # Safety
+/// As [`prepare`].
+#[cfg(target_arch = "x86_64")]
+unsafe fn redirect_tooltips(tooltips: &[Tooltip]) -> Result<(), String> {
     // Calls of the tooltip's builder, pointed at their detours at once: those pass every call on
     // unchanged until the set is installed. Last, so nothing after them can fail.
     let calls: [TooltipFn; 4] = [
@@ -328,6 +420,7 @@ pub unsafe fn prepare(
     Ok(())
 }
 
+#[cfg(target_arch = "x86_64")]
 /// Where the call at `site` goes: `call rel32`, or `call [rip + slot]`.
 ///
 /// # Safety
@@ -347,6 +440,7 @@ unsafe fn call_target(site: usize) -> Option<usize> {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 /// Points the call at `site` to `to`; returns the function it went to.
 ///
 /// # Safety
@@ -359,6 +453,12 @@ unsafe fn redirect(site: usize, to: usize) -> Result<usize, String> {
     #[cfg(not(target_os = "linux"))]
     let done = unsafe { crate::hooks::context_menu::redirect_call(site, to) };
     done.map_err(|e| format!("{site:#x}: {e}"))
+}
+
+/// Whether [`prepare`] went through.
+#[cfg(target_os = "macos")]
+pub fn prepared() -> bool {
+    LIVE.get().is_some() && !BROKEN.load(Ordering::Acquire)
 }
 
 /// Said when [`prepare`] failed and its hooks were taken back.
@@ -399,8 +499,11 @@ pub fn report(log: &Logger) {
 unsafe extern "C" fn width() {
     #[cfg(windows)]
     core::arch::naked_asm!("mov rcx, [rsp]", "jmp {body}", body = sym width_for);
-    #[cfg(not(windows))]
+    #[cfg(all(not(windows), target_arch = "x86_64"))]
     core::arch::naked_asm!("mov rdi, [rsp]", "jmp {body}", body = sym width_for);
+    // The detour is entered by a `br`: the link register still holds where the call returns to.
+    #[cfg(target_arch = "aarch64")]
+    core::arch::naked_asm!("mov x0, x30", "b {body}", body = sym width_for);
 }
 
 /// The list's width for the caller at `returns`: none for one that only reckons what lies beside
@@ -661,6 +764,7 @@ unsafe extern "C-unwind" fn area_node(node: usize, args: *const Captures) -> usi
     returned
 }
 
+#[cfg(target_arch = "x86_64")]
 /// Turns `part` of an open folder that is made of nodes, as the drawer adds the node `child` to the
 /// node `parent` ([`crate::hooks::folder_nodes`]): what [`sideways`], [`turn_area`] and [`lay_out`]
 /// do for one made of `Div`s.
@@ -697,6 +801,7 @@ pub(crate) unsafe fn turn_part(part: Part, parent: &mut usize, child: &mut usize
     });
 }
 
+#[cfg(target_arch = "x86_64")]
 /// Turns the line between the direct messages and the servers upright, where it is a node.
 ///
 /// # Safety
@@ -711,6 +816,7 @@ pub(crate) unsafe fn turn_line(node: &mut usize) {
     });
 }
 
+#[cfg(target_arch = "x86_64")]
 /// What [`tighten`] and [`sideways`] do for the box of an entry that is a `Div`, where it is a node.
 ///
 /// # Safety
@@ -782,6 +888,7 @@ unsafe extern "C-unwind" fn transition(
 /// Opens an entry's tooltip away from the row's edge instead of over the next entry. Only the
 /// server list calls these; it draws the servers of an open folder after the row itself, so this
 /// goes by the row being there, not by [`drawing`].
+#[cfg(target_arch = "x86_64")]
 unsafe extern "C-unwind" fn tooltip<const N: usize>(
     out: usize,
     a0: usize,
@@ -793,14 +900,7 @@ unsafe extern "C-unwind" fn tooltip<const N: usize>(
     a6: usize,
     a7: usize,
 ) -> usize {
-    let mut args = [a0, a1, a2, a3, a4, a5, a6, a7];
-    if active()
-        && let Some(live) = LIVE.get()
-        && let Some(side) = live.placements.get(N).and_then(|&at| args.get_mut(at))
-    {
-        *side = if live.bottom { ABOVE } else { BELOW };
-    }
-    let [a0, a1, a2, a3, a4, a5, a6, a7] = args;
+    let [a0, a1, a2, a3, a4, a5, a6, a7] = away::<N>([a0, a1, a2, a3, a4, a5, a6, a7]);
     // SAFETY: the caller's own arguments, and a side GPUI knows.
     unsafe {
         std::mem::transmute::<usize, TooltipFn>(TOOLTIPS[N].load(Ordering::Acquire))(
@@ -809,6 +909,49 @@ unsafe extern "C-unwind" fn tooltip<const N: usize>(
     }
 }
 
+/// The arguments of the tooltip function `N` with the side away from the row's edge.
+fn away<const N: usize>(mut args: [usize; 8]) -> [usize; 8] {
+    if active()
+        && let Some(live) = LIVE.get()
+        && let Some(side) = live.placements.get(N).and_then(|&at| args.get_mut(at))
+    {
+        *side = if live.bottom { ABOVE } else { BELOW };
+    }
+    args
+}
+
+/// `tooltip` on arm64, where a server's own takes eight words past the slot: the sixteen that
+/// `macos::call::sret_entry_wide` hands on, the last ones the caller's frame.
+#[cfg(target_arch = "aarch64")]
+#[allow(clippy::too_many_arguments)]
+unsafe extern "C-unwind" fn tooltip_wide<const N: usize>(
+    out: usize,
+    a0: usize,
+    a1: usize,
+    a2: usize,
+    a3: usize,
+    a4: usize,
+    a5: usize,
+    a6: usize,
+    a7: usize,
+    s0: usize,
+    s1: usize,
+    s2: usize,
+    s3: usize,
+    s4: usize,
+    s5: usize,
+    s6: usize,
+) -> usize {
+    let [a0, a1, a2, a3, a4, a5, a6, a7] = away::<N>([a0, a1, a2, a3, a4, a5, a6, a7]);
+    // SAFETY: the caller's own arguments, and a side GPUI knows.
+    unsafe {
+        std::mem::transmute::<usize, WideFn>(TOOLTIPS[N].load(Ordering::Acquire))(
+            out, a0, a1, a2, a3, a4, a5, a6, a7, s0, s1, s2, s3, s4, s5, s6,
+        )
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
 /// [`tooltip`] for a call of the tooltip's builder: the side is a byte in the settings an
 /// argument points at, set to `Placement::Right` by the server list.
 unsafe extern "C-unwind" fn tooltip_settings<const N: usize>(
@@ -1526,5 +1669,74 @@ mod tests {
             assert_eq!(folder_of(at, &FOLDERS, 3), None, "past the tiles");
             assert_eq!(folder_of(at, &FOLDERS, 4), None, "past the entries");
         }
+    }
+
+    /// Returned through `x8`, as an entry with its tooltip is.
+    #[cfg(target_arch = "aarch64")]
+    #[repr(C)]
+    #[derive(Debug, PartialEq, Eq)]
+    struct Made([usize; 8]);
+
+    #[cfg(target_arch = "aarch64")]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    extern "C-unwind" fn with_tooltip(
+        a0: usize,
+        a1: usize,
+        a2: usize,
+        a3: usize,
+        a4: usize,
+        a5: usize,
+        a6: usize,
+        a7: usize,
+    ) -> Made {
+        Made(std::hint::black_box([a0, a1, a2, a3, a4, a5, a6, a7]))
+    }
+
+    /// A server's own tooltip takes eight words and a slot: one more than `add_slotted` hands on.
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn a_tooltip_with_eight_arguments_and_a_slot_goes_there_and_back() {
+        type Plain =
+            extern "C-unwind" fn(usize, usize, usize, usize, usize, usize, usize, usize) -> Made;
+        let call = || std::hint::black_box(with_tooltip as Plain)(1, 2, 3, 4, 5, 6, 7, 8);
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        #[allow(clippy::too_many_arguments)]
+        unsafe extern "C-unwind" fn counted(
+            out: usize,
+            a0: usize,
+            a1: usize,
+            a2: usize,
+            a3: usize,
+            a4: usize,
+            a5: usize,
+            a6: usize,
+            a7: usize,
+            s0: usize,
+            s1: usize,
+            s2: usize,
+            s3: usize,
+            s4: usize,
+            s5: usize,
+            s6: usize,
+        ) -> usize {
+            CALLS.fetch_add(1, Ordering::Relaxed);
+            // SAFETY: the row's detour, whose original the test stored.
+            unsafe {
+                tooltip_wide::<3>(
+                    out, a0, a1, a2, a3, a4, a5, a6, a7, s0, s1, s2, s3, s4, s5, s6,
+                )
+            }
+        }
+        let mut set = crate::hook::HookSet::new();
+        // SAFETY: a function of this test, with a detour of its arguments.
+        let original = unsafe { add_wide(&mut set, with_tooltip as Plain as usize, counted) };
+        TOOLTIPS[3].store(original.unwrap(), Ordering::Release);
+        set.install_all().unwrap();
+        assert_eq!(call(), Made([1, 2, 3, 4, 5, 6, 7, 8]));
+        assert_eq!(CALLS.load(Ordering::Relaxed), 1);
+        set.roll_back(0).unwrap();
+        assert_eq!(call(), Made([1, 2, 3, 4, 5, 6, 7, 8]));
+        assert_eq!(CALLS.load(Ordering::Relaxed), 1);
     }
 }

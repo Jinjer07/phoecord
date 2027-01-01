@@ -185,7 +185,7 @@ const SERVER_ROW: [&str; 3] = ["server_row", "server_row_top", "server_row_botto
 
 /// Whether HorizontalServerList is on at this start, and whether it is at the bottom.
 fn server_row() -> Option<bool> {
-    #[cfg(all(feature = "dll", native_hooks, target_arch = "x86_64", not(test)))]
+    #[cfg(all(feature = "dll", native_hooks, not(test)))]
     {
         use phoecord_transport::config::{Config, Paths};
         static ROW: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
@@ -194,7 +194,7 @@ fn server_row() -> Option<bool> {
             crate::hooks::server_row::configured(&config)
         })
     }
-    #[cfg(not(all(feature = "dll", native_hooks, target_arch = "x86_64", not(test))))]
+    #[cfg(not(all(feature = "dll", native_hooks, not(test))))]
     None
 }
 
