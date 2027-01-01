@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Fixed
+
+- macOS (Apple Silicon) Canary 2.0.102344: PhoeCord finds the message field again, for CtrlEnterSend and PreviewMessage's draft, and the 200 % volume limits VolumeBooster raises (#1657, #1851). The volume menu there makes its slider a second time when the volume changes, so VolumeBooster (`PHOECORD_MAC_TRY=volume_booster`) raises that one too. Found in the files of the build, not tried live.
+
 ## [1.6.27] - 2027-01-01
 
 ### Added

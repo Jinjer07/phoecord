@@ -1649,6 +1649,23 @@ impl Scan<'_> {
         })
     }
 
+    /// Where a Mac build makes the volume menu's slider again when its volume changed elsewhere
+    /// (since Canary 2.0.102344): that slider's maximum, then the menu's own clamps of a user's
+    /// and a stream's volume. `None` on a build that does not.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn volume_menu_renewal(&self) -> Result<Option<[u32; 3]>, LocatorError> {
+        let [slider, user, stream] = [
+            "volume_menu_slider_renew",
+            "volume_menu_user_compare",
+            "volume_menu_stream_compare",
+        ]
+        .map(|name| self.located(name).map(|(rva, _)| rva));
+        match (slider, user, stream) {
+            (Err(_), Err(_), Err(_)) => Ok(None),
+            (slider, user, stream) => Ok(Some([slider?, user?, stream?])),
+        }
+    }
+
     /// The load of the avatar crop slider's maximum ([`AvatarCropZoom`]).
     pub fn avatar_crop_zoom(&self) -> Result<Found<AvatarCropZoom>, LocatorError> {
         let rva = match self.located(AVATAR_CROP_ZOOM)? {
@@ -3015,6 +3032,42 @@ mod volume_tests {
         assert_eq!(locate(&text[..23], ""), refused);
         text[19] = 0xE9;
         assert_eq!(locate(&text, ""), refused);
+    }
+
+    #[test]
+    fn the_menus_renewed_slider_is_there_whole_or_not_at_all() {
+        let version = crate::version::ClientVersion {
+            file_version: Some("1".into()),
+            text_hash: "00".into(),
+            text_rva: 0x1000,
+            text_len: 0,
+        };
+        let renewal = |names: &[&str]| {
+            let mut table = String::from("[build.\"1\"]\nother = { aob = \"AA\" }\n");
+            for name in names {
+                table.push_str(&format!("{name} = {{ aob = \"11 22\" }}\n"));
+            }
+            let set = SignatureSet::parse(&table).unwrap();
+            let (_, sigs) = set.select(&version).unwrap();
+            Scan {
+                sigs,
+                text: &[0x11, 0x22],
+                text_rva: 0x1000,
+                image_len: 0x2000,
+                structural: None,
+                build: "",
+            }
+            .volume_menu_renewal()
+        };
+        let all = [
+            "volume_menu_slider_renew",
+            "volume_menu_user_compare",
+            "volume_menu_stream_compare",
+        ];
+        assert_eq!(renewal(&[]), Ok(None));
+        assert_eq!(renewal(&all), Ok(Some([0x1000; 3])));
+        // One of them missed: the slider would go back to 200 %, so none is raised.
+        assert_eq!(renewal(&all[..2]), Err(LocatorError::Missing(all[2])));
     }
 }
 
