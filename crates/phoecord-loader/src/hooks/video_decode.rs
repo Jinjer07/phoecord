@@ -120,11 +120,18 @@ impl std::fmt::Display for DirectHevc {
                  without it the PC has no H265 decoder and H265 streams are treated as on a PC \
                  that has none (libdiscord.log: \"the direct DXVA HEVC decoder is off\")"
             ),
-            DirectHevc::Kept(v) if matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false") => write!(
-                f,
-                "{name} is {v:?} already (set by the user or inherited from the process that \
+            DirectHevc::Kept(v)
+                if matches!(
+                    v.trim().to_ascii_lowercase().as_str(),
+                    "0" | "off" | "false"
+                ) =>
+            {
+                write!(
+                    f,
+                    "{name} is {v:?} already (set by the user or inherited from the process that \
                  started this one): the engine's direct DXVA HEVC decoder stays off"
-            ),
+                )
+            }
             DirectHevc::Kept(v) => write!(
                 f,
                 "{name} is set to {v:?} already, left as it is: H265 streams may still decode on \
@@ -148,7 +155,8 @@ pub fn set_direct_hevc_off(name: &str) -> DirectHevc {
     let name = wide(name);
     let mut buf = vec![0u16; 64];
     // SAFETY: a NUL-terminated name and a buffer of `buf.len()` wide chars.
-    let mut n = unsafe { GetEnvironmentVariableW(name.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
+    let mut n =
+        unsafe { GetEnvironmentVariableW(name.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
     if n as usize >= buf.len() {
         buf.resize(n as usize + 1, 0);
         // SAFETY: as above, with the size the first call asked for.
