@@ -32,7 +32,7 @@
 
 use super::abi::Memory;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// In the design system's host: its `Rc` of the sidebar's scroll handle.
 pub const HOST_HANDLE: usize = 8;
@@ -55,7 +55,7 @@ const OFFSET_Y: usize = 0x1c;
 /// The most frames a hold lasts.
 pub const HOLD_FRAMES: u32 = 45;
 /// Frames the list's height must keep, at the end of a hold, before it ends.
-const STEADY_FRAMES: u32 = 4;
+const STEADY_FRAMES: u32 = 8;
 /// Frames after the click in which a moved offset is the client's, not the user's.
 const CLIENT_FRAMES: u32 = 3;
 /// Pixels that count as the same offset.
@@ -84,7 +84,7 @@ fn f32_at(mem: &dyn Memory, at: usize) -> Option<f32> {
 /// The handle whose `Rc` box is at `handle`, where every word looks as the client's `ScrollHandle`
 /// keeps it and nothing of it is borrowed.
 pub fn read(mem: &dyn Memory, handle: usize) -> Option<Scroll> {
-    if handle == 0 || handle % 8 != 0 {
+    if handle == 0 || !handle.is_multiple_of(8) {
         return None;
     }
     let strong = mem.word(handle)?;
@@ -97,7 +97,7 @@ pub fn read(mem: &dyn Memory, handle: usize) -> Option<Scroll> {
         return None;
     }
     let offset = mem.word(handle + OFFSET_RC)?;
-    if offset == 0 || offset % 8 != 0 {
+    if offset == 0 || !offset.is_multiple_of(8) {
         return None;
     }
     if !small(mem.word(offset)?) || mem.word(offset + CELL_BORROW)? != 0 {
@@ -202,9 +202,29 @@ pub fn handle(mem: &dyn Memory) -> Option<usize> {
 
 /// The hold in force, and the window its frames are drawn in.
 static HOLD: Mutex<Option<(Hold, usize)>> = Mutex::new(None);
+/// Whether [`settle`] is on the window's list for the next frame: one chain at a time.
+static PENDING: AtomicBool = AtomicBool::new(false);
+
+/// Puts [`settle`] on `window`'s list for after its frame, unless it is there; the hold ends
+/// where it cannot be.
+///
+/// # Safety
+/// On the client's UI thread with its own window.
+unsafe fn settle_after_draw(window: usize) {
+    if PENDING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    // SAFETY: the caller's contract.
+    let asked = unsafe { super::frames::run_after_draw(window, settle) };
+    if !asked {
+        PENDING.store(false, Ordering::Release);
+        *hold() = None;
+    }
+}
 
 fn hold() -> std::sync::MutexGuard<'static, Option<(Hold, usize)>> {
-    HOLD.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    HOLD.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Before the client's click of a row of PhoeCord's, in `window`: keeps what the handle holds.
@@ -229,14 +249,12 @@ pub unsafe fn after_click(mem: &dyn Memory) {
         unsafe { write(h, now, target(held.kept, now.max)) };
     }
     // SAFETY: the caller's contract.
-    let asked = unsafe { super::frames::run_after_draw(window, settle) };
-    if !asked {
-        *hold() = None;
-    }
+    unsafe { settle_after_draw(window) };
 }
 
 /// After a frame: the hold's [`Hold::step`], then the next frame's, while it lasts.
 fn settle(app: usize) {
+    PENDING.store(false, Ordering::Release);
     let mem = &super::ProcessMemory;
     let mut guard = hold();
     let Some((held, window)) = guard.as_mut() else {
@@ -262,10 +280,7 @@ fn settle(app: usize) {
     let window = *window;
     drop(guard);
     // SAFETY: called back by the client after its frame, on its UI thread, with its window.
-    let asked = unsafe { super::frames::run_after_draw(window, settle) };
-    if !asked {
-        *hold() = None;
-    }
+    unsafe { settle_after_draw(window) };
 }
 
 /// The offset of the list method in the design system's table, read from the list function's
@@ -284,7 +299,7 @@ pub fn list_method_slot(code: &[u8]) -> Option<usize> {
         }
     }
     let (_, disp) = found?;
-    (disp % 8 == 0 && disp < 0x1000).then_some(disp)
+    (disp.is_multiple_of(8) && disp < 0x1000).then_some(disp)
 }
 
 /// The list method's slot of [`list_method_slot`], 0 where it was not read.
@@ -346,7 +361,6 @@ fn page_of(at: usize) -> Option<(bool, bool)> {
 /// state, its vtable and its table. Puts [`scroller_entry`] in the table's scroller slot, once the
 /// slot holds the client's code and the table is plain writable memory.
 pub fn note_table(triple: usize, log: &dyn Fn(&str)) {
-    use std::sync::atomic::AtomicBool;
     static REFUSED: AtomicBool = AtomicBool::new(false);
     let slot = LIST_SLOT.load(Ordering::Acquire);
     if slot == 0 || triple == 0 || REFUSED.load(Ordering::Relaxed) {
@@ -365,7 +379,7 @@ pub fn note_table(triple: usize, log: &dyn Fn(&str)) {
         return;
     }
     let list = mem.word(table + slot).unwrap_or(0);
-    let fits = table % 8 == 0
+    let fits = table.is_multiple_of(8)
         && page_of(at).is_some_and(|(writable, _)| writable)
         && page_of(current).is_some_and(|(_, code)| code)
         && page_of(list).is_some_and(|(_, code)| code);

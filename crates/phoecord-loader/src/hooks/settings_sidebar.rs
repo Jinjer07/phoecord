@@ -1124,8 +1124,7 @@ unsafe extern "C-unwind" fn forward<const PAGE: u8, const SLOT: usize>(
     let client = CLIENT_CALLS[SLOT].load(Ordering::Acquire);
     // SAFETY: a wrapper is only installed after `wrappers` stored the client's own function for
     // this slot, which takes what the wrapper was given.
-    let answer =
-        unsafe { std::mem::transmute::<usize, CallFn>(client)(data, window, app, fourth) };
+    let answer = unsafe { std::mem::transmute::<usize, CallFn>(client)(data, window, app, fourth) };
     #[cfg(windows)]
     if hold {
         let _ = std::panic::catch_unwind(|| {
@@ -1465,9 +1464,9 @@ unsafe extern "C" fn entry() {
 extern "C" fn on_function_entry(list: usize, triple: usize) {
     if let Some(state) = STATE.get() {
         let log = &state.log;
-        let _ = std::panic::catch_unwind(|| {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             crate::hooks::settings_scroll::note_table(triple, &|line| log(line))
-        });
+        }));
     }
     on_entry(list);
 }
