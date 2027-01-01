@@ -60,7 +60,7 @@ struct Memo {
 /// # Safety
 /// `call` is Discord's, of the paint function `KIND`.
 unsafe fn painted<const KIND: usize>(mut call: Call) -> usize {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(native_hooks)]
     let mut clip = None;
     if KIND == IMAGE && super::lens_wanted() && crate::lens_source::watching() {
         // SAFETY: `paint_image`'s own arguments, before Discord paints them.
@@ -69,7 +69,7 @@ unsafe fn painted<const KIND: usize>(mut call: Call) -> usize {
         });
     }
     guard("painting", || {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(native_hooks)]
         if KIND == QUAD && crate::hooks::server_row::active() {
             // SAFETY: `paint_quad`'s own arguments, decoded by `paints`.
             clip = unsafe { turn_marker(&mut call.x) };
@@ -99,7 +99,7 @@ unsafe fn painted<const KIND: usize>(mut call: Call) -> usize {
         // SAFETY: right after the quad was painted in the layer just pushed.
         unsafe { blur.pop() };
     }
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(native_hooks)]
     if let Some((at, clip)) = clip {
         // SAFETY: the window's own clip, which painting a quad neither moves nor drops.
         unsafe { at.write_unaligned(clip) };
@@ -146,7 +146,7 @@ unsafe fn lens_picture(x: &[usize; 8]) {
 ///
 /// # Safety
 /// `x` are the arguments of `paint_quad`.
-#[cfg(target_arch = "x86_64")]
+#[cfg(native_hooks)]
 unsafe fn turn_marker(x: &mut [usize; 8]) -> Option<(*mut Floats, Floats)> {
     let found = FOUND.get()?;
     let paints = found.rules.paints.as_ref().ok()?;

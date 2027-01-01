@@ -141,9 +141,9 @@ fn row_tip_top(text: &str) -> f32 {
 
 /// Whether an entry is being drawn for the server list in a row ([`crate::hooks::server_row`]).
 fn in_row() -> bool {
-    #[cfg(all(native_hooks, target_arch = "x86_64"))]
+    #[cfg(native_hooks)]
     return crate::hooks::server_row::drawing();
-    #[cfg(not(all(native_hooks, target_arch = "x86_64")))]
+    #[cfg(not(native_hooks))]
     false
 }
 
@@ -459,7 +459,7 @@ pub unsafe fn decorate(
         .map(|built| built.element)
         .into_iter()
         .collect();
-    #[cfg(all(native_hooks, target_arch = "x86_64"))]
+    #[cfg(native_hooks)]
     if row {
         let Some(Child::Ready(buttons)) = children.first() else {
             return false;
@@ -561,7 +561,7 @@ unsafe extern "C-unwind" fn entry_detour(
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             crate::hooks::open_server::note(live.memory.as_ref(), rail);
         }));
-        #[cfg(all(native_hooks, target_arch = "x86_64"))]
+        #[cfg(native_hooks)]
         crate::hooks::server_row::guard("reading an entry's badges", || {
             if crate::hooks::server_row::saw(index, a3, a4, a5, a6) {
                 // SAFETY: the window the list is being drawn in, on the UI thread.
@@ -683,7 +683,7 @@ unsafe extern "C-unwind" fn render_detour(
     if returned != 0 {
         ROW_ASKED.store(false, Ordering::Relaxed);
     }
-    #[cfg(all(native_hooks, target_arch = "x86_64"))]
+    #[cfg(native_hooks)]
     if returned != 0 && crate::hooks::server_row::active() {
         crate::hooks::server_row::guard("building the row", || {
             // The row stands in for the list, so its entries get the buttons too.

@@ -262,7 +262,7 @@ pub fn rail_wanted() -> bool {
 /// The plugin buttons under Home in the server list (2.4.24): the two detours of
 /// [`crate::hooks::server_list`], prepared in `set` (installed with the view wraps). Needs the
 /// rail's functions, the element functions (with their layout, to style) and the click functions.
-/// On macOS (#1657) the detours are there for BetterFolders alone, and no buttons are asked for.
+/// On macOS (#1657) the detours are there for BetterFolders and the row alone, and no buttons are asked for.
 /// Returns whether it is prepared.
 #[cfg(any(target_arch = "x86_64", target_os = "macos"))]
 pub fn rail_surface(
@@ -395,7 +395,6 @@ pub fn rail_surface(
         log.log("server list: the list's render gives a node: the row and the folder column off");
         return true;
     }
-    #[cfg(target_arch = "x86_64")]
     server_row_surface(set, scan, base, builders, log);
     folder_column_surface(set, scan, base, builders, log);
     true
@@ -403,7 +402,7 @@ pub fn rail_surface(
 
 /// The server list as a row (HorizontalServerList): its own detours, prepared in `set` after the
 /// list's, on which it rests. Without any of them the list stays at the left.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_os = "macos"))]
 fn server_row_surface(
     set: &mut crate::hook::HookSet,
     scan: &crate::hooks::found::Scan<'_>,
@@ -434,6 +433,12 @@ fn server_row_surface(
         .is_ok_and(|_| builders.styling.is_some())
     {
         return log.log("server row: off (no style functions)");
+    }
+    if cfg!(target_os = "macos") && row.area_node {
+        return log.log(
+            "server row: off (an open folder is a node on this build, and the calls that put it \
+             together are not replaced on arm64)",
+        );
     }
     if row.area_node {
         match crate::structural::layouts().and_then(|l| l.member_nodes.as_ref().ok()?.style) {
@@ -518,6 +523,12 @@ fn folder_parts(list: &phoecord_sigs::targets::ServerRow, base: usize) -> Result
     unsafe { crate::hooks::folder_nodes::prepare(&parts) }
 }
 
+/// On macOS the entries' calls are not replaced (#1657).
+#[cfg(all(target_os = "macos", not(target_arch = "x86_64")))]
+fn entry_parts(_: &phoecord_sigs::targets::ServerRow, _: usize) -> Result<(), String> {
+    Err("the calls that finish the list's entries are not replaced on arm64".into())
+}
+
 /// On macOS those calls are not found yet (#1657).
 #[cfg(all(target_os = "macos", not(target_arch = "x86_64")))]
 fn folder_parts(_: &phoecord_sigs::targets::ServerRow, _: usize) -> Result<(), String> {
@@ -545,6 +556,11 @@ fn folder_column_surface(
     if crate::hooks::skip::skipped(PLUGIN) {
         return log.log(&format!("{PLUGIN}: off (skipped)"));
     }
+    // The server row alone may be tried there; why this is off is in the log already.
+    #[cfg(target_os = "macos")]
+    if crate::hooks::skip::not_run_on_mac(PLUGIN).is_some() {
+        return;
+    }
     let Some(targets) = scan.structural.map(|s| &s.targets) else {
         return log.log(&format!("{PLUGIN}: off (no structural locators)"));
     };
@@ -565,18 +581,13 @@ fn folder_column_surface(
             }
         }
     }
-    let in_row = config.is_enabled(phoecord_plugins::horizontal_server_list::PLUGIN_ID);
-    if in_row && cfg!(target_os = "macos") {
-        log.log(&format!(
-            "{PLUGIN}: no column and one column of servers while HorizontalServerList is on, which \
-             does nothing here yet"
-        ));
-    } else if in_row && settings.sidebar {
+    let in_row = crate::hooks::server_row::configured(&config).is_some();
+    if in_row && settings.sidebar {
         log.log(&format!(
             "{PLUGIN}: no column, HorizontalServerList shows an open folder's servers beside it"
         ));
     }
-    if in_row && settings.server_columns > 1 && !cfg!(target_os = "macos") {
+    if in_row && settings.server_columns > 1 {
         log.log(&format!(
             "{PLUGIN}: the server list stays one row, HorizontalServerList has it"
         ));

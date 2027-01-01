@@ -159,7 +159,8 @@ mod detours {
             None => Err("no structural locators on this build".to_owned()),
         };
         let before = set.len();
-        let row = Settings::of(config).row;
+        let row =
+            Settings::of(config).row && crate::hooks::server_row::configured(config).is_some();
         // SAFETY: the unique matches of their locators in this image, with the shapes read there.
         let put =
             found.and_then(|at| unsafe { put(set, base, at, row) }.map_err(|e| e.to_string()));

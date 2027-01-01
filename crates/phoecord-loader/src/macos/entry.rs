@@ -653,7 +653,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     };
     let calls = prepare_no_accidental_calls(log, &mut set, scan, base);
     // Before the plugins that read the open server off the same function.
-    let folders = prepare_better_folders(log, &mut set, scan, base);
+    let folders = prepare_server_list(log, &mut set, scan, base);
     let voice = prepare_voice_join(log, &mut set, scan, base);
     let [enter, unmask] = prepare_message_keys(log, &mut set, scan, base);
     let pins = prepare_pin_dms(log, &mut set, scan, base);
@@ -821,6 +821,8 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
             if folders.is_some() {
                 crate::hooks::folder_column::installed();
                 crate::hooks::folder_column::report(log);
+                crate::hooks::server_row::installed(log);
+                crate::hooks::server_row::report(log);
             }
             if headers.is_some() {
                 crate::hooks::role_feed::start();
@@ -1571,34 +1573,51 @@ fn prepare_loading_quotes(
     unsafe { loading_tip::prepare_configured(log, set, base, &config) }
 }
 
-/// BetterFolders, if the user switched it on (#1657): the server list's own detours and the
-/// folders' (`worker::rail_surface`). The open server is read by them from then on, for the plugins
-/// that ask for it. What to log once they are installed. Out until a live test
-/// (`skip::not_run_on_mac`).
-fn prepare_better_folders(
+/// BetterFolders and HorizontalServerList, if the user switched them on (#1657): the server list's
+/// own detours and theirs (`worker::rail_surface`). The open server is read by them from then on, for
+/// the plugins that ask for it. What to log once they are installed. Out until a live test, each by
+/// itself (`skip::not_run_on_mac`).
+fn prepare_server_list(
     log: &Logger,
     set: &mut crate::hook::HookSet,
     scan: &crate::found::Scan<'_>,
     base: usize,
 ) -> Option<String> {
-    use crate::hooks::{folder_column, open_server, skip};
+    use crate::hooks::{folder_column, open_server, server_row, skip};
     use phoecord_transport::config::{Config, Paths};
-    let id = folder_column::PLUGIN;
     let config = Config::load(&Paths::resolve().config).ok()?;
-    if skip::skipped("patches") || skip::skipped("server_list") || !config.is_enabled(id) {
+    if skip::skipped("patches") || skip::skipped("server_list") {
         return None;
     }
-    if let Some(why) = skip::not_run_on_mac(id) {
-        log.log(&format!("{id}: off ({why})"));
+    let mut wanted = Vec::new();
+    for (id, part, says) in [
+        (
+            folder_column::PLUGIN,
+            folder_column::PLUGIN,
+            folder_column::PLUGIN,
+        ),
+        (server_row::PLUGIN, "server_row", "server row"),
+    ] {
+        if !config.is_enabled(id) {
+            continue;
+        }
+        match skip::not_run_on_mac(part) {
+            Some(why) => log.log(&format!("{says}: off ({why})")),
+            None => wanted.push(says),
+        }
+    }
+    if wanted.is_empty() {
         return None;
     }
     let before = set.len();
     if !crate::worker::rail_surface(set, scan, base, log) {
-        log.log(&format!("{id}: off (the server list is not hooked)"));
+        for says in wanted {
+            log.log(&format!("{says}: off (the server list is not hooked)"));
+        }
         return None;
     }
-    if !folder_column::prepared() {
-        // Why is in the log already; the list's detours are there for the folders alone.
+    if !folder_column::prepared() && !server_row::prepared() {
+        // Why is in the log already; the list's detours are there for these two alone.
         let _ = set.roll_back(before);
         return None;
     }
@@ -1610,7 +1629,7 @@ fn prepare_better_folders(
     }
     // Also where it was not found: nothing else may detour the list's entries.
     open_server::watched();
-    Some(format!("{id}: the server list and its folders are hooked"))
+    Some(format!("{}: the server list is hooked", wanted.join(", ")))
 }
 
 /// What sizes the server and channel lists, if CollapsibleUI or BetterFolders is on (#1657): the
