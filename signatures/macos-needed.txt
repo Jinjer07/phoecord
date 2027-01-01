@@ -46,6 +46,7 @@ stream quality
 stream gates
 stream hd gate
 streamer mode
+voice gateway text
 server list tooltips
 settings fade
 animation settings
@@ -155,6 +156,7 @@ plugin no_message_fade
 plugin status_shape
 plugin round_down
 plugin streamer_mode
+plugin voice_gateway
 plugin stream_gates
 plugin stream_hd
 plugin burst_toggle
@@ -299,6 +301,7 @@ voice row flags
 voice menu flag
 voice menu channel
 voice list row
+voice row over
 plugin window_refresh
 attach button
 settings visibility

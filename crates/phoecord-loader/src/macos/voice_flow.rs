@@ -8,7 +8,8 @@
 //! (`Discord Helper (Media Engine)`) is out of reach: the library never comes, nothing is hooked.
 //!
 //! Each hook makes the engine's own call with the engine's own arguments and returns its result,
-//! and costs a packet one comparison of its length. The bypass's fake packets are Windows only.
+//! and costs a packet one comparison of its length; with VoicePing's `others` the header of each
+//! incoming voice packet is noted too ([`crate::voice_quality`]). The bypass's fake packets are Windows only.
 
 use super::{mach, microphone, volume};
 use crate::hooks::skip;
@@ -61,6 +62,52 @@ unsafe fn note_answer(socket: c_int, packet: *const c_void, len: usize) {
     }
 }
 
+/// VoicePing's `others` is on: the headers of the voice packets that come in are noted.
+static OTHERS: AtomicBool = AtomicBool::new(false);
+
+/// Starts noting the voice packets that come in (VoicePing's `others`).
+pub fn note_voices() {
+    OTHERS.store(true, Ordering::Relaxed);
+}
+
+/// `len` bytes came in: a voice packet's RTP header, while `others` is on.
+///
+/// # Safety
+/// As [`keepalive`].
+#[inline]
+unsafe fn note_voice(packet: *const c_void, len: usize) {
+    if len < 12 || packet.is_null() || !OTHERS.load(Ordering::Relaxed) {
+        return;
+    }
+    // SAFETY: 12 readable bytes (caller's contract); no alignment is asked of them.
+    let head = unsafe { packet.cast::<[u8; 12]>().read_unaligned() };
+    if let Some(rtp) = crate::voice_quality::rtp(&head) {
+        let now = crate::voice_quality::clock_us();
+        crate::voice_quality::shared()
+            .get_or_insert_with(Default::default)
+            .packet(rtp, now);
+    }
+}
+
+/// `got` bytes came in on `socket`, the first `len` of them at `packet`.
+///
+/// # Safety
+/// As [`keepalive`].
+#[inline]
+unsafe fn note_incoming(socket: c_int, packet: *const c_void, len: usize, got: ssize_t) {
+    let Ok(got) = usize::try_from(got) else {
+        return;
+    };
+    // SAFETY: forwarded from the caller.
+    unsafe {
+        if got == 8 {
+            note_answer(socket, packet, len.min(got));
+        } else {
+            note_voice(packet, len.min(got));
+        }
+    }
+}
+
 unsafe extern "C" fn send_to(
     socket: c_int,
     buf: *const c_void,
@@ -91,25 +138,22 @@ unsafe extern "C" fn recv_from(
     // to `buf`. After a failed call nothing runs that could change `errno`.
     unsafe {
         let got = (libc::recvfrom as RecvFrom)(socket, buf, len, flags, from, from_len);
-        if got == 8 && len >= 8 {
-            note_answer(socket, buf, 8);
-        }
+        note_incoming(socket, buf, len, got);
         got
     }
 }
 
 unsafe extern "C" fn recv_msg(socket: c_int, msg: *mut msghdr, flags: c_int) -> ssize_t {
     // SAFETY: the arguments are the engine's own, valid as `recvmsg` asks (a message with its
-    // buffers); it wrote `got` bytes to them, the first of which is read only when it holds all.
+    // buffers); it wrote `got` bytes to them, of which only those in the first are read.
     unsafe {
         let got = (libc::recvmsg as RecvMsg)(socket, msg, flags);
-        if got == 8
+        if got > 0
             && let Some(m) = msg.as_ref()
             && m.msg_iovlen > 0
             && let Some(first) = m.msg_iov.as_ref()
-            && first.iov_len >= 8
         {
-            note_answer(socket, first.iov_base, 8);
+            note_incoming(socket, first.iov_base, first.iov_len, got);
         }
         got
     }
@@ -283,6 +327,47 @@ mod tests {
             // SAFETY: as above.
             assert!(unsafe { install(slots) }.is_err());
             assert_eq!(held(slots), words);
+        }
+    }
+
+    /// A voice packet is noted only while `others` is on, by its header alone.
+    #[test]
+    fn a_members_voice_is_followed_while_others_is_on() {
+        const SSRC: u32 = 0x00C0_FFEE;
+        const USER: u64 = 990_000_000_000_000_021;
+        let come = |from: u16| {
+            for seq in from..from + 60 {
+                let mut packet = [0u8; 20];
+                packet[..2].copy_from_slice(&[0x80, crate::voice_quality::OPUS]);
+                packet[2..4].copy_from_slice(&seq.to_be_bytes());
+                packet[4..8].copy_from_slice(&(u32::from(seq) * 960).to_be_bytes());
+                packet[8..12].copy_from_slice(&SSRC.to_be_bytes());
+                // SAFETY: a buffer of this frame.
+                unsafe { note_incoming(-1, packet.as_ptr().cast(), packet.len(), 20) };
+            }
+        };
+        let heard = || {
+            // Two seconds on: a step of the count is over.
+            let now = crate::voice_quality::clock_us() / 1_000 + 2_000;
+            let mut calls = crate::voice_quality::shared();
+            calls.as_mut().and_then(|calls| calls.member(USER, now))
+        };
+        crate::voice_quality::hear(
+            crate::voice_quality::shared().get_or_insert_with(Default::default),
+            crate::voice_quality::Said::Sends {
+                user: USER,
+                ssrc: SSRC,
+            },
+        );
+        come(1);
+        assert!(heard().is_none(), "off");
+        note_voices();
+        come(100);
+        assert!(heard().is_some());
+        // SAFETY: nothing is read of a failed call or an empty packet.
+        unsafe {
+            note_incoming(-1, std::ptr::null(), 64, -1);
+            note_incoming(-1, std::ptr::null(), 64, 20);
         }
     }
 

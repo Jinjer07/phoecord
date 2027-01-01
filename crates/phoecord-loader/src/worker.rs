@@ -6598,9 +6598,6 @@ pub fn voice_ping_surface(
         if crate::hooks::skip::not_run_on_mac("voice_ping").is_some() {
             return;
         }
-        if options.others {
-            log.log("voice ping: others' cards are not on macOS yet");
-        }
     }
     let found = scan
         .element_builders()

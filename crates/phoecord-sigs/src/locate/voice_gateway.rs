@@ -6,8 +6,9 @@
 //! `serde_json::from_str(&value, text, len)`, then it looks up `op`, `d` and `seq`, and its trace
 //! line is `voice gateway <-`. Only the text is read at its entry; nothing it does changes.
 //!
-//! Read on Windows Canary 2.0.102280 and Stable 2.0.102170. Windows x64 only: VoicePing reads the
-//! voice engine's packets on Windows alone.
+//! On arm64 `out` is in `x8` and the others are one register down, in both calls alike. Read on
+//! Windows Canary 2.0.102280 and Stable 2.0.102170, and on macOS Stable 2.0.102170 and Canary
+//! 2.0.102346. Windows x64 and macOS arm64: VoicePing reads the voice engine's packets there.
 
 use crate::{
     Found,
@@ -19,14 +20,13 @@ pub const MARK: &[u8] = b"voice gateway <-";
 
 /// `decode(out, call, text, len, ..)`, the entry of the voice gateway's text frame decoder.
 pub fn text_decoder(ix: &Index<'_>) -> Found<usize> {
-    let win64 = Isa::X86_64 { win64: true };
-    if ix.isa != win64 {
-        return Err("voice gateway: Windows x64 only".into());
+    if !matches!(ix.isa, Isa::X86_64 { win64: true } | Isa::Aarch64) {
+        return Err("voice gateway: Windows x64 and macOS arm64 only".into());
     }
     let mut found: Vec<usize> = ix
         .literal(MARK)
         .iter()
-        .filter(|f| passes_text_on(&f.head(40)))
+        .filter(|f| passes_text_on(ix.isa, &f.head(40)))
         .map(|f| f.start)
         .collect();
     found.sort_unstable();
@@ -40,13 +40,15 @@ pub fn text_decoder(ix: &Index<'_>) -> Found<usize> {
     }
 }
 
-/// Whether the first call gets the third and fourth arguments of the entry as its second and
-/// third, untouched before: `from_str(out, text, len)`.
-fn passes_text_on(steps: &[crate::index::Step]) -> bool {
-    let win64 = Isa::X86_64 { win64: true };
-    let (Some(text), Some(len), Some(to_text), Some(to_len)) =
-        (win64.arg(2), win64.arg(3), win64.arg(1), win64.arg(2))
-    else {
+/// Whether the first call gets the entry's second and third arguments past its slot as its own
+/// first two past the slot, untouched before: `from_str(out, text, len)`.
+fn passes_text_on(isa: Isa, steps: &[crate::index::Step]) -> bool {
+    let (Some(text), Some(len), Some(to_text), Some(to_len)) = (
+        isa.slot_arg(1),
+        isa.slot_arg(2),
+        isa.slot_arg(0),
+        isa.slot_arg(1),
+    ) else {
         return false;
     };
     let Some(at) = steps.iter().position(|s| matches!(s.op, Op::Call(_))) else {
@@ -86,7 +88,7 @@ mod tests {
         code.resize(0x200, 0xc3);
         let img = image(Format::Pe, code);
         let isa = Isa::X86_64 { win64: true };
-        passes_text_on(&op::decode(&img, isa, BASE, BASE + end))
+        passes_text_on(isa, &op::decode(&img, isa, BASE, BASE + end))
     }
 
     /// `mov rdi, r9; mov r14, rdx; mov rbx, rcx; lea rsi, [rbp+50h]; mov rcx, rsi; mov rdx, r8;
@@ -115,6 +117,34 @@ mod tests {
         let mut code = OPENING[..16].to_vec();
         code.extend([0x4d, 0x89, 0xc8, 0x4c, 0x89, 0xc2, 0xe8, 0, 1, 0, 0]);
         assert!(!passes(&code));
+    }
+
+    /// The opening on macOS: `mov x20, x3; mov x23, x2; mov x21, x0; mov x19, x8;
+    /// sub x8, x29, #0xa0; mov x0, x1; mov x1, x2; bl`.
+    #[test]
+    fn arm64_hands_the_same_two_on() {
+        const OPENING: [u32; 9] = [
+            0xAA03_03F4,
+            0xAA02_03F7,
+            0xAA00_03F5,
+            0xAA08_03F3,
+            0xD102_83A8,
+            0xAA01_03E0,
+            0xAA02_03E1,
+            0x9400_0010,
+            0xD65F_03C0,
+        ];
+        let passes = |code: &[u32]| {
+            crate::index::test_image::arm64(code, |ix| {
+                passes_text_on(ix.isa, &ix.func(BASE).unwrap().steps())
+            })
+        };
+        assert!(passes(&OPENING));
+        // The length goes over the text before the text is handed on.
+        let mut swapped = OPENING;
+        swapped.swap(5, 6);
+        assert!(!passes(&swapped));
+        assert!(!passes(&[&OPENING[..7], &OPENING[8..]].concat()), "no call");
     }
 
     #[test]
