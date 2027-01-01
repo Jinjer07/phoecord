@@ -23,6 +23,11 @@
 //! | `r9` | the original size, `Option<(u32, u32)>`: tag byte, width at 4, height at 8 |
 //! | stack, four slots | the box, a scale, a flag and one more pointer; passed on untouched |
 //!
+//! macOS arm64, read statically on Stable 2.0.102170 and Canary 2.0.102275 to 2.0.102345 (out there
+//! until a live test, `skip::not_run_on_mac`): the URL is in `x0`, `x1`, the original size in `x2`,
+//! the box in `x3`, four more words in `x4` to `x7`, the scale in `s0`, and the `String` goes where
+//! `x8` points, as C returns a struct of three words.
+//!
 //! On with `[plugins.fix_images_quality] enabled = true` unless `originalImagesInChat` is set
 //! (then the network layer moves attachments to the CDN). Read once, when the loader starts.
 
@@ -87,15 +92,21 @@ pub fn rewrite(url: &str, original: Option<(u32, u32)>) -> Option<String> {
     Some(format!("{path}{mark}{}{fragment}", params.join("&")))
 }
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 pub use install::prepare;
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 mod install {
     use super::{read_dims, rewrite};
     use crate::hook::{HookError, HookSet};
     use crate::hooks::ProcessMemory;
-    use crate::hooks::gateway_send::{put_string, read_frame};
+    use crate::hooks::client_string::{put_string, read_frame};
     use crate::hooks::guard::{Breaker, LogFn};
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -112,6 +123,7 @@ mod install {
     static REFUSED: AtomicBool = AtomicBool::new(false);
 
     /// The four stack slots are words: only the callee knows what is in their upper bytes.
+    #[cfg(windows)]
     type FormatFn = unsafe extern "C-unwind" fn(
         *mut usize,
         *const u8,
@@ -122,6 +134,25 @@ mod install {
         usize,
         usize,
     ) -> *mut usize;
+
+    /// The `String` record: on arm64 C returns three words through `x8`, as the client does.
+    #[cfg(target_os = "macos")]
+    #[repr(C)]
+    struct Text([usize; 3]);
+
+    /// The words are passed on whole; the scale is an `f32`, whose register half `d0` keeps.
+    #[cfg(target_os = "macos")]
+    type FormatFn = unsafe extern "C-unwind" fn(
+        *const u8,
+        usize,
+        *const u8,
+        usize,
+        usize,
+        usize,
+        usize,
+        usize,
+        f64,
+    ) -> Text;
 
     /// Prepares the detour over the formatter at `target` (not active until the set is
     /// installed). Works once per process.
@@ -154,6 +185,31 @@ mod install {
         Ok(())
     }
 
+    #[cfg(target_os = "macos")]
+    unsafe extern "C-unwind" fn format_url(
+        url: *const u8,
+        url_len: usize,
+        dims: *const u8,
+        area: usize,
+        a: usize,
+        b: usize,
+        c: usize,
+        d: usize,
+        scale: f64,
+    ) -> Text {
+        // Read before the call: the record is the caller's and is only borrowed for it.
+        let original_size = read_dims(&ProcessMemory, dims as usize);
+        // SAFETY: the trampoline of the function this detour covers, stored before the detour
+        // was enabled; the arguments are the client's own.
+        let mut text = unsafe {
+            let original: FormatFn = std::mem::transmute(ORIGINAL.load(Ordering::Acquire));
+            original(url, url_len, dims, area, a, b, c, d, scale)
+        };
+        replace(text.0.as_mut_ptr() as usize, original_size);
+        text
+    }
+
+    #[cfg(windows)]
     unsafe extern "C-unwind" fn format_url(
         out: *mut usize,
         url: *const u8,
@@ -229,8 +285,45 @@ mod install {
             unsafe { std::alloc::dealloc(ptr, Layout::from_size_align(size, align).unwrap()) }
         }
 
+        /// What the client's formatter leaves: `text` in a buffer of the test allocator.
+        fn record(text: &str) -> [usize; 3] {
+            let p = alloc(text.len(), 1);
+            assert!(!p.is_null());
+            // SAFETY: `p` holds `text.len()` bytes.
+            unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), p, text.len()) };
+            [text.len(), p as usize, text.len()]
+        }
+
+        /// As the client's formatter on arm64: the register arguments and the scale are in the
+        /// text, so the test sees they arrived.
+        #[cfg(target_os = "macos")]
+        #[inline(never)]
+        unsafe extern "C-unwind" fn stand_in(
+            url: *const u8,
+            url_len: usize,
+            _dims: *const u8,
+            area: usize,
+            a: usize,
+            b: usize,
+            c: usize,
+            d: usize,
+            scale: f64,
+        ) -> Text {
+            assert_eq!((a, b, c, d), (1, 2, 3, 4));
+            // The client reads `s0`, the low half.
+            let scale = f32::from_bits(scale.to_bits() as u32);
+            // SAFETY: the test passes a live string.
+            let url = unsafe { std::slice::from_raw_parts(url, url_len) };
+            let url = std::str::from_utf8(url).unwrap();
+            let text = black_box(format!(
+                "{url}?a={area}&s={scale}&f=33&x=44&width=4&height=3"
+            ));
+            Text(record(&text))
+        }
+
         /// A stand-in with the formatter's signature: the URL, then the stack arguments (so the
         /// test sees they arrived) and a size.
+        #[cfg(windows)]
         #[inline(never)]
         unsafe extern "C-unwind" fn stand_in(
             out: *mut usize,
@@ -248,15 +341,8 @@ mod install {
             let text = black_box(format!(
                 "{url}?a={area}&s={scale}&f={flag}&x={extra}&width=4&height=3"
             ));
-            let p = alloc(text.len(), 1);
-            assert!(!p.is_null());
-            // SAFETY: `p` holds `text.len()` bytes and `out` is a three-word record.
-            unsafe {
-                std::ptr::copy_nonoverlapping(text.as_ptr(), p, text.len());
-                out.write(text.len());
-                out.add(1).write(p as usize);
-                out.add(2).write(text.len());
-            }
+            // SAFETY: `out` is a three-word record.
+            unsafe { out.cast::<[usize; 3]>().write(record(&text)) };
             out
         }
 
@@ -267,8 +353,18 @@ mod install {
                 size = [1, w, h];
             }
             let f = black_box(stand_in as FormatFn);
+            #[cfg(target_os = "macos")]
+            // SAFETY: the stand-in reads the URL and gives the record back.
+            let Text(record) = unsafe {
+                let scale = f64::from_bits(u64::from(22f32.to_bits()));
+                let size = size.as_ptr().cast();
+                f(url.as_ptr(), url.len(), size, 11, 1, 2, 3, 4, scale)
+            };
+            #[cfg(windows)]
             let mut record = [0usize; 3];
+            #[cfg(windows)]
             let out = record.as_mut_ptr();
+            #[cfg(windows)]
             // SAFETY: the stand-in reads the URL and writes the record.
             let returned = unsafe {
                 f(
@@ -282,6 +378,7 @@ mod install {
                     44,
                 )
             };
+            #[cfg(windows)]
             assert_eq!(returned, out);
             let [cap, ptr, len] = record;
             // SAFETY: the record describes a live buffer of the test allocator.
