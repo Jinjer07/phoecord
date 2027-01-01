@@ -80,11 +80,15 @@ pub fn delay_patches(ix: &Index<'_>) -> Found<[CodePatch; 2]> {
         for func in ix.source(source).iter() {
             if ix.isa == Isa::Aarch64 {
                 sites.extend(arm64_waits(ix, &func.steps()));
-            } else if ix.isa == (Isa::X86_64 { win64: false }) {
-                sites.extend(sysv_waits(ix, &func.steps()));
+                continue;
+            }
+            let steps = func.steps();
+            if ix.isa == (Isa::X86_64 { win64: false }) {
+                sites.extend(sysv_waits(ix, &steps));
             } else if let Some(code) = ix.image.read(func.start, func.end - func.start) {
                 sites.extend(waits(code, func.start));
             }
+            sites.extend(x86_task_waits(ix, &steps, head_len, zero_test));
         }
     }
     patches(ix, sites, head_len, zero_test)
@@ -245,6 +249,147 @@ fn awaited(ix: &Index<'_>, poll: &[Step]) -> Option<usize> {
         .rfind(|s| s.writes & (1 << TIMER_SECS) != 0)?;
     let loaded = matches!(secs.op, Op::Load { .. } | Op::LoadPair { .. });
     (timers.next().is_none() && loaded).then_some(timer)
+}
+
+/// The seconds and the nanos of a wait on x86-64: `r8` and `r9` on Win64, `rdx` and `rcx` in
+/// the System V ABI. The helper that starts a task for the wait takes them in the same registers
+/// as the timer.
+const fn x86_secs(isa: Isa) -> (Reg, Reg) {
+    match isa {
+        Isa::X86_64 { win64: true } => (8, 9),
+        _ => (2, 1),
+    }
+}
+
+/// x86-64 Canary 2.0.102348: one wait hands its seconds to a helper that starts a task awaiting
+/// the timer, as on macOS from 2.0.102347 on ([`task_timer`]). The seconds are a `mov r32, 3`
+/// (`mov r8d, 3` on Win64, `mov edx, 3` on Linux) and the nanos a zero, then a call within
+/// [`TASK_REACH`] instructions that keeps both. A call of the timer itself is the plain wait the
+/// other searches find.
+fn x86_task_waits(
+    ix: &Index<'_>,
+    steps: &[Step],
+    head_len: usize,
+    zero_test: &[u8],
+) -> Vec<(usize, usize)> {
+    let (secs, nanos) = x86_secs(ix.isa);
+    let both = 1 << secs | 1 << nanos;
+    (0..steps.len())
+        .filter_map(|at| {
+            let step = &steps[at];
+            if step.op
+                != (Op::Imm {
+                    reg: secs,
+                    value: 3,
+                })
+            {
+                return None;
+            }
+            // `mov r32, imm32` ends in its immediate: the patch writes its low byte.
+            let site = step.at + usize::from(step.len).checked_sub(4)?;
+            if ix.image.read(site, 4)? != [3, 0, 0, 0] {
+                return None;
+            }
+            let after = steps.get(at + 1..)?;
+            let call = after.iter().take(TASK_REACH).position(flow::calls)?;
+            let zeroed = after[..call].iter().any(|s| {
+                s.op == Op::Imm {
+                    reg: nanos,
+                    value: 0,
+                }
+            });
+            let kept = after[..call].iter().all(|s| {
+                s.writes & both == 0
+                    || s.op
+                        == Op::Imm {
+                            reg: nanos,
+                            value: 0,
+                        }
+            });
+            let Op::Call(helper) = after[call].op else {
+                return None;
+            };
+            if !(zeroed && kept) || is_timer(ix, helper, head_len, zero_test) {
+                return None;
+            }
+            Some((site, x86_task_timer(ix, helper, head_len, zero_test)?))
+        })
+        .collect()
+}
+
+/// Whether `func` opens with the timer's test for no time at all.
+fn is_timer(ix: &Index<'_>, func: usize, head_len: usize, zero_test: &[u8]) -> bool {
+    ix.image
+        .read(func, head_len)
+        .is_some_and(|head| memchr::memmem::find(head, zero_test).is_some())
+}
+
+/// The timer the task `helper` starts awaits, on x86-64: `helper` keeps its seconds in its frame
+/// and names the vtable of a future whose poll calls one timer with seconds it loads (Windows
+/// Canary 2.0.102348: helper `0x1482d9ea0`, vtable `0x15986fa90`, poll `0x1483d6230`).
+fn x86_task_timer(
+    ix: &Index<'_>,
+    helper: usize,
+    head_len: usize,
+    zero_test: &[u8],
+) -> Option<usize> {
+    let (secs, _) = x86_secs(ix.isa);
+    let func = ix.func(helper).ok().filter(|f| f.start == helper)?;
+    let steps = func.steps();
+    let set = steps.iter().position(|s| s.writes & (1 << secs) != 0);
+    let mut keeps = false;
+    flow::walk(
+        ix.isa,
+        &steps[..set.unwrap_or(steps.len())],
+        |_, step, regs| {
+            if let Op::Store {
+                value: Value::Reg(value),
+                base,
+                size: 8,
+                ..
+            } = step.op
+            {
+                keeps |= value == secs && matches!(regs[usize::from(base)], flow::Val::Stack(_));
+            }
+        },
+    );
+    if !keeps {
+        return None;
+    }
+    let mut timers = steps
+        .iter()
+        .filter_map(|s| match s.op {
+            Op::Addr { target, .. } if !ix.image.is_code(target) => {
+                ix.image.read_usize(target + POLL)
+            }
+            _ => None,
+        })
+        .filter(|&poll| ix.image.is_code(poll))
+        .filter_map(|poll| ix.func(poll).ok())
+        .flat_map(|poll| x86_awaited(ix, &poll.steps(), head_len, zero_test))
+        .collect::<Vec<_>>();
+    timers.sort_unstable();
+    timers.dedup();
+    match timers[..] {
+        [timer] => Some(timer),
+        _ => None,
+    }
+}
+
+/// The timers a future's poll calls on x86-64 with seconds it loads just before.
+fn x86_awaited(ix: &Index<'_>, poll: &[Step], head_len: usize, zero_test: &[u8]) -> Vec<usize> {
+    let (secs, _) = x86_secs(ix.isa);
+    poll.iter()
+        .enumerate()
+        .filter_map(|(at, step)| {
+            let Op::Call(timer) = step.op else {
+                return None;
+            };
+            let set = poll[..at].iter().rfind(|s| s.writes & (1 << secs) != 0)?;
+            (matches!(set.op, Op::Load { .. }) && is_timer(ix, timer, head_len, zero_test))
+                .then_some(timer)
+        })
+        .collect()
 }
 
 /// Each 3-second wait in `code`, which starts at `start`: the address of its seconds byte and the
