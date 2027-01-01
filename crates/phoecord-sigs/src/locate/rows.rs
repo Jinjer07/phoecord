@@ -321,7 +321,8 @@ fn name_builder(ix: &Index<'_>, anchors: &[usize]) -> Found<MemberRow> {
 /// arguments between the name and the flag are pointers into the row's frame.
 ///
 /// A builder names [`NAME_GROUP`], and nothing calls it but rows, once each, with the member's id.
-/// A second one counts as a copy only when it is the same code ([`alike`]).
+/// A second one counts as a copy only when it is the same code ([`alike`]), or takes the same
+/// arguments and makes the same calls ([`same_calls`]).
 fn arm64_builders(
     ix: &Index<'_>,
     rows: &[Func<'_>],
@@ -345,10 +346,10 @@ fn arm64_builders(
     let builders = builders.iter().map(|found| found.1).collect::<Vec<_>>();
     match builders[..] {
         [builder] => Ok(vec![builder]),
-        [builder, copy] if alike(ix, builder, copy) => Ok(builders),
+        [builder, copy] if is_copy(ix, builder, copy) => Ok(builders),
         // macOS Canary 2.0.102295 has a third copy, for a fifth row.
         [builder, ref copies @ ..]
-            if copies.len() == 2 && copies.iter().all(|&copy| alike(ix, builder, copy)) =>
+            if copies.len() == 2 && copies.iter().all(|&copy| is_copy(ix, builder, copy)) =>
         {
             Ok(builders)
         }
@@ -395,6 +396,67 @@ fn names_group(ix: &Index<'_>, builder: usize) -> bool {
     loaders(ix, &ix.literal_bases(NAME_GROUP))
         .iter()
         .any(|func| func.start == builder)
+}
+
+/// Whether the builder at `copy` is the one at `builder` compiled once more.
+fn is_copy(ix: &Index<'_>, builder: usize, copy: usize) -> bool {
+    alike(ix, builder, copy) || same_calls(ix, builder, copy)
+}
+
+/// How many calls two functions must share to be told the same by them. A builder makes 53 on macOS
+/// Canary 2.0.102348.
+const SAME_CALLS: usize = 16;
+
+/// Whether two arm64 functions keep the same arguments before their first call and then call the
+/// same functions in the same order, where a function one of them calls may have a copy of its own
+/// that stands for it at every call of the other.
+///
+/// macOS Canary 2.0.102348 compiles one copy of the name builder with a larger frame (it keeps `d8`
+/// and `d9` too), so its registers and slots differ from the others' all along.
+fn same_calls(ix: &Index<'_>, first: usize, second: usize) -> bool {
+    let read = |start: usize| {
+        let steps = ix.func(start).ok()?.steps();
+        let call = steps.iter().position(|s| matches!(s.op, Op::Call(_)))?;
+        let args = (0..8)
+            .filter_map(|n| ix.isa.arg(n))
+            .filter(|&arg| {
+                steps[..call]
+                    .iter()
+                    .take_while(|s| s.writes & (1 << arg) == 0)
+                    .any(|s| matches!(s.op, Op::Move { src, .. } if src == arg))
+            })
+            .collect::<Vec<_>>();
+        let calls = steps
+            .iter()
+            .filter_map(|step| match step.op {
+                Op::Call(callee) => Some(callee),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        Some((args, calls))
+    };
+    let (Some((args, calls)), Some((other_args, other_calls))) = (read(first), read(second)) else {
+        return false;
+    };
+    let mut pairs = calls
+        .iter()
+        .copied()
+        .zip(other_calls.iter().copied())
+        .collect::<Vec<_>>();
+    pairs.sort_unstable();
+    pairs.dedup();
+    let one_each = |of: fn(&(usize, usize)) -> usize| {
+        let mut callees = pairs.iter().map(of).collect::<Vec<_>>();
+        callees.sort_unstable();
+        callees.windows(2).all(|two| two[0] != two[1])
+    };
+    args == other_args
+        && !args.is_empty()
+        && calls.len() == other_calls.len()
+        && calls.len() >= SAME_CALLS
+        && pairs.iter().any(|(a, b)| a == b)
+        && one_each(|pair| pair.0)
+        && one_each(|pair| pair.1)
 }
 
 /// Whether two arm64 functions run the same instructions, whatever addresses those reach: a copy's
@@ -2016,7 +2078,7 @@ mod props_tests {
 
 #[cfg(test)]
 mod copy_tests {
-    use super::{alike, same_code};
+    use super::{SAME_CALLS, alike, is_copy, same_code};
     use crate::index::test_image::{BASE, arm64_functions};
 
     /// `mov x2, #0x4f8; bl <callee>; cbz x0, +8; nop; ret` at word `at`.
@@ -2057,6 +2119,44 @@ mod copy_tests {
             assert!(alike(ix, BASE, BASE + 5 * 4));
             assert!(!alike(ix, BASE, BASE + 10 * 4));
         });
+    }
+
+    /// macOS Canary 2.0.102348: one copy of the name builder has a frame of its own.
+    #[test]
+    fn arm64_copies_with_frames_of_their_own_are_told_by_their_calls() {
+        const LEN: u32 = 24;
+        const SHARED: u32 = 3 * LEN;
+        const KEEPS: u32 = 0xAA00_03F4; // mov x20, x0
+        // A function at word `at`, its frame `frame`, that calls `SHARED` and its own helper by
+        // turns; `swap` is a call it makes to the other instead.
+        let function = |at: u32, frame: u32, keeps: u32, helper: u32, swap: Option<u32>| {
+            let mut words = vec![0xD503_201F; LEN as usize];
+            words[0] = frame;
+            words[1] = keeps;
+            for n in 0..SAME_CALLS as u32 {
+                let shared = (n % 2 == 0) != (swap == Some(n));
+                let to = if shared { SHARED } else { helper };
+                words[2 + n as usize] = 0x9400_0000 | (to - (at + 2 + n));
+            }
+            words[LEN as usize - 1] = 0xD65F_03C0;
+            words
+        };
+        let same = |keeps: u32, swap: Option<u32>| {
+            let mut words = function(0, 0xD101_03FF, KEEPS, SHARED + 2, None);
+            words.extend(function(LEN, 0xD102_03FF, keeps, SHARED + 4, swap));
+            words.resize(SHARED as usize + 6, 0xD65F_03C0);
+            let starts = [0, LEN, SHARED, SHARED + 2, SHARED + 4].map(|n| n as usize);
+            arm64_functions(&words, &starts, |ix| {
+                let (first, second) = (BASE, BASE + 4 * LEN as usize);
+                assert!(!alike(ix, first, second));
+                is_copy(ix, first, second)
+            })
+        };
+        assert!(same(KEEPS, None));
+        // Another argument kept, or one call of another function.
+        assert!(!same(0xAA01_03F4, None)); // mov x20, x1
+        assert!(!same(KEEPS, Some(4)));
+        assert!(!same(KEEPS, Some(5)));
     }
 
     #[test]
