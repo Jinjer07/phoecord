@@ -335,7 +335,6 @@ const WINDOWS_ONLY: &[&str] = &[
     "modifier state",
     "modifier_update",
     "stream policy",
-    "voice row over",
     "phone_mark",
     "phone_mark_view",
     "mark_shape",

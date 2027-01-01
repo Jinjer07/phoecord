@@ -233,6 +233,9 @@ pub use crate::found;
 /// MessageLogger's red text where the client takes the body's colour: the body builder.
 #[cfg(feature = "dll")]
 pub mod body_tint;
+/// Since when a user is in voice, asked of the proxy for CallTimer's hover card on macOS.
+#[cfg(all(feature = "dll", target_os = "macos", target_arch = "aarch64"))]
+pub mod call_times;
 /// CollapsibleUI: Discord's lists, panels and buttons hidden by a button or a key.
 #[cfg(feature = "dll")]
 pub mod collapsible_ui;

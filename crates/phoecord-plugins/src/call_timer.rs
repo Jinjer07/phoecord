@@ -37,7 +37,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-const PLUGIN_ID: &str = "call_timer";
+pub const PLUGIN_ID: &str = "call_timer";
 /// The most voice users noted at once; the oldest notes are dropped first.
 const MAX_USERS: usize = 20_000;
 /// The most gateway sessions kept (several accounts, each with its reconnects).

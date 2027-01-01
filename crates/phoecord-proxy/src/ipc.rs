@@ -91,6 +91,10 @@ pub trait UiHost: Send + Sync {
     fn fake_nitro(&self) -> Option<phoecord_plugins::fake_nitro_view::Rules> {
         None
     }
+    /// How long the enabled CallTimer saw a user in their voice channel.
+    fn user_call(&self, _user: u64) -> Option<std::time::Duration> {
+        None
+    }
     /// How many seconds VoiceTimeMachine keeps; `None` while it is off.
     fn voice_replay(&self) -> Option<u32> {
         None
@@ -455,6 +459,13 @@ pub fn serve_connection<R: BufRead, W: Write>(
                     break format!("write failed: {e}");
                 }
             }
+            Msg::CallUserGet { id, user } => {
+                let time = UI.get().and_then(|ui| ui.user_call(user));
+                let millis = time.map(|d| d.as_millis() as u64);
+                if let Err(e) = reply_to(&mut writer, &Msg::CallUserValue { id, millis }) {
+                    break format!("write failed: {e}");
+                }
+            }
             Msg::PartsGet { id } => {
                 let parts = UI.get().map(|ui| ui.hidden_parts()).unwrap_or_default();
                 if let Err(e) = reply_to(&mut writer, &Msg::PartsHidden { id, parts }) {
@@ -753,6 +764,7 @@ pub fn serve_connection<R: BufRead, W: Write>(
             | Msg::ServerEmojisValue { .. }
             | Msg::FavoritesValue { .. }
             | Msg::CallValue { .. }
+            | Msg::CallUserValue { .. }
             | Msg::ModalOp { .. }
             | Msg::TimeoutValue { .. }
             | Msg::RickrollValue { .. }

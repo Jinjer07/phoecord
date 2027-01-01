@@ -393,6 +393,18 @@ pub enum Msg {
         #[serde(default)]
         streaming: bool,
     },
+    /// Ask how long `user` has been in their voice channel (CallTimer's hover card), as
+    /// `call.get`.
+    #[serde(rename = "call.user.get")]
+    CallUserGet { id: u64, user: u64 },
+    /// The proxy's answer to `call.user.get`; `millis` is absent while CallTimer is off, the user
+    /// is in no channel or nobody saw them join.
+    #[serde(rename = "call.user.value")]
+    CallUserValue {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        millis: Option<u64>,
+    },
     /// Subscribe to whether you are in a call as CollapsibleUI knows it: the plugin runs in the
     /// proxy and the loader sees no gateway (macOS). An older proxy drops the connection, and the
     /// channel list is then never hidden.
@@ -2461,6 +2473,15 @@ mod tests {
         let wire = super::encode_line(&none).unwrap();
         assert!(!String::from_utf8_lossy(&wire).contains("millis"));
         assert_eq!(super::decode_line(&wire).unwrap(), none);
+        let of = |millis| super::Msg::CallUserValue { id: 1, millis };
+        for msg in [
+            super::Msg::CallUserGet { id: 1, user: 42 },
+            of(Some(1_500)),
+            of(None),
+        ] {
+            let wire = super::encode_line(&msg).unwrap();
+            assert_eq!(super::decode_line(&wire).unwrap(), msg);
+        }
     }
 
     #[test]
