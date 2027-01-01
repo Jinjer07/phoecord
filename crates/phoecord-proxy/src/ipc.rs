@@ -702,6 +702,13 @@ pub fn serve_connection<R: BufRead, W: Write>(
                     GATE_TICK,
                 );
             }
+            Msg::FriendsSub => {
+                break serve_friends(
+                    &mut writer,
+                    &phoecord_plugins::quick_switcher_filter::shared_friends(),
+                    GATE_TICK,
+                );
+            }
             Msg::SpotifySub { named } => {
                 #[cfg(windows)]
                 crate::media::watch();
@@ -762,6 +769,7 @@ pub fn serve_connection<R: BufRead, W: Write>(
             | Msg::VoiceColorsPush { .. }
             | Msg::StreamerPush { .. }
             | Msg::PeoplePush { .. }
+            | Msg::FriendsPush { .. }
             | Msg::SpotifyPush { .. }
             | Msg::MicPush { .. }
             | Msg::ReplayPush { .. }
@@ -1619,6 +1627,28 @@ fn serve_people<W: Write>(
     }
 }
 
+/// Pushes the ids of your friends to the loader: all of them once they are known, then what changed;
+/// a keep-alive until then and at each tick. Returns why it ended, for the log.
+fn serve_friends<W: Write>(
+    writer: &mut W,
+    friends: &phoecord_plugins::quick_switcher_filter::Friends,
+    tick: Duration,
+) -> String {
+    let mut sent = None;
+    loop {
+        let seen = friends.seen();
+        let now = friends.all();
+        let lines = friend_changes(sent.as_ref(), now.as_ref());
+        sent = now.or(sent);
+        if let Err(e) = lines.iter().try_for_each(|m| reply_to(writer, m)) {
+            return format!("friends push: write failed: {e}");
+        }
+        if friends.wait(seen, tick) != seen {
+            std::thread::sleep(GATE_DEBOUNCE);
+        }
+    }
+}
+
 /// The `people.push` lines of `changes`, or a keep-alive.
 fn people_lines(mut changes: Vec<phoecord_plugins::better_friend_list::Change>) -> Vec<Msg> {
     if changes.is_empty() {
@@ -1635,6 +1665,22 @@ fn people_lines(mut changes: Vec<phoecord_plugins::better_friend_list::Change>) 
             offline: c.offline,
         })
         .collect()
+}
+
+/// The lines that bring a loader's copy of your friends from `sent` (`None`: it has none) to `now`
+/// (`None`: not known), or a keep-alive.
+fn friend_changes(sent: Option<&HashSet<u64>>, now: Option<&HashSet<u64>>) -> Vec<Msg> {
+    let Some(now) = now else {
+        return ipc::friend_lines(false, &[], &[]);
+    };
+    let none = HashSet::new();
+    let before = sent.unwrap_or(&none);
+    let sorted = |of: &HashSet<u64>, other: &HashSet<u64>| {
+        let mut ids = of.difference(other).copied().collect::<Vec<_>>();
+        ids.sort_unstable();
+        ids
+    };
+    ipc::friend_lines(sent.is_none(), &sorted(now, before), &sorted(before, now))
 }
 
 type FontSnapshot = (
@@ -2420,6 +2466,34 @@ mod tests {
                 matches!(line, Msg::PeoplePush { account: 7, reset, .. } if *reset == (i == 0))
             );
         }
+    }
+
+    #[test]
+    fn the_friends_pushes_wait_for_the_list_and_then_send_the_difference() {
+        let push = |reset, add: &[u64], remove: &[u64]| {
+            vec![Msg::FriendsPush {
+                reset,
+                add: add.to_vec(),
+                remove: remove.to_vec(),
+            }]
+        };
+        let first = HashSet::from([2, 1]);
+        assert_eq!(friend_changes(None, None), push(false, &[], &[]));
+        assert_eq!(friend_changes(None, Some(&first)), push(true, &[1, 2], &[]));
+        assert_eq!(
+            friend_changes(Some(&first), Some(&first)),
+            push(false, &[], &[])
+        );
+        let next = HashSet::from([2, 3]);
+        assert_eq!(
+            friend_changes(Some(&first), Some(&next)),
+            [push(false, &[3], &[]), push(false, &[], &[1])].concat()
+        );
+        // Without a friend the list is known too.
+        assert_eq!(
+            friend_changes(None, Some(&HashSet::new())),
+            push(true, &[], &[])
+        );
     }
 
     #[test]

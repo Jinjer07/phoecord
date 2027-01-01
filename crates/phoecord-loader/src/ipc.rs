@@ -71,6 +71,8 @@
 //! | `streamer.push` | proxy → loader | `on?` (switch it on or off; a line without it is a keep-alive) |
 //! | `people.sub` | loader → proxy | your friends, requests and blocked people (BetterFriendList's order and counts on macOS); the proxy keeps this connection and pushes `people.push` lines on it |
 //! | `people.push` | proxy → loader | `account`, `reset?` (an account's first line), `people` (`[id, relationship, since?]`, put), `gone`, `online` and `offline` (ids) |
+//! | `friends.sub` | loader → proxy | the ids of your friends (QuickSwitcherFilter's order on macOS); the proxy keeps this connection and pushes `friends.push` lines on it |
+//! | `friends.push` | proxy → loader | `reset?` (the first line once they are known), `add` and `remove` (ids); see [`friend_lines`] |
 //! | `roles.push` | proxy → loader | `reset?`, `colors` (pairs of role id and `0xRRGGBB`, put), `remove` (role ids that no longer have one); see [`role_lines`] |
 //! | `role.menus.sub` | loader → proxy | what a role's menu shows of each role (BetterRoleContext, BetterRoleDot and PermissionsViewer in the macOS client's role menus); the proxy keeps this connection and pushes `role.menus.push` lines on it |
 //! | `role.menus.push` | proxy → loader | `reset?`, `roles` (pairs of role id and `[server id, 0xRRGGBB or 0, picture hash or null]`, put), `remove` (role ids that are gone); see [`role_menu_lines`] |
@@ -730,6 +732,23 @@ pub enum Msg {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         offline: Vec<u64>,
     },
+    /// Subscribe to the ids of your friends: the loader sorts the quick switcher's rows
+    /// (QuickSwitcherFilter) and sees no gateway itself (macOS). An older proxy drops the
+    /// connection, and the rows stay as Discord made them.
+    #[serde(rename = "friends.sub")]
+    FriendsSub,
+    /// A change to your friends (pushed on `friends.sub`), the accounts' together: `reset` comes with
+    /// the first ids once they are known and empties the loader's copy; `add` are friends, `remove`
+    /// no longer. A line with nothing in it is a keep-alive.
+    #[serde(rename = "friends.push")]
+    FriendsPush {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reset: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        add: Vec<u64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remove: Vec<u64>,
+    },
     /// Subscribe to the role colours of the people in voice: the loader draws RoleColorEverywhere's
     /// voice names and sees no gateway itself (macOS). An older proxy drops the connection, and the
     /// names keep the client's colour.
@@ -1194,6 +1213,18 @@ pub fn role_menu_lines(reset: bool, roles: &[(u64, MenuRole)], remove: &[u64]) -
         Msg::RoleMenusPush {
             reset: reset && first,
             roles,
+            remove,
+        }
+    })
+}
+
+/// [`role_lines`] for `friends.push`.
+pub fn friend_lines(reset: bool, add: &[u64], remove: &[u64]) -> Vec<Msg> {
+    let add = add.iter().map(|&id| (id, ())).collect::<Vec<_>>();
+    color_lines(GATE_CHUNK, &add, remove, |first, add, remove| {
+        Msg::FriendsPush {
+            reset: reset && first,
+            add: add.into_iter().map(|(id, ())| id).collect(),
             remove,
         }
     })
@@ -2597,6 +2628,24 @@ mod tests {
         let wire = super::encode_line(&super::Msg::RolesSub).unwrap();
         assert_eq!(super::decode_line(&wire).unwrap(), super::Msg::RolesSub);
         assert_eq!(super::role_lines(false, &[], &[]).len(), 1);
+    }
+
+    #[test]
+    fn a_full_friends_push_fits_its_lines() {
+        let ids: Vec<u64> = (0..=super::GATE_CHUNK as u64)
+            .map(|i| u64::MAX - i)
+            .collect();
+        let lines = super::friend_lines(true, &ids, &[7]);
+        assert_eq!(lines.len(), 3);
+        for (i, msg) in lines.iter().enumerate() {
+            let wire = super::encode_line(msg).unwrap();
+            assert!(wire.len() <= super::MAX_LINE, "{}", wire.len());
+            assert_eq!(super::decode_line(&wire).unwrap(), *msg);
+            assert!(matches!(msg, super::Msg::FriendsPush { reset, .. } if *reset == (i == 0)));
+        }
+        let wire = super::encode_line(&super::Msg::FriendsSub).unwrap();
+        assert_eq!(super::decode_line(&wire).unwrap(), super::Msg::FriendsSub);
+        assert_eq!(super::friend_lines(false, &[], &[]).len(), 1);
     }
 
     #[test]

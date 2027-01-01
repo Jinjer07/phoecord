@@ -678,6 +678,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
     let headers = prepare_role_headers(log, &mut set, scan, base);
     let voices = prepare_voice_colours(log, &mut set, scan, base);
     let friends = prepare_friends_page(log, &mut set, base);
+    let switcher = prepare_quick_switcher(log, &mut set, base);
     let edit_last = prepare_edit_last(log, &mut set, base);
     let badges = prepare_badge_play(log, &mut set, base);
     let trust = prepare_always_trust(log, &mut set, scan, base);
@@ -716,6 +717,7 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         && headers.is_none()
         && voices.is_none()
         && friends.is_none()
+        && switcher.is_none()
         && edit_last.is_none()
         && badges.is_none()
         && trust.is_none()
@@ -822,13 +824,16 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
             if voices.is_some() {
                 crate::hooks::role_feed::start_voices();
             }
+            if switcher.is_some() {
+                crate::hooks::quick_switcher::feed();
+            }
             if friends.is_some() {
                 crate::hooks::friends_page::feed();
             }
             for on in [
                 quotes, split, search, viewer, emojis, gif_paste, upload, codecs, column, headers,
-                voices, friends, edit_last, badges, trust, jump, burst, plain, format, organized,
-                widths, roles, folders,
+                voices, friends, switcher, edit_last, badges, trust, jump, burst, plain, format,
+                organized, widths, roles, folders,
             ]
             .into_iter()
             .flatten()
@@ -2255,6 +2260,27 @@ fn prepare_friends_page(
     }
     // SAFETY: the structural locators ran on the client's image, which is at `base`.
     unsafe { friends_page::prepare_configured(log, set, base, &config) }
+}
+
+/// QuickSwitcherFilter's detour on the quick switcher's search (#1657), if the plugin is on. What to
+/// log once the detour is installed. Out until a live test (`skip::not_run_on_mac`).
+fn prepare_quick_switcher(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{quick_switcher, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || !config.is_enabled(quick_switcher::ID) {
+        return None;
+    }
+    if let Some(why) = skip::not_run_on_mac("quick_switcher") {
+        log.log(&format!("{}: off ({why})", quick_switcher::ID));
+        return None;
+    }
+    // SAFETY: the structural locators ran on the client's image, which is at `base`.
+    unsafe { quick_switcher::prepare_configured(log, set, base, &config) }
 }
 
 /// AlwaysTrust's checks the user switched on (#1657): no question before an app link or a

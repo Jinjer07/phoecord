@@ -16,11 +16,13 @@
 //!
 //! `[plugins.quick_switcher_filter]`, off by default; switching it on needs a client restart.
 
+use crate::names::Reads;
 use crate::state::{dispatch_data, is_one_of};
 use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
+use std::time::Duration;
 
 pub const PLUGIN_ID: &str = "quick_switcher_filter";
 
@@ -87,7 +89,11 @@ struct Known {
 
 /// The friends of your accounts, which the plugin fills and the loader's hook asks.
 #[derive(Debug, Default)]
-pub struct Friends(RwLock<Known>);
+pub struct Friends {
+    known: RwLock<Known>,
+    /// The dispatches that can change them, for [`Friends::wait`].
+    changes: Reads,
+}
 
 /// The one model of the process.
 pub fn shared_friends() -> Arc<Friends> {
@@ -116,15 +122,17 @@ impl Friends {
             let list = d.get("relationships").map(Val::as_list).unwrap_or_default();
             let friends = list.iter().filter(|r| is_friendship(r));
             let friends = friends.filter_map(user_of).collect();
-            let mut known = self.0.write().unwrap_or_else(PoisonError::into_inner);
+            let mut known = self.known.write().unwrap_or_else(PoisonError::into_inner);
             known.accounts.insert(account, friends);
             known.ready.insert(account);
+            drop(known);
+            self.changes.one_more();
             return;
         }
         let (Some(user), Some(account)) = (user_of(d), account) else {
             return;
         };
-        let mut known = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        let mut known = self.known.write().unwrap_or_else(PoisonError::into_inner);
         // Before the account's `READY` one friend is not the list: it stays unknown.
         let Some(friends) = known.accounts.get_mut(&account) else {
             return;
@@ -141,19 +149,56 @@ impl Friends {
                 friends.remove(&user);
             }
         }
+        drop(known);
+        self.changes.one_more();
+    }
+
+    /// The number of dispatches so far that can change a friend.
+    #[must_use]
+    pub fn seen(&self) -> u64 {
+        *self.changes.lock()
+    }
+
+    /// Waits up to `limit` for such a dispatch after the first `seen`; returns their number then.
+    pub fn wait(&self, seen: u64, limit: Duration) -> u64 {
+        self.changes.wait(seen, limit)
+    }
+
+    /// The friends of all your accounts; `None` while no account's are known.
+    #[must_use]
+    pub fn all(&self) -> Option<HashSet<u64>> {
+        let known = self.known.read().unwrap_or_else(PoisonError::into_inner);
+        (!known.accounts.is_empty()).then(|| known.accounts.values().flatten().copied().collect())
+    }
+
+    /// Takes a push of the proxy, for a loader that sees no gateway (macOS), as the friends of one
+    /// account: `reset` forgets the ones before, `add` are friends now, `remove` no longer.
+    pub fn pushed(&self, reset: bool, add: &[u64], remove: &[u64]) {
+        let mut known = self.known.write().unwrap_or_else(PoisonError::into_inner);
+        if reset {
+            known.accounts.clear();
+            known.accounts.insert(0, HashSet::new());
+        }
+        // Without a first whole list the friends stay unknown.
+        if let Some(friends) = known.accounts.get_mut(&0) {
+            friends.extend(add);
+            for user in remove {
+                friends.remove(user);
+            }
+        }
     }
 
     /// Whether any account's friends are known yet.
     #[must_use]
     pub fn known(&self) -> bool {
-        let known = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        let known = self.known.read().unwrap_or_else(PoisonError::into_inner);
         !known.accounts.is_empty()
     }
 
     /// Whether `user` is a friend of one of your accounts.
     #[must_use]
     pub fn is_friend(&self, user: u64) -> bool {
-        let known = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        let known = self.known.read().unwrap_or_else(PoisonError::into_inner);
         known
             .accounts
             .values()
@@ -163,7 +208,7 @@ impl Friends {
     /// Everything known, in pieces of a bounded size.
     #[must_use]
     pub fn told(&self) -> Vec<Told> {
-        let known = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        let known = self.known.read().unwrap_or_else(PoisonError::into_inner);
         let mut out = Vec::new();
         for (&account, friends) in &known.accounts {
             let friends = friends.iter().copied().collect::<Vec<_>>();
@@ -184,7 +229,7 @@ impl Friends {
 
     /// Takes what the proxy told of the accounts whose `READY` was not seen here.
     pub fn learn(&self, told: &[Told]) {
-        let mut known = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        let mut known = self.known.write().unwrap_or_else(PoisonError::into_inner);
         for Told::Friends { account, users } in told {
             if !known.ready.contains(account) {
                 known.accounts.entry(*account).or_default().extend(users);
@@ -311,6 +356,33 @@ mod tests {
         let friends = Friends::default();
         friends.observe("RELATIONSHIP_ADD", &j(r#"{"id":"4","type":1}"#), Some(7));
         assert!(!friends.known());
+    }
+
+    #[test]
+    fn a_push_is_the_whole_list_first_and_then_what_changed() {
+        let friends = Friends::default();
+        friends.pushed(false, &[], &[]);
+        friends.pushed(false, &[5], &[]);
+        assert!(!friends.known(), "no whole list yet");
+        friends.pushed(true, &[1, 2], &[]);
+        friends.pushed(false, &[3], &[1]);
+        assert_eq!(friends.all(), Some(HashSet::from([2, 3])));
+        friends.pushed(true, &[], &[]);
+        assert!(friends.known() && !friends.is_friend(2), "no friends");
+    }
+
+    #[test]
+    fn each_change_of_the_friends_wakes_who_waits() {
+        let friends = Friends::default();
+        assert_eq!(friends.all(), None);
+        let start = friends.seen();
+        friends.observe("READY", &j(READY), None);
+        assert_eq!(friends.all(), Some(HashSet::from([1, 3])));
+        let seen = friends.wait(start, Duration::ZERO);
+        assert_eq!(seen, start + 1);
+        friends.observe("RELATIONSHIP_ADD", &j(r#"{"id":"4","type":1}"#), Some(7));
+        assert_eq!(friends.wait(seen, Duration::ZERO), seen + 1);
+        assert_eq!(friends.wait(seen + 1, Duration::ZERO), seen + 1);
     }
 
     #[test]

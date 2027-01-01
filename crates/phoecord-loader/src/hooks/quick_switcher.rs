@@ -17,10 +17,15 @@
 //! Everything read is checked first; the first thing that is not as the locator said turns the
 //! hook off for this run, with a line in the log.
 //!
-//! x86-64, Windows and Linux. `[plugins.quick_switcher_filter]`, off by default: `enabled` is read
-//! when the client starts, `others` again after each edit of the settings page.
+//! x86-64, Windows and Linux, and macOS arm64, where the result's address comes in `x8`
+//! ([`super::out_first`]) and the friends come from the proxy ([`feed`]); there it stays out
+//! until a live test (`skip::not_run_on_mac`). `[plugins.quick_switcher_filter]`, off by default:
+//! `enabled` is read when the client starts, `others` again after each edit of the settings page.
 
-#![cfg_attr(not(all(native_hooks, target_arch = "x86_64")), allow(dead_code))]
+#![cfg_attr(
+    not(all(native_hooks, any(target_arch = "x86_64", target_os = "macos"))),
+    allow(dead_code)
+)]
 
 use crate::hooks::abi::Memory;
 use phoecord_plugins::quick_switcher_filter::{self, OTHERS, Others};
@@ -246,14 +251,42 @@ unsafe fn filter(
     Ok(Some(seen))
 }
 
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+/// Keeps the friends as the proxy pushes them, for the life of the process: on macOS the loader sees
+/// no gateway event. Called once, when the detour is in.
+#[cfg(target_os = "macos")]
+pub fn feed() {
+    let friends = quick_switcher_filter::shared_friends();
+    super::voice_feed::subscribe("friends", crate::ipc::Msg::FriendsSub, move |mut r| {
+        read_pushes(&mut r, &friends)
+    });
+}
+
+/// Reads `friends.push` lines from `r` into `friends` until the connection ends. Returns why.
+#[cfg(any(target_os = "macos", test))]
+fn read_pushes<R: std::io::BufRead>(r: &mut R, friends: &quick_switcher_filter::Friends) -> String {
+    use crate::ipc::{self, Msg, Read1};
+    loop {
+        match ipc::read_line(r) {
+            Err(e) => return format!("read failed: {e}"),
+            Ok(Err(e)) => return format!("bad line: {e}"),
+            Ok(Ok(Read1::Eof)) => return "closed".into(),
+            Ok(Ok(Read1::Line(line))) => match ipc::decode_line(&line) {
+                Ok(Msg::FriendsPush { reset, add, remove }) => friends.pushed(reset, &add, &remove),
+                Ok(_) => return "not a friends.push".into(),
+                Err(e) => return format!("bad line: {e}"),
+            },
+        }
+    }
+}
+
+#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 pub use install::prepare_configured;
 
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(all(native_hooks, any(target_arch = "x86_64", target_os = "macos")))]
 mod install {
     use super::{HIDE, ID, MODE, OFF, Seen};
     use crate::hook::HookSet;
-    use crate::hooks::ProcessMemory;
+    use crate::hooks::{ProcessMemory, out_first};
     use crate::log::Logger;
     use phoecord_plugins::quick_switcher_filter::{Friends, shared_friends};
     use phoecord_sigs::locate::quick_switcher::QuickSwitcher;
@@ -264,7 +297,8 @@ mod install {
 
     /// `search(out, client, text, text_len, ..) -> out`: seven arguments on the builds read, three
     /// of them on the stack (one on Linux). Three more stack words are passed on as they are, so
-    /// one argument more in a later build still arrives.
+    /// one argument more in a later build still arrives. On arm64 there are six, all in registers;
+    /// the words after them are not the search's and are passed on unread.
     type SearchFn = unsafe extern "C-unwind" fn(
         usize,
         usize,
@@ -321,23 +355,20 @@ mod install {
             }
         };
         super::apply(config);
+        let before = set.len();
         // SAFETY: the unique match of its locator in this image, which also read there what the
-        // function writes.
-        let hook = unsafe {
-            set.add(
-                (base + at.search) as *const (),
-                search as SearchFn as *const (),
-            )
-        };
-        let hook = match hook {
-            Ok(hook) => hook,
+        // function writes. On arm64 it takes six arguments, all in registers.
+        let hook = unsafe { out_first::add(set, base + at.search, search as SearchFn as usize) };
+        let original = match hook {
+            Ok(original) => original,
             Err(e) => {
+                let _ = set.roll_back(before);
                 log.log(&format!("{ID}: not installed ({e})"));
                 return None;
             }
         };
         let _ = STATE.set(State {
-            original: hook.original() as usize,
+            original,
             drop_row: base + at.drop_row,
             at,
             friends: shared_friends(),
@@ -447,6 +478,30 @@ mod install {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn the_proxys_pushes_say_who_your_friends_are() {
+        use crate::ipc;
+        let wire = |lines: Vec<ipc::Msg>| {
+            lines
+                .iter()
+                .flat_map(|line| ipc::encode_line(line).unwrap())
+                .collect::<Vec<u8>>()
+        };
+        let friends = quick_switcher_filter::Friends::default();
+        let early = wire(ipc::friend_lines(false, &[], &[]));
+        assert_eq!(read_pushes(&mut &early[..], &friends), "closed");
+        assert!(!friends.known(), "a keep-alive is no list");
+        let mut lines = ipc::friend_lines(true, &[1, 2], &[]);
+        lines.extend(ipc::friend_lines(false, &[3], &[1]));
+        assert_eq!(read_pushes(&mut &wire(lines)[..], &friends), "closed");
+        assert_eq!(
+            [1, 2, 3].map(|user| friends.is_friend(user)),
+            [false, true, true]
+        );
+        let other = wire(vec![ipc::Msg::FriendsSub]);
+        assert_eq!(read_pushes(&mut &other[..], &friends), "not a friends.push");
+    }
 
     const SIZE: usize = 0x40;
     const AT: QuickSwitcher = QuickSwitcher {
