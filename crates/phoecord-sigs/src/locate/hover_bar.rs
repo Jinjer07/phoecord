@@ -240,9 +240,10 @@ fn sysv_mount(
 /// Whether `func(node, id, id_len)` sets the element id as Linux Canary 2.0.102113 and 2.0.102198
 /// do: the id is an enum there, built on the stack (a tag byte, then the `id` and `id_len` it was
 /// given and `-1`) and copied whole to `+0x60` (`+0xa0` since 2.0.102272) of the node's boxed style, where Stable 2.0.102170
-/// writes the two words to `+0x70` and `+0x78` themselves.
+/// writes the two words to `+0x70` and `+0x78` themselves. Canary 2.0.102358 keeps the id in a
+/// second box the style makes on first use (its pointer at `+0x228`), at `+0x248` of that box.
 fn sets_tagged_id(ix: &Index<'_>, func: usize) -> Option<bool> {
-    const IDS: [isize; 2] = [0x60, 0xa0];
+    const IDS: [isize; 3] = [0x60, 0xa0, 0x248];
     let (id, len) = (ix.isa.arg(1)?, ix.isa.arg(2)?);
     let func = ix.func(func).ok()?;
     let steps = func.steps();
@@ -390,7 +391,9 @@ fn node_mount(
         && ((has(body(set_id)?, &[0x48, 0x89, 0x78, 0x70]) && has(body(set_id)?, &[0x48,0x89,0x70,0x78]))
             || (has(body(set_id)?, &[0xc6,0x45,0xc8,0x18]) && has(body(set_id)?, &[0x4c,0x89,0x45,0xd8]) && (has(body(set_id)?, &[0x48,0x83,0xc1,0x60])
                 // 0xa0 since Canary 2.0.102272.
-                || has(body(set_id)?, &[0x48,0x81,0xc1,0xa0,0,0,0]))))
+                || has(body(set_id)?, &[0x48,0x81,0xc1,0xa0,0,0,0])
+                // `add rax,248h` into the style's second box since Canary 2.0.102358.
+                || has(body(set_id)?, &[0x48,0x05,0x48,2,0,0]))))
         && has(body(*name)?, &[0x80, 0xa0, 0xfc, 0, 0, 0, 0xfb])
         && has(inner, &[0x48, 0x8d, 0xbe, 0xb0, 0, 0, 0])
         && has(inner, &[0x48, 0x8b, 0x81, 0xd0, 0, 0, 0])
@@ -630,5 +633,20 @@ mod tagged_id_tests {
             other[at] = byte;
             assert_eq!(sets(&other, false), Some(false), "byte {at}");
         }
+        // Canary 2.0.102358 copies it to `+0x248` of the style's second box: `add rbx, 248h`.
+        let boxed = [
+            &code[..28],
+            &[0x48, 0x81, 0xC3, 0x48, 0x02, 0, 0],
+            &code[32..],
+        ]
+        .concat();
+        assert_eq!(sets(&boxed, false), Some(true));
+        let other = [
+            &code[..28],
+            &[0x48, 0x81, 0xC3, 0x50, 0x02, 0, 0],
+            &code[32..],
+        ]
+        .concat();
+        assert_eq!(sets(&other, false), Some(false));
     }
 }
