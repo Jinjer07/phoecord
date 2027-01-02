@@ -622,10 +622,38 @@ fn view_render_of(
             .collect::<Vec<_>>();
         found.retain(|render| loaders.contains(render));
     }
+    // macOS Canary 2.0.102359: the code naming `QuestBar` also makes the closure of the
+    // `QuestBarBountyView` inside it.
+    if found.len() > 1 {
+        let others = crate_mates(&what)
+            .map(|name| view_render_candidates(ix, name.as_bytes(), into_any))
+            .collect::<Vec<_>>();
+        found = without_others(found, &others);
+    }
     if found.is_empty() && gone(ix, type_name) {
         return Err(format!("{what} {GONE}"));
     }
     crate::one(&format!("{what} render"), &found)
+}
+
+/// The other views of [`VIEW_TYPES`] in the crate of `type_name`.
+fn crate_mates(type_name: &str) -> impl Iterator<Item = &'static str> {
+    let home = type_name.split("::").next().unwrap_or_default();
+    VIEW_TYPES
+        .iter()
+        .map(|&(_, name)| name)
+        .filter(move |&name| name != type_name && name.split("::").next() == Some(home))
+}
+
+/// `found` without the renders that are another view's: the one candidate in an entry of `others`.
+/// All of `found` where nothing would be left.
+fn without_others(found: Vec<usize>, others: &[Vec<usize>]) -> Vec<usize> {
+    let own = found
+        .iter()
+        .copied()
+        .filter(|&render| !others.iter().any(|other| other[..] == [render]))
+        .collect::<Vec<_>>();
+    if own.is_empty() { found } else { own }
 }
 
 /// What a view's miss says where the build has no type of that name, in no crate.
@@ -1134,6 +1162,29 @@ mod tests {
             test_image::{BASE, image},
         },
     };
+
+    /// macOS Canary 2.0.102359's quest bar: the second render is the bounty card's inside it.
+    #[test]
+    fn a_render_another_view_of_the_crate_has_alone_is_left_out() {
+        let (bar, bounty) = (0x104c_e0454, 0x104c_d4598);
+        assert_eq!(without_others(vec![bounty, bar], &[vec![bounty]]), [bar]);
+        // Not where the other view is not told itself, nor where nothing would be left.
+        let both = vec![bounty, bar];
+        assert_eq!(
+            without_others(both.clone(), std::slice::from_ref(&both)),
+            both
+        );
+        assert_eq!(
+            without_others(both.clone(), &[vec![bounty], vec![bar]]),
+            both
+        );
+        let mates =
+            crate_mates("discord_desktop_quests::nav::quest_bar::QuestBar").collect::<Vec<_>>();
+        assert_eq!(
+            mates,
+            ["discord_desktop_quests::nav::quest_bar_bounty::QuestBarBountyView"]
+        );
+    }
 
     #[test]
     fn only_a_function_starting_with_its_jump_is_a_thunk() {
